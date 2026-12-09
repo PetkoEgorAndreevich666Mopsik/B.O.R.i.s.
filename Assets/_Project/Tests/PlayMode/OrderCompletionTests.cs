@@ -111,6 +111,9 @@ public sealed class OrderCompletionTests
     [UnityTest]
     public IEnumerator TwoVisitorsUsePhysicalSendButtonAndPayOnceBeforeNextArrival()
     {
+        float firstArrivalStarted = Time.realtimeSinceStartup;
+        yield return WaitForVisitor();
+        float firstArrival = Time.realtimeSinceStartup - firstArrivalStarted;
         string previousInstance = null;
         string firstTemplate = session.OfferedOrder.OrderId;
         int expectedBalance = 0;
@@ -162,17 +165,27 @@ public sealed class OrderCompletionTests
             Assert.That(card.text, Does.Contain("ОПЛАЧЕНО").And.Contain("+" + reward));
             var progress = Object.FindObjectsByType<Text>(FindObjectsInactive.Include, FindObjectsSortMode.None).Single(t => t.name == "WorkshopProgress");
             Assert.That(progress.gameObject.activeInHierarchy, Is.False);
-            if (session.EquipmentOfferPending)
+            if (i == 0)
             {
-                Assert.That(session.Window.CanCallVisitor, Is.True);
-                InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 1 });
-                yield return null; yield return null;
-                InputSystem.QueueStateEvent(mouse, new MouseState());
-                yield return null;
-                Assert.That(session.EquipmentOfferPending, Is.False, interaction.Feedback);
+                yield return new WaitForSecondsRealtime(3.2f);
+                Assert.That(session.VisitorRobot, Is.Null, "Keep the receipt on screen until the player calls.");
+                Assert.That(card.text, Does.Contain("ОПЛАЧЕНО"));
             }
+            Assert.That(session.Window.CanCallVisitor, Is.True);
+            float repeatArrivalStarted = Time.realtimeSinceStartup;
+            InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 1 });
+            yield return null; yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return null;
+            Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.Arriving), interaction.Feedback);
+            Assert.That(session.Window.TrySend(out _), Is.False, "A second call must not launch another visitor.");
+            Assert.That(session.EquipmentOfferPending, Is.False, interaction.Feedback);
             yield return WaitForVisitor();
+            float repeatArrival = Time.realtimeSinceStartup - repeatArrivalStarted;
+            TestContext.WriteLine($"First arrival: {firstArrival:F2}s; repeat arrival: {repeatArrival:F2}s.");
+            Assert.That(repeatArrival, Is.LessThan(firstArrival - 0.7f));
             Assert.That(session.ActiveOrder, Is.Null, "The next visitor must not be accepted automatically.");
+            Assert.That(session.Window.TryTakeVisitor(out _), Is.False, "The next visitor requires a conversation.");
             Assert.That(card.text, Does.Contain(session.OfferedOrder.ClientName));
             Assert.That(session.Balance, Is.EqualTo(expectedBalance));
             if (i == 0) Assert.That(session.OfferedOrder.OrderId, Is.Not.EqualTo(firstTemplate));

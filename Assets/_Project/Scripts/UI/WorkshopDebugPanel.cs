@@ -34,7 +34,7 @@ namespace BORis
 
         public void SetOpen(bool open)
         {
-            if (panel == null || open == IsOpen || switching) return;
+            if (panel == null || open == IsOpen || switching || session.UsesIntroductionProfile) return;
             if (open)
             {
                 previousCursor = Cursor.lockState;
@@ -75,7 +75,7 @@ namespace BORis
 
         bool CanReload()
         {
-            if (switching) return false;
+            if (switching || session.UsesIntroductionProfile) return false;
             if (Application.CanStreamedLevelBeLoaded(gameObject.scene.path)) return true;
             status.text = "Сцена мастерской недоступна для загрузки";
             return false;

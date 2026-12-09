@@ -64,6 +64,12 @@ namespace BORis
             if (emptyIndicator != null) emptyIndicator.SetActive(!HasRobot);
         }
 
+        internal void SetIntakeHint(string hint)
+        {
+            var label = emptyIndicator != null ? emptyIndicator.GetComponentInChildren<TextMesh>(true) : null;
+            if (label != null) label.text = hint;
+        }
+
         public bool ClearRobot()
         {
             if (IsOccupied) return false;

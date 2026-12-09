@@ -130,6 +130,10 @@ namespace BORis
                 OrderDefinition order = session.ActiveOrder ?? (window.Robot != null ? window.DisplayedOrder : null);
                 var brief = new StringBuilder();
                 if (order == null) brief.Append("<b>ОКНО СВОБОДНО</b>");
+                else if (session.IsIntroductionPending)
+                {
+                    brief.Append(window.HasHeardRequest ? order.Symptom : "Карточка Бориса доступна у окна.");
+                }
                 else
                 {
                     brief.Append($"<b>{order.ClientName.ToUpperInvariant()}  /  {order.Reward} ед.</b>\n");

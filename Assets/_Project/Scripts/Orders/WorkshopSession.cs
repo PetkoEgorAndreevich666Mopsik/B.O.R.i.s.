@@ -4,6 +4,10 @@ namespace BORis
 {
     public sealed class WorkshopSession : MonoBehaviour
     {
+        static bool loadIntroduction;
+        [SerializeField] OrderDefinition introductionOrder;
+        [SerializeField] Transform introductionStart;
+        [SerializeField] GameObject introductionKit;
         [SerializeField] Workbench workbench;
         [SerializeField] RobotTransport transport;
         [SerializeField] ServiceWindow serviceWindow;
@@ -19,7 +23,7 @@ namespace BORis
         RobotRepair visitorRobot;
 
         string announcedRepair;
-        public bool IsRepairComplete => ActiveRobot != null && ActiveRobot.TestResult == RobotTestResult.Passed
+        public bool IsRepairComplete => !IsIntroductionPending && ActiveRobot != null && ActiveRobot.TestResult == RobotTestResult.Passed
             && (!ActiveOrder.RequiresCleaning || ActiveRobot.CheckCleaning(out _));
 
         void Update()
@@ -38,11 +42,15 @@ namespace BORis
         public System.Collections.Generic.IReadOnlyList<OrderDefinition> Orders => orders;
         public bool SolderingRepairsReady => solderingRepairsReady;
         public bool CanOfferSolderingOrders => HasSolderingStation && solderingRepairsReady;
+        public bool UsesIntroductionProfile { get; private set; }
+        public bool IsIntroductionPending => UsesIntroductionProfile && nextOrder == -1;
+        internal static void SelectMenuProfile(bool introduction) => loadIntroduction = introduction;
         public OrderDefinition OfferedOrder
         {
             get
             {
                 if (VisitorRobot != null && workbench != null && workbench.Robot == visitorRobot) return visitorOrder;
+                if (IsIntroductionPending) return introductionOrder;
                 if (orders == null) return null;
                 for (int i = 0; i < orders.Length; i++)
                 {
@@ -66,7 +74,13 @@ namespace BORis
 
         void Start()
         {
-            progressStore = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
+            UsesIntroductionProfile = loadIntroduction;
+            loadIntroduction = false;
+            progressStore = UsesIntroductionProfile
+                ? new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2)
+                : new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
+            if (UsesIntroductionProfile && introductionStart != null)
+                FindFirstObjectByType<PlayerController>()?.PlaceAt(introductionStart);
             if (workbench != null)
             {
                 foreach (var tool in workbench.GetComponentsInChildren<SolderingTool>(true)) tool.Bind(this);
@@ -84,10 +98,15 @@ namespace BORis
                 SaveStatus = reason;
                 return false;
             }
-            int restoredNext = data != null && orders != null ? System.Array.FindIndex(orders, o => o != null && o.OrderId == data.nextOrder) : 0;
+            bool introduction = UsesIntroductionProfile && introductionOrder != null
+                && (data == null || data.nextOrder == introductionOrder.OrderId);
+            int restoredNext = introduction ? -1 : data != null && orders != null
+                ? System.Array.FindIndex(orders, o => o != null && o.OrderId == data.nextOrder) : 0;
             OrderDefinition restoredOrder = data != null && !string.IsNullOrEmpty(data.activeOrder) && orders != null
                 ? System.Array.Find(orders, o => o != null && o.OrderId == data.activeOrder) : null;
-            if (data != null && (restoredNext < 0 || !string.IsNullOrEmpty(data.activeOrder)
+            if (introduction && data?.activeOrder == introductionOrder.OrderId) restoredOrder = introductionOrder;
+            if (data != null && (restoredNext < 0 && !introduction || introduction && restoredOrder != null && restoredOrder != introductionOrder
+                || !string.IsNullOrEmpty(data.activeOrder)
                 && (restoredOrder == null || !restoredOrder.IsValid || restoredOrder.RequiresSolderingStation && !data.hasSolderingStation)))
                 reason = "Сохранение не подходит текущим заказам. Файл не изменён. Повторите загрузку у окна.";
             else if (workbench == null || !workbench.isActiveAndEnabled || !workbench.ClearRobot()
@@ -96,7 +115,7 @@ namespace BORis
             else
             {
                 Balance = data != null ? data.balance : 0;
-                HasSolderingStation = data != null && data.hasSolderingStation;
+                HasSolderingStation = introduction || data != null && data.hasSolderingStation;
                 SolderingStationOrdered = data != null && data.solderingStationOrdered;
                 EquipmentOfferPending = data != null && data.equipmentOfferPending;
                 CompletedOrders = data != null ? data.completedOrders : 0;
@@ -105,6 +124,8 @@ namespace BORis
                 ActiveOrderId = data?.activeInstance;
                 ActiveOrderReward = data != null ? data.activeReward : 0;
                 if (restoredOrder != null && transport != null) transport.ReceiveRobot();
+                if (introductionKit != null) introductionKit.SetActive(introduction);
+                if (introduction) workbench.SetIntakeHint("ВЕРСТАК ПУСТ\nВызовите Бориса у окна");
                 lastDeliveredInstance = data?.lastDeliveredInstance;
                 IsProgressReady = true;
                 SaveStatus = reason.Length > 0 ? reason : restoredOrder != null
@@ -118,9 +139,10 @@ namespace BORis
 
         WorkshopProgress Snapshot() => new WorkshopProgress
         {
-            version = 1, balance = Balance, hasSolderingStation = HasSolderingStation, completedOrders = CompletedOrders,
+            version = UsesIntroductionProfile ? 2 : 1, balance = Balance, hasSolderingStation = HasSolderingStation, completedOrders = CompletedOrders,
             solderingStationOrdered = SolderingStationOrdered, equipmentOfferPending = EquipmentOfferPending,
-            nextOrder = orders != null && orders.Length > 0 && orders[nextOrder] != null ? orders[nextOrder].OrderId : "",
+            nextOrder = IsIntroductionPending ? introductionOrder.OrderId
+                : orders != null && orders.Length > 0 && orders[nextOrder] != null ? orders[nextOrder].OrderId : "",
             activeOrder = ActiveOrder != null ? ActiveOrder.OrderId : "", activeInstance = ActiveOrderId,
             activeReward = ActiveOrderReward, lastDeliveredInstance = lastDeliveredInstance
         };
@@ -135,7 +157,8 @@ namespace BORis
         public bool TrySaveDebugCheckpoint(int orderIndex, out string reason)
         {
             reason = "";
-            if (orders == null || orderIndex < 0 || orderIndex >= orders.Length)
+            if (UsesIntroductionProfile) reason = "Переход к обычным заказам недоступен на профиле вступления";
+            else if (orders == null || orderIndex < 0 || orderIndex >= orders.Length)
                 reason = "Такого заказа нет";
             if (reason.Length > 0) return false;
             long balance = 0;
@@ -172,7 +195,7 @@ namespace BORis
             visitorOrder = visitorRobot != null ? offered : null;
             if (visitorRobot == null) { reason = "Не удалось подготовить посетителя"; return false; }
             if (transport != null) transport.ReceiveRobot();
-            WorkshopAudio.Play(WorkshopSound.OrderAccepted, .3f);
+            if (!IsIntroductionPending) WorkshopAudio.Play(WorkshopSound.OrderAccepted, .3f);
             return true;
         }
 
@@ -186,6 +209,8 @@ namespace BORis
             else if (!IsProgressReady) reason = SaveStatus;
             else if (!isActiveAndEnabled || workbench == null || offeredOrder == null || !offeredOrder.IsValid)
                 reason = "Заказ недоступен: проверьте его данные и верстак";
+            else if (IsIntroductionPending && (!prepared || serviceWindow == null || !serviceWindow.HasHeardRequest))
+                reason = "Прочтите карточку Бориса у окна";
             else if (offeredOrder.RequiresSolderingStation && !CanOfferSolderingOrders) reason = "Пайка пока недоступна";
             else if (!prepared && workbench.LoadRobot(offeredOrder.RobotPrefab) == null)
                 reason = "Освободите верстак перед приёмом заказа";
@@ -261,6 +286,7 @@ namespace BORis
             reason = "";
             RobotRepair robot = ActiveRobot;
             if (ActiveOrder == null) reason = "Нет активного заказа для выдачи";
+            else if (IsIntroductionPending) reason = "Верните Борису связь и ход, чтобы открыть приём";
             else if (!IsProgressReady) reason = SaveStatus;
             else if (!isActiveAndEnabled || workbench == null || !workbench.isActiveAndEnabled || robot == null || !robot.isActiveAndEnabled)
                 reason = "Робот недоступен для выдачи";

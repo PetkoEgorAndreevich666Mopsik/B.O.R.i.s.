@@ -20,7 +20,7 @@ namespace BORis
         public int activeReward;
         public string lastDeliveredInstance;
 
-        public bool IsValid => version == 1 && balance >= 0 && completedOrders >= 0 && activeReward >= 0
+        public bool IsValid => (version == 1 || version == 2) && balance >= 0 && completedOrders >= 0 && activeReward >= 0
             && !(hasSolderingStation && solderingStationOrdered)
             && !string.IsNullOrWhiteSpace(nextOrder)
             && (string.IsNullOrEmpty(activeOrder) ? string.IsNullOrEmpty(activeInstance) && activeReward == 0
@@ -31,19 +31,26 @@ namespace BORis
     public sealed class WorkshopProgressStore
     {
         public string FilePath { get; }
+        readonly int version;
         bool recoveredBackup;
 
-        public WorkshopProgressStore(string filePath) => FilePath = filePath;
+        public WorkshopProgressStore(string filePath, int version = 1)
+        {
+            FilePath = filePath;
+            this.version = version;
+        }
 
         public static string DefaultPath => Environment.GetEnvironmentVariable("BORIS_SAVE_PATH")
             ?? Path.Combine(Application.persistentDataPath, "workshop.json");
+        public static string IntroductionPath => Path.ChangeExtension(DefaultPath, "intro.json");
 
         WorkshopProgress Read(string path)
         {
             if (new FileInfo(path).Length > 65536) throw new InvalidDataException("Save file is too large");
             var data = JsonUtility.FromJson<WorkshopProgress>(File.ReadAllText(path));
-            if (data != null && data.version > 1) throw new NotSupportedException("Newer save version");
-            if (data == null || !data.IsValid) throw new InvalidDataException("Invalid workshop progress");
+            if (data != null && data.version > version) throw new NotSupportedException("Newer save version");
+            if (data == null || data.version != version || !data.IsValid)
+                throw new InvalidDataException("Invalid workshop progress");
             return data;
         }
 
@@ -80,7 +87,8 @@ namespace BORis
             message = "";
             try
             {
-                if (data == null || !data.IsValid) throw new InvalidDataException("Invalid workshop progress");
+                if (data == null || data.version != version || !data.IsValid)
+                    throw new InvalidDataException("Invalid workshop progress");
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(FilePath)));
                 // Reject locked or read-only saves before preparing a replacement.
                 if (File.Exists(FilePath))
@@ -107,7 +115,7 @@ namespace BORis
         }
 
         public bool TryReset(string firstOrderId, out string message) =>
-            TryReset(new WorkshopProgress { version = 1, nextOrder = firstOrderId }, out message);
+            TryReset(new WorkshopProgress { version = version, nextOrder = firstOrderId }, out message);
 
         public bool TryReset(WorkshopProgress fresh, out string message)
         {

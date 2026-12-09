@@ -22,6 +22,16 @@ namespace BORis
 
         void Awake() => body = GetComponent<CharacterController>();
 
+        internal void PlaceAt(Transform spawn)
+        {
+            body.enabled = false;
+            transform.SetPositionAndRotation(spawn.position, spawn.rotation);
+            pitch = 0f;
+            verticalSpeed = 0f;
+            view.transform.localRotation = Quaternion.identity;
+            body.enabled = true;
+        }
+
         public void Tick(Vector2 move, Vector2 look)
         {
             if (IsReturning) return;

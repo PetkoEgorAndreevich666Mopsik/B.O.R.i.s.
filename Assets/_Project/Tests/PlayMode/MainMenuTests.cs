@@ -82,9 +82,10 @@ public sealed class MainMenuFlowTests
         new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerClickHandler);
 
     [UnityTest]
-    public IEnumerator MenuHasFiveCenteredButtonsAndUnavailableEntriesCannotStartAnything()
+    public IEnumerator MenuOffersLegacyOrderAndDisablesContinueWithoutIntroductionSave()
     {
-        Assert.That(Object.FindObjectsByType<Button>().Length, Is.EqualTo(5));
+        Assert.That(Object.FindObjectsByType<Button>().Length, Is.EqualTo(6));
+        Assert.That(ButtonNamed("LegacyOrderButton").interactable, Is.True);
         foreach (var button in Object.FindObjectsByType<Button>())
             Assert.That(button.GetComponent<RectTransform>().anchoredPosition.x, Is.Zero);
         Assert.That(Cursor.visible, Is.True);
@@ -133,7 +134,7 @@ public sealed class MainMenuFlowTests
         EventSystem.current.SetSelectedGameObject(start.gameObject);
         ExecuteEvents.Execute(start.gameObject,
             new AxisEventData(EventSystem.current) { moveDir = MoveDirection.Down, moveVector = Vector2.down }, ExecuteEvents.moveHandler);
-        Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(settings.gameObject));
+        Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(ButtonNamed("LegacyOrderButton").gameObject));
         yield return Hover(quit);
         Assert.That(settings.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(settings.colors.normalColor));
         Assert.That(quit.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(quit.colors.highlightedColor));
@@ -239,40 +240,160 @@ public sealed class MainMenuFlowTests
     }
 
     [UnityTest]
-    public IEnumerator NewGameButtonLoadsWorkshopWithZeroProgressAndFirstClient()
+    public IEnumerator NewGameAcceptsSilentBorisAndContinueRestoresTheSameOrder()
     {
+        byte[] legacy = File.ReadAllBytes(WorkshopProgressStore.DefaultPath);
         Vector2 point = RectTransformUtility.WorldToScreenPoint(null, ButtonNamed("NewGameButton").transform.position);
         InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
         yield return new WaitForSecondsRealtime(.05f);
         InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
         yield return new WaitForSecondsRealtime(.05f);
         InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+        yield return WaitForWorkshop();
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.IsProgressReady, Is.True);
+        Assert.That(session.IsIntroductionPending, Is.True);
+        Assert.That(session.SavePath, Is.EqualTo(WorkshopProgressStore.IntroductionPath));
+        Assert.That(session.Balance, Is.Zero);
+        Assert.That(session.HasSolderingStation, Is.True);
+        Assert.That(GameObject.Find("Introduction kit and descent"), Is.Not.Null);
+        Assert.That(GameObject.Find("SolderingStationInstalled"), Is.Not.Null);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var threshold = GameObject.Find("Introduction threshold").transform;
+        Assert.That(Vector2.Distance(new Vector2(player.transform.position.x, player.transform.position.z),
+            new Vector2(threshold.position.x, threshold.position.z)), Is.LessThan(.1f));
+        Assert.That(session.Window.StatusText, Is.EqualTo("ПОДГОТОВКА"));
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("boris-introduction"));
+        Assert.That(session.ActiveOrder, Is.Null);
+        Assert.That(session.VisitorRobot, Is.Null);
+
+        AimAt(player, session.Window.SendButton.bounds.center, session.Window.transform.forward);
+        InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 1 });
+        yield return null;
+        yield return null;
+        InputSystem.QueueStateEvent(mouse, new MouseState());
+        yield return null;
+        Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.Arriving));
+        float deadline = Time.realtimeSinceStartup + 12f;
+        while (session.Window.IsBusy && Time.realtimeSinceStartup < deadline) yield return null;
+        Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.AwaitingConversation));
+        Assert.That(session.Window.StatusText, Is.EqualTo("ДОСТАВКА"));
+        Assert.That(session.Window.TryTakeVisitor(out _), Is.False);
+        Vector3 onBelt = session.VisitorRobot.transform.position;
+        Assert.That(session.Window.Talk(out string reason), Is.True, reason);
+        Assert.That(session.Window.Talk(out reason), Is.True, reason);
+        Assert.That(session.Window.SpeechText, Is.Empty);
+        Assert.That(session.ActiveOrder, Is.Null);
+        var robotBody = session.VisitorRobot.InspectionPivot.GetComponentsInChildren<Collider>()
+            .Where(c => c.enabled && !c.isTrigger).OrderByDescending(c => c.bounds.size.sqrMagnitude).First();
+        AimAt(player, robotBody.bounds.center, session.Window.transform.forward);
+        InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 1 });
+        yield return new WaitForSecondsRealtime(.45f);
+        Assert.That(session.Transport.IsCarrying, Is.True);
+        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.Escape));
+        yield return null;
+        yield return null;
+        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+        InputSystem.QueueStateEvent(mouse, new MouseState());
+        yield return null;
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        Assert.That(Vector3.Distance(session.ActiveRobot.transform.position, onBelt), Is.LessThan(.01f));
+        string instance = session.ActiveOrderId;
+        Assert.That(session.Window.TrySend(out reason), Is.False);
+        Assert.That(reason, Does.Contain("связь и ход"));
+        Assert.That(session.TryDeliverOrder(instance, out _), Is.False);
+        Assert.That(session.ActiveOrderReward, Is.Zero);
+
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
+        yield return null;
+        Assert.That(ButtonNamed("ContinueButton").interactable, Is.True);
+        Click(ButtonNamed("ContinueButton"));
+        yield return WaitForWorkshop();
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
+        Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("boris-introduction"));
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        Assert.That(Vector3.Distance(session.ActiveRobot.transform.position, onBelt), Is.LessThan(.01f));
+        Assert.That(GameObject.Find("SolderingStationInstalled"), Is.Not.Null);
+        Assert.That(GameObject.Find("Introduction kit and descent"), Is.Not.Null);
+        Assert.That(File.ReadAllBytes(WorkshopProgressStore.DefaultPath), Is.EqualTo(legacy));
+    }
+
+    static void AimAt(PlayerController player, Vector3 target, Vector3 outward)
+    {
+        var body = player.GetComponent<CharacterController>();
+        var standing = target + outward * 1.6f;
+        standing.y = .05f;
+        var direction = target - standing;
+        direction.y = 0;
+        body.enabled = false;
+        player.transform.SetPositionAndRotation(standing, Quaternion.LookRotation(direction));
+        player.View.transform.rotation = Quaternion.LookRotation(target - player.View.transform.position);
+        float pitch = player.View.transform.localEulerAngles.x;
+        typeof(PlayerController).GetField("pitch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .SetValue(player, pitch > 180 ? pitch - 360 : pitch);
+        body.enabled = true;
+        Physics.SyncTransforms();
+    }
+
+    [UnityTest]
+    public IEnumerator LegacyButtonContinuesOnlyTheExistingOrder()
+    {
+        byte[] legacy = File.ReadAllBytes(WorkshopProgressStore.DefaultPath);
+        Click(ButtonNamed("LegacyOrderButton"));
+        yield return WaitForWorkshop();
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.UsesIntroductionProfile, Is.False);
+        Assert.That(session.IsProgressReady, Is.True, session.SaveStatus);
+        Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("C"));
+        Assert.That(session.Balance, Is.EqualTo(999));
+        Assert.That(File.Exists(WorkshopProgressStore.IntroductionPath), Is.False);
+        Assert.That(File.ReadAllBytes(WorkshopProgressStore.DefaultPath), Is.EqualTo(legacy));
+    }
+
+    [UnityTest]
+    public IEnumerator IntroductionProfileWithAnOpenServiceWindowOffersOnlyRegularOrders()
+    {
+        var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", hasSolderingStation = true
+        }, out _), Is.True);
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
+        yield return null;
+        Click(ButtonNamed("ContinueButton"));
+        yield return WaitForWorkshop();
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.UsesIntroductionProfile, Is.True);
+        Assert.That(session.IsIntroductionPending, Is.False);
+        Assert.That(session.Window.StatusText, Is.EqualTo("ПРИЁМ ОТКРЫТ"));
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("A-001"));
+        Assert.That(session.Orders.All(order => order.OrderId != "boris-introduction"), Is.True);
+        Assert.That(GameObject.Find("Introduction kit and descent"), Is.Null);
+    }
+
+    IEnumerator WaitForWorkshop()
+    {
         float deadline = Time.realtimeSinceStartup + 20f;
         while (SceneManager.GetActiveScene().name != "WorkshopPrototype" && Time.realtimeSinceStartup < deadline) yield return null;
         yield return null;
         yield return null;
         Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("WorkshopPrototype"));
-        var session = Object.FindAnyObjectByType<WorkshopSession>();
-        Assert.That(session.IsProgressReady, Is.True);
-        Assert.That(session.Balance, Is.Zero);
-        Assert.That(session.CompletedOrders, Is.Zero);
-        Assert.That(session.HasSolderingStation, Is.False);
-        Assert.That(session.ActiveOrder, Is.Null);
-        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("A-001"));
-        Assert.That(session.ActiveRobot, Is.Null);
     }
 
     [UnityTest]
     public IEnumerator SaveFailureKeepsMenuOpenAndAllowsRetry()
     {
-        var store = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
-        string original = File.ReadAllText(store.FilePath);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+        Assert.That(store.TryReset("boris-introduction", out _), Is.True);
+        byte[] original = File.ReadAllBytes(store.FilePath);
+        Click(ButtonNamed("NewGameButton"));
         using (new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) Click(ButtonNamed("NewGameButton"));
         yield return null;
         Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("main_menu"));
         Assert.That(ButtonNamed("NewGameButton").interactable, Is.True);
         Assert.That(Object.FindObjectsByType<Text>().Single(t => t.name == "Status").text, Is.Not.Empty);
-        Assert.That(File.ReadAllText(store.FilePath), Is.EqualTo(original));
+        Assert.That(File.ReadAllBytes(store.FilePath), Is.EqualTo(original));
     }
 
     [TearDown]

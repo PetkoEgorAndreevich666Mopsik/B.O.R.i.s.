@@ -38,7 +38,8 @@ namespace BORis
             }
             if (!isActiveAndEnabled || Robot == null || !Robot.isActiveAndEnabled || workbench.IsOccupied || IsCarrying)
                 reason = "Робот недоступен для переноса";
-            else if (!Robot.CanRunTest(out reason)) return false;
+            else if (!(session != null && session.IsIntroductionPending
+                ? Robot.CanTransport(out reason) : Robot.CanRunTest(out reason))) return false;
             if (reason.Length > 0) return false;
             previousPlace = workbench.RobotOnTable ? null : IsAtDelivery ? deliveryZone.transform : reception;
             workbench.PositionRobot(previousPlace != null ? previousPlace : reception);

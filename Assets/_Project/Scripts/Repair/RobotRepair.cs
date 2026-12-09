@@ -295,15 +295,20 @@ namespace BORis
             return true;
         }
 
-        public bool CanRunTest(out string reason)
+        public bool CanRunTest(out string reason) => CheckAssembly(true, out reason);
+
+        public bool CanTransport(out string reason) => CheckAssembly(false, out reason);
+
+        bool CheckAssembly(bool forTest, out string reason)
         {
             reason = "";
-            if (!isActiveAndEnabled || shoulder == null || cover == null || connector == null) reason = "Тест недоступен";
+            if (!isActiveAndEnabled || cover == null || forTest && (shoulder == null || connector == null))
+                reason = forTest ? "Тест недоступен" : "Корпус недоступен для переноса";
             else if (IsTesting) reason = "Тест руки уже выполняется";
             else if (IsOnDriveStand) reason = "Сначала верните привод со стенда · ESC";
             else if (InstalledDrive == null) reason = "Сначала установите привод";
             else if (!FullyTightened(InstalledDrive)) reason = "Сначала затяните оба винта привода";
-            else if (!connector.IsConnected) reason = "Сначала подключите разъём";
+            else if (forTest && !connector.IsConnected) reason = "Сначала подключите разъём";
             else if (!cover.IsInstalled) reason = "Сначала установите крышку";
             else if (!FullyTightened(cover)) reason = "Сначала затяните четыре винта крышки";
             return reason.Length == 0;
