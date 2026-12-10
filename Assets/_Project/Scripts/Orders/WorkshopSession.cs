@@ -8,11 +8,13 @@ namespace BORis
         [SerializeField] OrderDefinition introductionOrder;
         [SerializeField] Transform introductionStart;
         [SerializeField] GameObject introductionKit;
+        [SerializeField] WorkshopOpening opening;
         [SerializeField] Workbench workbench;
         [SerializeField] RobotTransport transport;
         [SerializeField] ServiceWindow serviceWindow;
         public RobotTransport Transport => transport;
         public ServiceWindow Window => serviceWindow;
+        public WorkshopOpening Opening => opening;
         [SerializeField] OrderDefinition[] orders = System.Array.Empty<OrderDefinition>();
         // shortcut: scene-authored readiness; enable only after the soldering tool and its orders are integrated.
         [SerializeField] bool solderingRepairsReady;
@@ -79,8 +81,6 @@ namespace BORis
             progressStore = UsesIntroductionProfile
                 ? new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2)
                 : new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
-            if (UsesIntroductionProfile && introductionStart != null)
-                FindFirstObjectByType<PlayerController>()?.PlaceAt(introductionStart);
             if (workbench != null)
             {
                 foreach (var tool in workbench.GetComponentsInChildren<SolderingTool>(true)) tool.Bind(this);
@@ -125,7 +125,13 @@ namespace BORis
                 ActiveOrderReward = data != null ? data.activeReward : 0;
                 if (restoredOrder != null && transport != null) transport.ReceiveRobot();
                 if (introductionKit != null) introductionKit.SetActive(introduction);
-                if (introduction) workbench.SetIntakeHint("ВЕРСТАК ПУСТ\nВызовите Бориса у окна");
+                if (UsesIntroductionProfile)
+                {
+                    bool firstArrival = introduction && restoredOrder == null;
+                    if (opening != null) opening.Prepare(firstArrival);
+                    Transform start = firstArrival && opening != null ? opening.CorridorStart : introductionStart;
+                    if (start != null) FindFirstObjectByType<PlayerController>()?.PlaceAt(start);
+                }
                 lastDeliveredInstance = data?.lastDeliveredInstance;
                 IsProgressReady = true;
                 SaveStatus = reason.Length > 0 ? reason : restoredOrder != null

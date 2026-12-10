@@ -259,20 +259,41 @@ public sealed class MainMenuFlowTests
         Assert.That(GameObject.Find("Introduction kit and descent"), Is.Not.Null);
         Assert.That(GameObject.Find("SolderingStationInstalled"), Is.Not.Null);
         var player = Object.FindAnyObjectByType<PlayerController>();
-        var threshold = GameObject.Find("Introduction threshold").transform;
+        var opening = session.Opening;
+        Assert.That(opening, Is.Not.Null);
+        var threshold = opening.CorridorStart;
         Assert.That(Vector2.Distance(new Vector2(player.transform.position.x, player.transform.position.z),
             new Vector2(threshold.position.x, threshold.position.z)), Is.LessThan(.1f));
-        Assert.That(session.Window.StatusText, Is.EqualTo("ПОДГОТОВКА"));
+        Assert.That(session.Window.StatusText, Is.EqualTo("ПРИЁМ ЗАКРЫТ"));
+        Assert.That(opening.HasStartedShift, Is.False);
+        Assert.That(session.Window.TrySend(out string reason), Is.False);
+        Assert.That(reason, Does.Contain("основной свет"));
         Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("boris-introduction"));
         Assert.That(session.ActiveOrder, Is.Null);
         Assert.That(session.VisitorRobot, Is.Null);
 
-        AimAt(player, session.Window.SendButton.bounds.center, session.Window.transform.forward);
-        InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 1 });
-        yield return null;
-        yield return null;
-        InputSystem.QueueStateEvent(mouse, new MouseState());
-        yield return null;
+        yield return WalkTo(player, new Vector3(-5.68f, .05f, -2.05f));
+        LookAt(player, opening.EntryDoor.GetComponent<BoxCollider>().bounds.center);
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(.6f);
+        Assert.That(opening.EntryDoor.OpenFraction, Is.GreaterThan(.95f));
+        yield return WalkTo(player, new Vector3(-5.16f, .05f, -3.33f));
+        yield return WalkTo(player, new Vector3(-3.40f, .05f, -3.33f));
+        var lightSwitch = GameObject.Find("Main light switch").GetComponent<Collider>();
+        LookAt(player, lightSwitch.bounds.center);
+        yield return PressMouse();
+        Assert.That(opening.HasStartedShift, Is.True);
+        Assert.That(GameObject.Find("Main ceiling light").GetComponent<Light>().enabled, Is.True);
+        Assert.That(GameObject.Find("TaskLight").GetComponent<Light>().enabled, Is.False);
+        yield return PressMouse();
+        Assert.That(opening.HasStartedShift, Is.True);
+        Assert.That(GameObject.Find("Main ceiling light").GetComponent<Light>().enabled, Is.False);
+        yield return PressMouse();
+
+        Vector3 windowApproach = session.Window.SendButton.bounds.center + session.Window.transform.forward * 1.6f;
+        yield return WalkTo(player, windowApproach);
+        LookAt(player, session.Window.SendButton.bounds.center);
+        yield return PressMouse();
         Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.Arriving));
         float deadline = Time.realtimeSinceStartup + 12f;
         while (session.Window.IsBusy && Time.realtimeSinceStartup < deadline) yield return null;
@@ -280,13 +301,14 @@ public sealed class MainMenuFlowTests
         Assert.That(session.Window.StatusText, Is.EqualTo("ДОСТАВКА"));
         Assert.That(session.Window.TryTakeVisitor(out _), Is.False);
         Vector3 onBelt = session.VisitorRobot.transform.position;
-        Assert.That(session.Window.Talk(out string reason), Is.True, reason);
-        Assert.That(session.Window.Talk(out reason), Is.True, reason);
+        yield return PressMouse();
+        Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.AwaitingPickup));
+        yield return PressMouse();
         Assert.That(session.Window.SpeechText, Is.Empty);
         Assert.That(session.ActiveOrder, Is.Null);
         var robotBody = session.VisitorRobot.InspectionPivot.GetComponentsInChildren<Collider>()
             .Where(c => c.enabled && !c.isTrigger).OrderByDescending(c => c.bounds.size.sqrMagnitude).First();
-        AimAt(player, robotBody.bounds.center, session.Window.transform.forward);
+        LookAt(player, robotBody.bounds.center);
         InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 1 });
         yield return new WaitForSecondsRealtime(.45f);
         Assert.That(session.Transport.IsCarrying, Is.True);
@@ -317,22 +339,81 @@ public sealed class MainMenuFlowTests
         Assert.That(GameObject.Find("SolderingStationInstalled"), Is.Not.Null);
         Assert.That(GameObject.Find("Introduction kit and descent"), Is.Not.Null);
         Assert.That(File.ReadAllBytes(WorkshopProgressStore.DefaultPath), Is.EqualTo(legacy));
+        Assert.That(session.Opening.HasStartedShift, Is.True);
+        Assert.That(GameObject.Find("Diffuse daylight from glazing").GetComponent<Light>().enabled, Is.True);
     }
 
-    static void AimAt(PlayerController player, Vector3 target, Vector3 outward)
+    [UnityTest]
+    public IEnumerator LocalLightsAndCurtainsWorkIndependently()
+    {
+        Click(ButtonNamed("NewGameButton"));
+        yield return WaitForWorkshop();
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var task = GameObject.Find("TaskLight").GetComponent<Light>();
+        var window = GameObject.Find("Service counter lamp").GetComponent<Light>();
+        var day = GameObject.Find("Diffuse daylight from glazing").GetComponent<Light>();
+        Assert.That(task.enabled || window.enabled || day.enabled, Is.False);
+        yield return ToggleAt(player, "Workbench lamp switch", new Vector3(.52f, .05f, 2.68f));
+        Assert.That(task.enabled, Is.True);
+        Assert.That(window.enabled || day.enabled, Is.False);
+        yield return ToggleAt(player, "Service window lamp switch", new Vector3(-2.45f, .05f, .65f));
+        Assert.That(window.enabled, Is.True);
+        Assert.That(day.enabled, Is.False);
+        var curtain = GameObject.Find("North pleated curtain").transform;
+        yield return ToggleAt(player, "Curtain pull", new Vector3(3.32f, .05f, -3.53f));
+        yield return new WaitForSecondsRealtime(.95f);
+        Assert.That(curtain.localScale.z, Is.LessThan(.3f));
+        Assert.That(day.intensity, Is.GreaterThan(1f));
+        Assert.That(session.Opening.HasStartedShift, Is.False);
+        Assert.That(session.Window.CanCallVisitor, Is.False);
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(.95f);
+        Assert.That(curtain.localScale.z, Is.EqualTo(1f).Within(.01f));
+        Assert.That(day.enabled, Is.False);
+    }
+
+    IEnumerator ToggleAt(PlayerController player, string name, Vector3 position)
     {
         var body = player.GetComponent<CharacterController>();
-        var standing = target + outward * 1.6f;
-        standing.y = .05f;
-        var direction = target - standing;
-        direction.y = 0;
         body.enabled = false;
-        player.transform.SetPositionAndRotation(standing, Quaternion.LookRotation(direction));
+        player.transform.position = position;
+        body.enabled = true;
+        LookAt(player, GameObject.Find(name).GetComponent<Collider>().bounds.center);
+        yield return PressMouse();
+    }
+
+    IEnumerator PressMouse()
+    {
+        InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 1 });
+        yield return null;
+        yield return null;
+        InputSystem.QueueStateEvent(mouse, new MouseState());
+        yield return null;
+    }
+
+    static IEnumerator WalkTo(PlayerController player, Vector3 target)
+    {
+        target.y = player.transform.position.y;
+        LookAt(player, new Vector3(target.x, player.View.transform.position.y, target.z));
+        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.W));
+        float deadline = Time.realtimeSinceStartup + 4f;
+        while (Vector3.Distance(player.transform.position, target) > .24f && Time.realtimeSinceStartup < deadline)
+            yield return null;
+        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+        yield return null;
+        Assert.That(Vector3.Distance(player.transform.position, target), Is.LessThan(.3f), $"Walk to {target} stopped at {player.transform.position}");
+    }
+
+    static void LookAt(PlayerController player, Vector3 target)
+    {
+        var direction = target - player.transform.position;
+        direction.y = 0f;
+        player.transform.rotation = Quaternion.LookRotation(direction);
         player.View.transform.rotation = Quaternion.LookRotation(target - player.View.transform.position);
         float pitch = player.View.transform.localEulerAngles.x;
         typeof(PlayerController).GetField("pitch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
             .SetValue(player, pitch > 180 ? pitch - 360 : pitch);
-        body.enabled = true;
         Physics.SyncTransforms();
     }
 

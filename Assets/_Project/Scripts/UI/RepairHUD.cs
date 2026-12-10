@@ -131,6 +131,9 @@ namespace BORis
                     || interaction.Soldering != null && interaction.Soldering.IsActive;
                 if (feedback && !working && (interaction.Feedback.StartsWith("Сначала") || interaction.Feedback.Contains("недоступ")
                     || interaction.Feedback.StartsWith("Освободите"))) contextText = interaction.Feedback;
+                if (!working && interaction.PointedTestButton && robot != null)
+                    contextText = robot.CanRunTest(out string testReason) ? "ЛКМ · Проверить руку" : testReason;
+                if (!working && interaction.PointedStand != null) contextText = interaction.PointedStand.Status;
                 float solderProgress = -1f;
                 Transform solderTarget = null;
                 var joint = interaction.Soldering != null && interaction.Soldering.IsActive

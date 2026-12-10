@@ -410,7 +410,7 @@ namespace BORis
                 if (cover.IsInstalled)
                     return cover.IsReleased ? "Вытяните свободную крышку рукой и отпустите на стол"
                         : drive != null && !drive.Faulty && (solderJoint == null || solderJoint.IsRepaired)
-                        ? FullyTightened(cover) ? "Сборка завершена: нажмите кнопку «ТЕСТ РУКИ»" : "Вставьте винты крышки по силуэтам и затяните их"
+                        ? FullyTightened(cover) ? "Сборка завершена: нажмите кнопку с треугольником" : "Вставьте винты крышки по силуэтам и затяните их"
                         : "Освободите винты сервисной крышки, чтобы осмотреть узел";
                 if (drive == null) return "Установите подходящий привод со стола в робота";
                 if (drive.Faulty && drive.StandResult == DriveTestResult.NotTested)

@@ -55,8 +55,10 @@ namespace BORis
 
         public OrderDefinition DisplayedOrder => displayedOrder;
         public bool IsCarryingParcel => Phase == ServiceWindowPhase.ParcelCarried;
+        bool CanStartIntroduction => session.Opening == null || session.Opening.HasStartedShift;
         public bool CanCallVisitor => (Phase == ServiceWindowPhase.WaitingForNext
-                || Phase == ServiceWindowPhase.Loading && (session.EquipmentOfferPending || session.IsIntroductionPending))
+                || Phase == ServiceWindowPhase.Loading
+                    && (session.EquipmentOfferPending || session.IsIntroductionPending && CanStartIntroduction))
             && !IsBusy && session.IsProgressReady && Robot == null
             && !session.SolderingStationOrdered && session.OfferedOrder != null;
         public string ParcelStatus => Phase switch
@@ -130,7 +132,8 @@ namespace BORis
 
         void Update()
         {
-            if (session.IsProgressReady && session.IsIntroductionPending && session.ActiveOrder == null && !introductionSignalPlayed)
+            if (session.IsProgressReady && session.IsIntroductionPending && session.ActiveOrder == null
+                && CanStartIntroduction && !introductionSignalPlayed)
             {
                 introductionSignalPlayed = true;
                 signal.Play();
@@ -227,6 +230,7 @@ namespace BORis
             }
             reason = "";
             if (IsBusy) reason = "Дождитесь окончания отправки";
+            else if (session.IsIntroductionPending && !CanStartIntroduction) reason = "Включите основной свет у двери";
             else if (session.IsIntroductionPending && (Phase == ServiceWindowPhase.AwaitingConversation
                 || Phase == ServiceWindowPhase.AwaitingPickup)) return Talk(out reason);
             else if (session.IsIntroductionPending) reason = "Верните Борису связь и ход, чтобы открыть приём";
@@ -404,10 +408,11 @@ namespace BORis
             }
             else if (session.IsIntroductionPending)
             {
-                state = Phase is ServiceWindowPhase.Loading or ServiceWindowPhase.InRepair ? "ПОДГОТОВКА" : "ДОСТАВКА";
+                state = Phase is ServiceWindowPhase.Loading or ServiceWindowPhase.InRepair ? "ПРИЁМ ЗАКРЫТ" : "ДОСТАВКА";
                 details = Phase switch
                 {
-                    ServiceWindowPhase.Loading => "Борис прибыл. Нажмите «Вызвать».",
+                    ServiceWindowPhase.Loading => CanStartIntroduction
+                        ? "Борис прибыл. Нажмите «Вызвать»." : "Включите основной свет у двери.",
                     ServiceWindowPhase.Arriving => "Дождитесь остановки ленты.",
                     ServiceWindowPhase.AwaitingConversation => "Карточка Бориса · коротко нажмите ЛКМ.",
                     ServiceWindowPhase.AwaitingPickup => displayedOrder.Symptom + "\n\nУдерживайте ЛКМ на корпусе · принять",
@@ -451,7 +456,8 @@ namespace BORis
             if (buttonLabel != null)
             {
                 string action = CanCallVisitor ? "ВЫЗВАТЬ" : session.IsIntroductionPending
-                    ? Phase == ServiceWindowPhase.InRepair ? "РЕМОНТ" : "КАРТОЧКА" : "ОТПРАВИТЬ";
+                    ? Phase == ServiceWindowPhase.AwaitingConversation || Phase == ServiceWindowPhase.AwaitingPickup
+                        ? "КАРТОЧКА" : "РЕМОНТ" : "ОТПРАВИТЬ";
                 if (buttonLabel.text != action) buttonLabel.text = action;
             }
             lightProperties.SetColor("_BaseColor", light);

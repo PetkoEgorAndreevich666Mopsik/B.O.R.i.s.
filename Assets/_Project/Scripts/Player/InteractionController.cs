@@ -32,6 +32,7 @@ namespace BORis
         ServiceWindow pointedWindow;
         WorkshopDoor pointedDoor;
         VentilationSwitch pointedVentilationSwitch;
+        string openingPrompt = "";
         bool pointedSendButton;
         Collider pointedParcel;
         InputAction point, primary, scroll, selectBrush;
@@ -134,6 +135,7 @@ namespace BORis
         void Update()
         {
             CanInteract = false;
+            openingPrompt = "";
             if (player.IsReturning) return;
             if (saveStatus != null && session != null)
             {
@@ -182,6 +184,8 @@ namespace BORis
                 pointedVentilationSwitch = null;
                 pointedSendButton = false;
                 pointedParcel = null;
+                Collider openingControl = null;
+                WorkshopOpening opening = session != null ? session.Opening : null;
                 if (!PointerOverUI() && Physics.Raycast(player.View.transform.position, player.View.transform.forward,
                     out RaycastHit hit, reach, ~(1 << gameObject.layer), QueryTriggerInteraction.Ignore))
                 {
@@ -195,6 +199,13 @@ namespace BORis
                     pointedVentilationSwitch = hit.collider.GetComponentInParent<VentilationSwitch>();
                     pointedSendButton = pointedWindow != null && hit.collider == pointedWindow.SendButton;
                     if (pointedWindow != null && pointedWindow.IsParcel(hit.collider)) pointedParcel = hit.collider;
+                    if (opening != null)
+                    {
+                        openingPrompt = opening.ActionFor(hit.collider);
+                        if (openingPrompt.Length > 0) openingControl = hit.collider;
+                        else if (pointedDoor != null && pointedDoor == opening.EntryDoor)
+                            openingPrompt = pointedDoor.OpenFraction > .5f ? "Закрыть дверь" : "Открыть дверь";
+                    }
                 }
 
                 RobotTransport transport = session != null ? session.Transport : null;
@@ -203,6 +214,7 @@ namespace BORis
                 bool carryingParcel = window != null && window.IsCarryingParcel;
                 bool enterWorkbench = false;
                 CanInteract = !carrying && !carryingParcel && (pointedDoor != null || pointedVentilationSwitch != null
+                    || openingControl != null
                     || PointedEquipmentShop != null || PointedOrderDesk != null
                     || PointedWorkbench != null && PointedWorkbench.HasRobot
                     || pointedParcel != null
@@ -282,9 +294,12 @@ namespace BORis
                     carrying = transport.IsCarrying;
                 }
                 carrying |= carryingParcel;
+                if (carrying) openingPrompt = "";
                 if (carrying) { PointedWorkbench = null; PointedOrderDesk = null; PointedEquipmentShop = null; }
                 if (!carrying && pointedDoor != null && interact.WasPressedThisFrame())
                     pointedDoor.TryToggle(GetComponent<CharacterController>());
+                else if (!carrying && openingControl != null && interact.WasPressedThisFrame())
+                    opening.Interact(openingControl);
                 else if (!carrying && pointedVentilationSwitch != null && interact.WasPressedThisFrame())
                     pointedVentilationSwitch.Toggle();
                 else if (!carrying && pointedWindow != null && PointedEquipmentShop == null && pointedParcel == null
@@ -308,7 +323,8 @@ namespace BORis
                     SetCursor(true);
                 }
                 else if (PointedWorkbench != null && pointedRobot == null && interact.WasPressedThisFrame() && !PointedWorkbench.HasRobot)
-                    Say("Верстак пуст. Поговорите с роботом у окна приёма и заберите его в ремонт");
+                    Say(session != null && session.IsIntroductionPending ? "Вызовите Бориса у окна"
+                        : "Верстак пуст. Поговорите с роботом у окна приёма и заберите его в ремонт");
                 else if (PointedWorkbench != null && (enterWorkbench
                     || (transport == null || pointedRobot == null) && interact.WasPressedThisFrame()) && PointedWorkbench.Enter(player.View))
                 {
@@ -329,7 +345,8 @@ namespace BORis
                 if (IsAtWorkbench && repairHUD != null) repairHUD.Show(this);
                 else
                 {
-                    string message = IsAtOrderDesk || IsAtEquipmentShop ? "" : Feedback;
+                    string message = IsAtOrderDesk || IsAtEquipmentShop ? ""
+                        : openingPrompt.Length > 0 ? "ЛКМ · " + openingPrompt : Feedback;
                     if (repairHUD != null) repairHUD.ShowShop(message);
                     else hint.text = message;
                 }
