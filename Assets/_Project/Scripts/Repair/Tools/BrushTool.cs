@@ -103,7 +103,8 @@ namespace BORis
             }
             if (!HasContact)
             {
-                hasPrevious = hasContactPose = false;
+                // Empty space breaks the stroke before the brush can reach another face.
+                hasPrevious = hasContactPose = hasSurfaceAnchor = false;
                 audioSource.Stop();
                 StopDust();
                 return;

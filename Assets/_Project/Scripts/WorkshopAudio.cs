@@ -8,7 +8,7 @@ namespace BORis
         UiHover, UiClick, ToolPickUp, PartPickUp, PartInstall, ConnectorOn, ConnectorOff,
         ScrewComplete, CleanComplete, SolderComplete, TestStart, TestFailed, RepairComplete,
         Payment, OrderAccepted, Purchase, RobotPickUp, RobotPlace, DoorOpen, DoorClose,
-        StandStart, StandPassed, StandFailed, Hint
+        StandStart, StandPassed, StandFailed, Hint, BorisServo
     }
 
     public static class WorkshopAudio

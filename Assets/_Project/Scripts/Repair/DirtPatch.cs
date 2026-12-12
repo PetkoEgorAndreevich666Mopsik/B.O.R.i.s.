@@ -352,6 +352,14 @@ namespace BORis
             return CleanStrokeUV(WorldToMask(worldFrom), WorldToMask(worldTo), radius);
         }
 
+        internal void RestoreClean()
+        {
+            System.Array.Clear(pixels, 0, pixels.Length);
+            remainingDirty = 0;
+            mask.SetPixels32(pixels);
+            mask.Apply(false);
+        }
+
         // Kept for save/progress helpers that intentionally clean a normalized mask in one stroke.
         public int CleanStroke(Vector2 from, Vector2 to, float radius)
         {

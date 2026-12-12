@@ -12,7 +12,7 @@ static class CodexRunBrushScrewTests
 
     static void RunOnce()
     {
-        if (SessionState.GetBool(SessionKey, false) || EditorApplication.isPlayingOrWillChangePlaymode) return;
+        if (Application.isBatchMode || SessionState.GetBool(SessionKey, false) || EditorApplication.isPlayingOrWillChangePlaymode) return;
         SessionState.SetBool(SessionKey, true);
         api = ScriptableObject.CreateInstance<TestRunnerApi>();
         api.RegisterCallbacks(new Callbacks());

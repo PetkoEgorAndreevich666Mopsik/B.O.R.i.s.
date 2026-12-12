@@ -208,10 +208,10 @@ namespace BORis
             Physics.SyncTransforms();
         }
 
-        public bool StowOnTray()
+        public bool StowOnTray(bool keepSupported = false)
         {
             if (installed || trayAnchor == null || IsStowing) return false;
-            StartCoroutine(Stow());
+            StartCoroutine(Stow(keepSupported));
             return true;
         }
 
@@ -229,13 +229,38 @@ namespace BORis
             Physics.SyncTransforms();
         }
 
-        System.Collections.IEnumerator Stow()
+        internal void ParkOnTray()
+        {
+            if (installed || trayAnchor == null) return;
+            SetSupported(true);
+            transform.SetPositionAndRotation(trayAnchor.position + Vector3.up * .06f, trayAnchor.rotation);
+            SynchronizePhysicsPose();
+            Collider floor = trayAnchor.Find("TrayBottom")?.GetComponent<Collider>();
+            if (floor != null)
+            {
+                Physics.SyncTransforms();
+                float bottom = float.PositiveInfinity;
+                foreach (Collider surface in GetComponentsInChildren<Collider>())
+                    if (surface.enabled && !surface.isTrigger && surface.GetComponent<DirtPatch>() == null
+                        && surface.GetComponentInParent<ScrewFastener>() == null)
+                        bottom = Mathf.Min(bottom, surface.bounds.min.y);
+                if (float.IsFinite(bottom)) transform.position += Vector3.up * (floor.bounds.max.y + .002f - bottom);
+                SynchronizePhysicsPose();
+            }
+        }
+
+        System.Collections.IEnumerator Stow(bool keepSupported)
         {
             IsStowing = true;
             SetSupported(true);
             Vector3 start = transform.position;
             Quaternion rotation = transform.rotation;
             Vector3 destination = trayAnchor.position + Vector3.up * .06f;
+            if (keepSupported)
+            {
+                ParkOnTray();
+                destination = transform.position;
+            }
             for (float t = 0f; t < 1f; t += Time.deltaTime / .28f)
             {
                 float eased = 1f - Mathf.Pow(1f - t, 3f);
@@ -246,7 +271,7 @@ namespace BORis
             }
             transform.SetPositionAndRotation(destination, trayAnchor.rotation);
             SynchronizePhysicsPose();
-            SetSupported(false);
+            SetSupported(keepSupported);
             IsStowing = false;
             AudioClip sound = releaseSound;
             if (sound == null) sound = GetComponentInParent<RobotRepair>()?.Cover?.releaseSound;
@@ -274,7 +299,7 @@ namespace BORis
             nextImpact = Time.unscaledTime + .15f;
         }
 
-        internal void Place(bool inRobot)
+        internal void Place(bool inRobot, bool playSound = true)
         {
             bool extracted = installed && !inRobot;
             bool inserted = !installed && inRobot;
@@ -288,8 +313,8 @@ namespace BORis
                     transform.rotation = Quaternion.AngleAxis(-12f, installationAnchor.right) * transform.rotation;
             }
             RestorePose();
-            if (extracted) WorkshopAudio.Play(WorkshopSound.PartPickUp, .2f, transform.position);
-            if (inserted)
+            if (extracted && playSound) WorkshopAudio.Play(WorkshopSound.PartPickUp, .2f, transform.position);
+            if (inserted && playSound)
             {
                 WorkshopAudio.Play(WorkshopSound.PartInstall, .24f, transform.position);
                 AudioClip sound = releaseSound;

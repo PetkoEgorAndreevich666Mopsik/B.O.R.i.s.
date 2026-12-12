@@ -129,6 +129,52 @@ public sealed class BrushFlowTests
     }
 
     [UnityTest]
+    public IEnumerator ToggleHoldKeepsBrushAndScrewActiveUntilAnotherPressOrCancel()
+    {
+        const string key = "BORis.Input.ToggleHold";
+        int original = PlayerPrefs.GetInt(key, -1);
+        PlayerPrefs.SetInt(key, 1);
+        try
+        {
+            yield return Press(Key.Digit1);
+            Vector2 start = ScreenUV(patch, new Vector2(.3f, .5f));
+            yield return Pointer(start, true);
+            yield return Pointer(start, false);
+            Assert.That(brush.IsActive, Is.True);
+            for (int i = 1; i <= 6; i++)
+                yield return Pointer(ScreenUV(patch, new Vector2(.3f + i * .05f, .5f)), false);
+            Assert.That(patch.Cleanliness, Is.GreaterThan(0f));
+            interaction.SendMessage("OnApplicationFocus", false);
+            Assert.That(brush.IsActive, Is.False);
+            yield return Press(Key.Digit1);
+
+            var screw = robot.Cover.Screws[0];
+            Vector2 head = player.View.WorldToScreenPoint(screw.transform.position);
+            yield return Pointer(head, true);
+            yield return Pointer(head, false);
+            Assert.That(interaction.Screwdriver.IsTurning, Is.True);
+            yield return Pointer(head, true);
+            yield return Pointer(head, false);
+            Assert.That(interaction.Screwdriver.IsTurning, Is.False);
+            Assert.That(screw.Tightness, Is.GreaterThan(0f).And.LessThan(1f));
+
+            head = player.View.WorldToScreenPoint(screw.transform.position);
+            yield return Pointer(head, true);
+            yield return Pointer(head, false);
+            Assert.That(interaction.Screwdriver.IsTurning, Is.True);
+            yield return Press(Key.F1);
+            yield return Press(Key.Escape);
+            Assert.That(interaction.Screwdriver.IsTurning, Is.False);
+            Assert.That(interaction.IsAtWorkbench, Is.True);
+        }
+        finally
+        {
+            if (original < 0) PlayerPrefs.DeleteKey(key);
+            else PlayerPrefs.SetInt(key, original);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator StrokeStartsOnCleanRobotThenCleansDirtWithoutRestarting()
     {
         var surface = GameObject.CreatePrimitive(PrimitiveType.Cube);

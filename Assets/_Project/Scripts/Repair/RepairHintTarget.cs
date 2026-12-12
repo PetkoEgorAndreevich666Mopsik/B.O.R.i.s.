@@ -22,7 +22,7 @@ namespace BORis
                 if (cleaning)
                     foreach (var patch in held.GetComponentsInChildren<DirtPatch>())
                         if (!patch.IsClean && robot.CanClean(patch, out _)) return patch.transform;
-                if (held.Kind == RepairPartKind.Drive && held.StandResult == DriveTestResult.NotTested
+                if (!robot.IsIntroduction && held.Kind == RepairPartKind.Drive && held.StandResult == DriveTestResult.NotTested
                     && (held.Faulty || diagnosis && held.WasInitiallyInstalled) && stand != null
                     && stand.CanLoad(robot, held, out _)) return stand.Socket;
                 if (!held.Faulty && robot.CanPlace(held, true, out _)
@@ -34,7 +34,7 @@ namespace BORis
             if (cleaning)
                 foreach (var patch in robot.DirtPatches)
                     if (!patch.IsClean && robot.CanClean(patch, out _)) return patch.transform;
-            if (robot.TestResult == RobotTestResult.Passed && !cleaning) return null;
+            if (robot.TestResult == RobotTestResult.Passed && !cleaning) return robot.CanTalk ? robot.TalkAnchor : null;
 
             if (cover.IsInstalled)
             {
@@ -51,7 +51,7 @@ namespace BORis
             {
                 var parts = robot.GetComponentsInChildren<RepairPart>();
                 foreach (var part in parts)
-                    if (part.Kind == RepairPartKind.Drive && part.WasInitiallyInstalled
+                    if (!robot.IsIntroduction && part.Kind == RepairPartKind.Drive && part.WasInitiallyInstalled
                         && part.StandResult == DriveTestResult.NotTested && stand != null
                         && (part.Faulty || diagnosis) && robot.CanMove(part, out _)) return part.transform;
                 foreach (var part in parts)
@@ -60,7 +60,13 @@ namespace BORis
                 return null;
             }
 
-            if (jointBroken)
+            if (robot.IsIntroduction && !drive.Faulty)
+            {
+                var screw = ScrewTarget(robot, drive, true);
+                if (screw != null) return screw;
+                if (jointBroken && !robot.PowerObserved) return robot.Connector.transform;
+            }
+            if (jointBroken && (!robot.IsIntroduction || !drive.Faulty))
             {
                 if (diagnosis && !robot.JointFaultFound) return robot.SolderJoint.transform;
                 return robot.Connector.IsConnected ? robot.Connector.transform : robot.SolderJoint.transform;

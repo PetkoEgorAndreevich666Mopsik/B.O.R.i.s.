@@ -28,6 +28,7 @@ namespace BORis
         Vector3 overviewPosition, inspectionPivot, cameraVelocity;
         Transform inspectionRoot;
         RepairPart framingPart, liftedPart;
+        bool liftedPartWasSupported;
         Quaternion overviewRotation;
         Vector3 inspectionStartPosition, inspectionCenterLocal;
         Quaternion inspectionStartRotation, inspectionDisplayRotation;
@@ -37,6 +38,9 @@ namespace BORis
         bool hasRobotDisplayPosition;
         float inspectionDistance, minimumDistance;
         float initialDistance, maximumDistance;
+        bool orbitWorkArea;
+        float workYaw, workPitch;
+        readonly RaycastHit[] orbitObstacles = new RaycastHit[24];
         readonly List<GameObject> transportHidden = new();
 
         public bool IsFocused { get; private set; }
@@ -44,9 +48,13 @@ namespace BORis
         public string InspectionName => framingPart != null && robot != null ? robot.PartLabel(framingPart) : "Робот";
 
         public bool IsOccupied => view != null;
-        public float CameraOffset => view != null ? Mathf.Max(Vector3.Distance(view.position, overviewPosition),
+        // Orbiting changes the distance to the far trays even when the camera is stationary.
+        // Keep the entire work surface within tool reach at the widest zoom.
+        public float CameraOffset => view == null ? 0f : orbitWorkArea
+            ? Mathf.Max(0f, Vector3.Distance(view.position, robotRestPose.position) + 1.6f - 3f)
+            : Mathf.Max(Vector3.Distance(view.position, overviewPosition),
             IsFocused ? Mathf.Max(0f, inspectionDistance - initialDistance) : 0f)
-            + Mathf.Max(0f, initialDistance - 2.5f) : 0f;
+            + Mathf.Max(0f, initialDistance - 2.5f);
         public Collider TestButton => testButton;
         public RobotRepair Robot => robot;
         public bool RobotOnTable { get; private set; } = true;
@@ -143,12 +151,13 @@ namespace BORis
             hasRobotDisplayPosition = false;
             oldRobot.gameObject.SetActive(false);
             SpawnRobot();
+            robot.IsIntroduction = oldRobot.IsIntroduction;
             Destroy(oldRobot.gameObject);
             Focus(null);
             return robot;
         }
 
-        public bool Enter(Camera camera)
+        public bool Enter(Camera camera, bool orbitAroundRobot = false)
         {
             if (!HasRobot || IsOccupied || cameraAnchor == null || camera == null) return false;
             view = camera.transform;
@@ -159,12 +168,15 @@ namespace BORis
             // Keep the camera under the player so disabling the table never reparents an inactive hierarchy.
             inspectionCamera = camera;
             previousFieldOfView = camera.fieldOfView;
+            orbitWorkArea = orbitAroundRobot;
+            workYaw = 0f;
+            workPitch = 38f;
             overviewPosition = cameraAnchor.position;
             overviewRotation = cameraAnchor.rotation;
             cameraVelocity = Vector3.zero;
             occluderStates = new bool[inspectionOccluders.Length];
             for (int i = 0; i < inspectionOccluders.Length; i++)
-                if (inspectionOccluders[i] != null)
+                    if (inspectionOccluders[i] != null)
                 {
                     occluderStates[i] = inspectionOccluders[i].forceRenderingOff;
                     inspectionOccluders[i].forceRenderingOff = true;
@@ -193,7 +205,11 @@ namespace BORis
                 robot.InspectionPivot.SetPositionAndRotation(robotPose.position, robotPose.rotation);
             inspectionRoot = liftedPart != null ? liftedPart.transform : robot.InspectionPivot;
             if (inspectionRoot == null) return;
-            if (liftedPart != null) liftedPart.SetSupported(true);
+            if (liftedPart != null)
+            {
+                liftedPartWasSupported = liftedPart.IsSupported;
+                liftedPart.SetSupported(true);
+            }
             framingPart = part;
             Transform framingTarget = part != null ? part.transform : inspectionRoot;
             Bounds bounds = new(framingTarget.position, Vector3.zero);
@@ -239,6 +255,15 @@ namespace BORis
                     inspectionRoot.rotation = inspectionDisplayRotation;
                 }
             }
+            else if (orbitWorkArea)
+            {
+                // Frame the work surface, so removing the cover never recenters the camera.
+                inspectionPivot = robotRestPose.position + transform.up * .2f;
+                initialDistance = inspectionDistance = 2.65f;
+                minimumDistance = Mathf.Clamp(bounds.extents.magnitude + inspectionCamera.nearClipPlane + .1f, 1.05f, initialDistance);
+                maximumDistance = 3.1f;
+                WorkAreaCameraPose(out overviewPosition, out overviewRotation);
+            }
             else
             {
                 inspectionDisplayRotation = Quaternion.AngleAxis(repairTilt, transform.right) * inspectionStartRotation;
@@ -277,7 +302,7 @@ namespace BORis
                 SynchronizeRobotPhysics();
             }
             IsFocused = false;
-            if (liftedPart != null) liftedPart.SetSupported(false);
+            if (liftedPart != null) liftedPart.SetSupported(liftedPartWasSupported);
             inspectionRoot = null;
             framingPart = null;
             liftedPart = null;
@@ -310,6 +335,12 @@ namespace BORis
         {
             if (!IsFocused || inspectionRoot == null) return;
             inspectionDistance = initialDistance;
+            if (orbitWorkArea && liftedPart == null)
+            {
+                workYaw = 0f;
+                workPitch = 38f;
+                return;
+            }
             inspectionRoot.SetPositionAndRotation(inspectionStartPosition, inspectionDisplayRotation);
             if (liftedPart == null) robotDisplayRotation = inspectionDisplayRotation;
             SynchronizeRobotPhysics();
@@ -323,7 +354,15 @@ namespace BORis
             if (liftedPart != null && (liftedPart.IsInstalled || liftedPart.IsDragging))
                 ReleaseInspectionPart(liftedPart);
             bool changed = false;
-            if (IsFocused && inspectionRoot != null && !robot.IsTesting && !robot.IsOnDriveStand)
+            if (IsFocused && orbitWorkArea && liftedPart == null)
+            {
+                workYaw = Mathf.Repeat(workYaw + orbitDelta.x * .35f + 180f, 360f) - 180f;
+                workPitch = Mathf.Clamp(workPitch - orbitDelta.y * .35f, 24f, 78f);
+                if (zoom != 0f)
+                    inspectionDistance = Mathf.Clamp(inspectionDistance * Mathf.Exp(-Mathf.Sign(zoom) * .15f), minimumDistance, maximumDistance);
+                WorkAreaCameraPose(out overviewPosition, out overviewRotation);
+            }
+            else if (IsFocused && inspectionRoot != null && !robot.IsTesting && !robot.IsOnDriveStand)
             {
                 if (orbitDelta.sqrMagnitude > 0f)
                 {
@@ -358,6 +397,22 @@ namespace BORis
             inspectionCamera.fieldOfView = Mathf.Lerp(inspectionCamera.fieldOfView, inspectionFieldOfView,
                 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
             return moving || changed;
+        }
+
+        void WorkAreaCameraPose(out Vector3 position, out Quaternion rotation)
+        {
+            Vector3 offset = transform.rotation * Quaternion.Euler(workPitch, workYaw, 0f) * Vector3.back;
+            float distance = inspectionDistance;
+            int hits = Physics.SphereCastNonAlloc(inspectionPivot, .12f, offset, orbitObstacles, distance,
+                ~(1 << view.root.gameObject.layer), QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits; i++)
+            {
+                RaycastHit obstacle = orbitObstacles[i];
+                if (!obstacle.collider.transform.IsChildOf(transform))
+                    distance = Mathf.Min(distance, Mathf.Max(minimumDistance, obstacle.distance - .08f));
+            }
+            position = inspectionPivot + offset * distance;
+            rotation = Quaternion.LookRotation(-offset, transform.up);
         }
 
         public void Exit(bool immediate = true)

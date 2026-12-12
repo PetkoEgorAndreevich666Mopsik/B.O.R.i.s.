@@ -69,9 +69,9 @@ public sealed class DriveTestStandTests
         var nearest = hits.FirstOrDefault(hit => held == null || hit.collider.GetComponentInParent<RepairPart>() != held);
         string hitNames = string.Join(", ", hits.Take(10).Select(hit =>
             $"{hit.collider.name}@{hit.distance:F3}{(hit.collider.GetComponentInParent<RepairPart>() == held ? "[held]" : "")}"));
-        Vector3 target = (Vector3)typeof(InteractionController).GetField("heldTarget", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(interaction);
+        Transform target = interaction.DropAnchor;
         string body = held == null ? "none" : $"{held.Body.position:F3}, rot={held.Body.rotation.eulerAngles:F1}, velocity={held.Body.linearVelocity:F3}, socketDistance={Vector3.Distance(held.Body.position, stand.Socket.position):F3}";
-        return $"Expected={expected.name}; held={(held != null ? held.name : "none")}; pointer={pointer:F1}; socketScreen={interaction.View.WorldToScreenPoint(stand.Socket.position):F1}; socket={stand.Socket.position:F3}; body={body}; heldTarget={target:F3}; nearestNonHeld={(nearest.collider != null ? nearest.collider.name : "none")}@{nearest.distance:F3}; hits=[{hitNames}]; feedback={interaction.Feedback}";
+        return $"Expected={expected.name}; held={(held != null ? held.name : "none")}; pointer={pointer:F1}; socketScreen={interaction.View.WorldToScreenPoint(stand.Socket.position):F1}; socket={stand.Socket.position:F3}; body={body}; anchor={target?.name}; nearestNonHeld={(nearest.collider != null ? nearest.collider.name : "none")}@{nearest.distance:F3}; hits=[{hitNames}]; feedback={interaction.Feedback}";
     }
 
     void RemoveOriginal()

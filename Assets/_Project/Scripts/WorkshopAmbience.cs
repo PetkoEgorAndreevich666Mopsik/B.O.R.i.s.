@@ -14,6 +14,8 @@ namespace BORis
         private const float TransitionHalfWidth = 0.85f;
         private const float FadeSpeed = 6f;
         private float outdoorMix;
+        private float speechGain = 1f;
+        internal bool BorisSpeaking { get; set; }
 
         private void OnEnable()
         {
@@ -24,6 +26,8 @@ namespace BORis
 
         private void LateUpdate()
         {
+            speechGain = Mathf.MoveTowards(speechGain, BorisSpeaking ? .38f : 1f,
+                (BorisSpeaking ? 3f : .85f) * Time.unscaledDeltaTime);
             float distance = DistanceToThreshold();
             outdoorMix = Mathf.Lerp(outdoorMix, GetOutdoorMix(distance),
                 1f - Mathf.Exp(-FadeSpeed * Time.unscaledDeltaTime));
@@ -49,9 +53,9 @@ namespace BORis
             float aperture = balconyDoor != null ? balconyDoor.OpenFraction : 1f;
             float mix = Mathf.Lerp(outside ? 1f : 0f, outdoorMix, aperture);
             float streetGain = outside ? 1f : aperture;
-            ventilation.volume = Mathf.Lerp(.025f, .004f, mix);
-            wind.volume = Mathf.Lerp(.012f, .22f, mix) * streetGain;
-            traffic.volume = Mathf.Lerp(.025f, .14f, mix) * streetGain;
+            ventilation.volume = Mathf.Lerp(.025f, .004f, mix) * speechGain;
+            wind.volume = Mathf.Lerp(.012f, .22f, mix) * streetGain * speechGain;
+            traffic.volume = Mathf.Lerp(.025f, .14f, mix) * streetGain * speechGain;
         }
     }
 }

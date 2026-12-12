@@ -45,6 +45,8 @@ namespace BORis
         public ServiceWindowPhase Phase { get; private set; } = ServiceWindowPhase.Loading;
         public bool IsBusy => sequence != null;
         public bool HasHeardRequest { get; private set; }
+        static string PickupPrompt => SettingsMenu.ToggleHoldEnabled ? "ЛКМ на корпусе · принять и взять"
+            : "Удерживайте ЛКМ на корпусе · принять";
         public float DoorOpenness { get; private set; }
         public float BeltDirection { get; private set; }
         public Collider SendButton => sendButton;
@@ -415,7 +417,7 @@ namespace BORis
                         ? "Борис прибыл. Нажмите «Вызвать»." : "Включите основной свет у двери.",
                     ServiceWindowPhase.Arriving => "Дождитесь остановки ленты.",
                     ServiceWindowPhase.AwaitingConversation => "Карточка Бориса · коротко нажмите ЛКМ.",
-                    ServiceWindowPhase.AwaitingPickup => displayedOrder.Symptom + "\n\nУдерживайте ЛКМ на корпусе · принять",
+                    ServiceWindowPhase.AwaitingPickup => displayedOrder.Symptom + "\n\n" + PickupPrompt,
                     _ => displayedOrder?.Symptom + "\n\nСтанция и комплект у верстака."
                 };
             }
@@ -446,7 +448,7 @@ namespace BORis
                 state = session.ActiveOrder == null ? "ПОСЕТИТЕЛЬ ЖДЁТ" : ready ? "ГОТОВ К ВЫДАЧЕ" : "НА ОБСЛУЖИВАНИИ";
                 details = displayedOrder == null ? "" : $"{displayedOrder.ClientName}  /  {displayedOrder.Reward} ед.\n\n"
                     + (HasHeardRequest ? displayedOrder.Symptom : "ЛКМ · Разговор");
-                if (Phase == ServiceWindowPhase.AwaitingPickup) details += "\nУдерживайте ЛКМ на корпусе · принять";
+                if (Phase == ServiceWindowPhase.AwaitingPickup) details += "\n" + PickupPrompt;
                 if (onPlatform) details = ready ? "Готов к выдаче"
                     : reason;
                 if (ready) light = new Color(.35f, 1f, .5f);

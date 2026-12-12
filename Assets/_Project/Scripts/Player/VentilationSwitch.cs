@@ -24,7 +24,11 @@ namespace BORis
         {
             indicator.enabled = IsOn;
             if (IsOn)
+            {
+                var main = intakeParticles.main;
+                main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
                 intakeParticles.Play();
+            }
             else
                 intakeParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }

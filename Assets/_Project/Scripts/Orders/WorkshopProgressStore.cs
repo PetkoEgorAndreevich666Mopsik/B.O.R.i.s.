@@ -5,6 +5,40 @@ using UnityEngine;
 
 namespace BORis
 {
+    public enum IntroductionDrive { Original, Empty, Replacement }
+
+    // The all-zero value is the original v2 assembly, including saves made before drive repair.
+    [Serializable]
+    public struct IntroductionRepair
+    {
+        public IntroductionDrive drive;
+        public bool disconnected, powerObserved, soldered, tested, spoken;
+        // Bits 0–3 are the cover, 4–5 the installed drive. Detached parts have no screws.
+        public int removed, inserted;
+        internal const int DriveOffset = 4;
+        const int CoverMask = 15, DriveMask = 48;
+
+        internal bool Matches(IntroductionRepair other) =>
+            drive == other.drive && disconnected == other.disconnected && powerObserved == other.powerObserved
+            && soldered == other.soldered && tested == other.tested && spoken == other.spoken
+            && removed == other.removed && inserted == other.inserted;
+
+        internal bool IsValid(bool coverParked)
+        {
+            int unsecured = removed | inserted;
+            if ((removed & inserted) != 0 || (unsecured & ~(CoverMask | DriveMask)) != 0) return false;
+            if (coverParked && (unsecured & CoverMask) != 0 || !coverParked && disconnected) return false;
+            if (drive == IntroductionDrive.Empty)
+            {
+                if (!disconnected || (unsecured & DriveMask) != 0) return false;
+            }
+            else if (drive != IntroductionDrive.Original && drive != IntroductionDrive.Replacement) return false;
+            if (!disconnected && (unsecured & DriveMask) != 0) return false;
+            if (powerObserved && drive != IntroductionDrive.Replacement || spoken && !tested) return false;
+            return !tested || drive == IntroductionDrive.Replacement && !coverParked && soldered && unsecured == 0;
+        }
+    }
+
     [Serializable]
     public sealed class WorkshopProgress
     {
@@ -19,10 +53,19 @@ namespace BORis
         public string activeInstance;
         public int activeReward;
         public string lastDeliveredInstance;
+        public bool introductionAtWorkbench;
+        public bool introductionCoverParked;
+        public int introductionCleanZones;
+        public IntroductionRepair introductionRepair;
 
         public bool IsValid => (version == 1 || version == 2) && balance >= 0 && completedOrders >= 0 && activeReward >= 0
             && !(hasSolderingStation && solderingStationOrdered)
             && !string.IsNullOrWhiteSpace(nextOrder)
+            && (version == 2 || !introductionAtWorkbench && !introductionCoverParked && introductionCleanZones == 0)
+            && introductionCleanZones >= 0
+            && (introductionAtWorkbench
+                ? !string.IsNullOrEmpty(activeOrder) && activeOrder == nextOrder && introductionRepair.IsValid(introductionCoverParked)
+                : !introductionCoverParked && introductionCleanZones == 0 && introductionRepair.Matches(default))
             && (string.IsNullOrEmpty(activeOrder) ? string.IsNullOrEmpty(activeInstance) && activeReward == 0
                 : Guid.TryParseExact(activeInstance, "N", out _) && activeInstance != lastDeliveredInstance)
             && (string.IsNullOrEmpty(lastDeliveredInstance) || Guid.TryParseExact(lastDeliveredInstance, "N", out _));

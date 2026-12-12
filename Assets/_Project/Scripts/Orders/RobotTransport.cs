@@ -13,11 +13,27 @@ namespace BORis
         readonly List<Collider> heldColliders = new();
         Transform previousPlace;
         Vector3 carryVelocity;
+        Collider serviceMat;
+        WorkshopSession session;
+        Bounds tableSupport;
         public bool IsCarrying { get; private set; }
         public bool IsAtDelivery { get; private set; }
         public Transform Reception => reception;
         public Collider DeliveryZone => deliveryZone;
         public RobotRepair Robot => workbench != null ? workbench.Robot : null;
+        public bool IsAimingAtSupport { get; private set; }
+
+        void Awake()
+        {
+            session = GetComponent<WorkshopSession>();
+            serviceMat = workbench != null ? workbench.transform.Find("ServiceMat")?.GetComponent<Collider>() : null;
+            if (tablePlacementHint != null)
+            {
+                tableSupport = new Bounds(tablePlacementHint.transform.position, Vector3.zero);
+                foreach (Renderer edge in tablePlacementHint.GetComponentsInChildren<Renderer>(true))
+                    tableSupport.Encapsulate(edge.bounds);
+            }
+        }
 
         public void ReceiveRobot()
         {
@@ -30,7 +46,6 @@ namespace BORis
         public bool TryPickUp(out string reason)
         {
             reason = "";
-            var session = GetComponent<WorkshopSession>();
             if (session != null && session.Window != null && session.Window.Phase == ServiceWindowPhase.Departing)
             {
                 reason = "Дождитесь окончания отправки";
@@ -50,6 +65,8 @@ namespace BORis
             heldColliders.Clear();
             foreach (Collider collider in Robot.GetComponentsInChildren<Collider>())
                 if (collider.enabled) { heldColliders.Add(collider); collider.enabled = false; }
+            if (session != null && session.IsIntroductionPending && tablePlacementHint != null)
+                tablePlacementHint.SetActive(true);
             return true;
         }
 
@@ -77,7 +94,9 @@ namespace BORis
         public Transform PreviewDrop(Ray ray, float reach)
         {
             Transform destination = FindDestination(ray, reach, out bool onTable);
-            if (tablePlacementHint != null) tablePlacementHint.SetActive(IsCarrying && destination != null && onTable);
+            IsAimingAtSupport = IsCarrying && destination != null;
+            bool introduction = session != null && session.IsIntroductionPending;
+            if (tablePlacementHint != null) tablePlacementHint.SetActive(IsCarrying && (introduction || destination != null && onTable));
             if (windowPlacementHint != null) windowPlacementHint.SetActive(IsCarrying && destination != null && !onTable);
             return destination;
         }
@@ -85,6 +104,13 @@ namespace BORis
         Transform FindDestination(Ray ray, float reach, out bool onTable)
         {
             bool hit = Physics.Raycast(ray, out RaycastHit target, reach, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            if (session != null && session.IsIntroductionPending)
+            {
+                onTable = hit && serviceMat != null && target.collider == serviceMat
+                    && target.point.x >= tableSupport.min.x && target.point.x <= tableSupport.max.x
+                    && target.point.z >= tableSupport.min.z && target.point.z <= tableSupport.max.z;
+                return onTable ? workbench.transform : null;
+            }
             onTable = hit && target.collider.GetComponentInParent<Workbench>() == workbench;
             bool onDelivery = deliveryZone != null && deliveryZone.Raycast(ray, out RaycastHit zoneHit, reach)
                 && (!hit || target.collider == deliveryZone || zoneHit.distance <= target.distance + .05f);
@@ -129,6 +155,7 @@ namespace BORis
 
         void ClearPlacementHints()
         {
+            IsAimingAtSupport = false;
             if (tablePlacementHint != null) tablePlacementHint.SetActive(false);
             if (windowPlacementHint != null) windowPlacementHint.SetActive(false);
         }

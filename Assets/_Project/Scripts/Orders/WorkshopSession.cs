@@ -5,6 +5,10 @@ namespace BORis
     public sealed class WorkshopSession : MonoBehaviour
     {
         static bool loadIntroduction;
+        bool savedAtWorkbench, savedCoverParked;
+        int savedCleanZones;
+        IntroductionRepair savedRepair;
+        float nextRepairSave;
         [SerializeField] OrderDefinition introductionOrder;
         [SerializeField] Transform introductionStart;
         [SerializeField] GameObject introductionKit;
@@ -46,6 +50,7 @@ namespace BORis
         public bool CanOfferSolderingOrders => HasSolderingStation && solderingRepairsReady;
         public bool UsesIntroductionProfile { get; private set; }
         public bool IsIntroductionPending => UsesIntroductionProfile && nextOrder == -1;
+        public bool IntroductionCheckpointPending { get; private set; }
         internal static void SelectMenuProfile(bool introduction) => loadIntroduction = introduction;
         public OrderDefinition OfferedOrder
         {
@@ -105,7 +110,8 @@ namespace BORis
             OrderDefinition restoredOrder = data != null && !string.IsNullOrEmpty(data.activeOrder) && orders != null
                 ? System.Array.Find(orders, o => o != null && o.OrderId == data.activeOrder) : null;
             if (introduction && data?.activeOrder == introductionOrder.OrderId) restoredOrder = introductionOrder;
-            if (data != null && (restoredNext < 0 && !introduction || introduction && restoredOrder != null && restoredOrder != introductionOrder
+            if (data != null && (!introduction && (restoredNext < 0 || data.introductionAtWorkbench)
+                || introduction && restoredOrder != null && restoredOrder != introductionOrder
                 || !string.IsNullOrEmpty(data.activeOrder)
                 && (restoredOrder == null || !restoredOrder.IsValid || restoredOrder.RequiresSolderingStation && !data.hasSolderingStation)))
                 reason = "Сохранение не подходит текущим заказам. Файл не изменён. Повторите загрузку у окна.";
@@ -123,7 +129,20 @@ namespace BORis
                 ActiveOrder = restoredOrder;
                 ActiveOrderId = data?.activeInstance;
                 ActiveOrderReward = data != null ? data.activeReward : 0;
-                if (restoredOrder != null && transport != null) transport.ReceiveRobot();
+                if (restoredOrder != null)
+                {
+                    ActiveRobot.IsIntroduction = introduction;
+                    if (introduction && data.introductionAtWorkbench)
+                    {
+                        savedAtWorkbench = true;
+                        savedCoverParked = data.introductionCoverParked;
+                        savedCleanZones = data.introductionCleanZones;
+                        savedRepair = data.introductionRepair;
+                        ActiveRobot.RestoreIntroductionCleaning(savedCleanZones, savedCoverParked);
+                        ActiveRobot.RestoreIntroductionRepair(savedRepair);
+                    }
+                    else if (transport != null) transport.ReceiveRobot();
+                }
                 if (introductionKit != null) introductionKit.SetActive(introduction);
                 if (UsesIntroductionProfile)
                 {
@@ -134,7 +153,9 @@ namespace BORis
                 }
                 lastDeliveredInstance = data?.lastDeliveredInstance;
                 IsProgressReady = true;
-                SaveStatus = reason.Length > 0 ? reason : restoredOrder != null
+                SaveStatus = reason.Length > 0 ? reason : savedAtWorkbench ? "Борис на верстаке. Этапы ремонта восстановлены."
+                    : introduction ? restoredOrder != null ? "Борис ждёт на ленте." : "Завершённые этапы ремонта Бориса сохраняются."
+                    : restoredOrder != null
                     ? "Заказ восстановлен с начала ремонта. Деньги и оборудование загружены."
                     : data != null ? "Прогресс загружен. " + SaveRule : SaveRule;
                 return true;
@@ -150,8 +171,43 @@ namespace BORis
             nextOrder = IsIntroductionPending ? introductionOrder.OrderId
                 : orders != null && orders.Length > 0 && orders[nextOrder] != null ? orders[nextOrder].OrderId : "",
             activeOrder = ActiveOrder != null ? ActiveOrder.OrderId : "", activeInstance = ActiveOrderId,
-            activeReward = ActiveOrderReward, lastDeliveredInstance = lastDeliveredInstance
+            activeReward = ActiveOrderReward, lastDeliveredInstance = lastDeliveredInstance,
+            introductionAtWorkbench = savedAtWorkbench, introductionCoverParked = savedCoverParked,
+            introductionCleanZones = savedCleanZones, introductionRepair = savedRepair
         };
+
+        void LateUpdate()
+        {
+            if (!IsIntroductionPending || ActiveOrder == null || !workbench.HasRobot || transport == null
+                || transport.IsCarrying || Time.unscaledTime < nextRepairSave) return;
+            RobotRepair robot = workbench.Robot;
+            if (!robot.TryCaptureIntroductionRepair(out var repair)) return;
+            int cleanZones = robot.CompletedIntroductionZones;
+            bool coverParked = !robot.Cover.IsInstalled;
+            if (savedAtWorkbench && savedCoverParked == coverParked && savedCleanZones == cleanZones && savedRepair.Matches(repair))
+            {
+                if (IntroductionCheckpointPending) SaveStatus = "Ремонт соответствует последнему сохранению.";
+                IntroductionCheckpointPending = false;
+                return;
+            }
+            var state = Snapshot();
+            state.introductionAtWorkbench = true;
+            state.introductionCoverParked = coverParked;
+            state.introductionCleanZones = cleanZones;
+            state.introductionRepair = repair;
+            if (!Save(state, "Положение Бориса и этапы ремонта сохранены.", out _))
+            {
+                IntroductionCheckpointPending = true;
+                SaveStatus = "Ремонт Бориса пока не сохранён. Повторяем запись.";
+                nextRepairSave = Time.unscaledTime + 3f;
+                return;
+            }
+            IntroductionCheckpointPending = false;
+            savedAtWorkbench = true;
+            savedCoverParked = coverParked;
+            savedCleanZones = cleanZones;
+            savedRepair = repair;
+        }
 
         bool Save(WorkshopProgress progress, string success, out string reason)
         {
@@ -200,6 +256,7 @@ namespace BORis
             visitorRobot = workbench.LoadRobot(offered.RobotPrefab);
             visitorOrder = visitorRobot != null ? offered : null;
             if (visitorRobot == null) { reason = "Не удалось подготовить посетителя"; return false; }
+            visitorRobot.IsIntroduction = IsIntroductionPending;
             if (transport != null) transport.ReceiveRobot();
             if (!IsIntroductionPending) WorkshopAudio.Play(WorkshopSound.OrderAccepted, .3f);
             return true;
@@ -226,7 +283,8 @@ namespace BORis
             snapshot.activeOrder = offeredOrder.OrderId;
             snapshot.activeInstance = System.Guid.NewGuid().ToString("N");
             snapshot.activeReward = offeredOrder.Reward;
-            if (!Save(snapshot, "Заказ сохранён. После запуска ремонт начнётся заново.", out reason))
+            if (!Save(snapshot, IsIntroductionPending ? "Борис на ленте. Заказ сохранён."
+                : "Заказ сохранён. После запуска ремонт начнётся заново.", out reason))
             {
                 if (!prepared) workbench.ClearRobot();
                 return false;

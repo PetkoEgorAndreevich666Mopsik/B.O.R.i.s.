@@ -15,6 +15,7 @@ namespace BORis
 
         public float Progress => repaired != null && repaired.Length > 0 ? (float)repairedCount / repaired.Length : 0f;
         public bool IsRepaired => repaired != null && repaired.Length > 0 && repairedCount == repaired.Length;
+        internal int SegmentCount => segments.Length;
         public float PositionOnSeam(Vector3 point) => transform.InverseTransformPoint(point).x / length + .5f;
         public Vector3 PointOnSeam(float position) => transform.TransformPoint(new Vector3((position - .5f) * length, 0f, -.006f));
 
@@ -24,12 +25,20 @@ namespace BORis
             seamTint = new MaterialPropertyBlock();
             repaired = new bool[segments.Length];
             if (!initiallyRepaired) return;
-            for (int i = 0; i < segments.Length; i++)
-            {
-                repaired[i] = true;
-                if (segments[i] != null) segments[i].sharedMaterial = repairedMaterial;
-            }
-            repairedCount = segments.Length;
+            for (int i = 0; i < segments.Length; i++) RestoreSegment(i);
+        }
+
+        void RestoreSegment(int index)
+        {
+            repaired[index] = true;
+            repairedCount++;
+            var segment = segments[index];
+            if (segment == null) return;
+            segment.SetPropertyBlock(null);
+            segment.sharedMaterial = repairedMaterial;
+            // A continuous raised bead is readable even when the colour change is hard to see.
+            Vector3 scale = segment.transform.localScale;
+            segment.transform.localScale = new Vector3(length / segments.Length, scale.y * 1.65f, scale.z * 1.5f);
         }
 
         void LateUpdate()
@@ -65,9 +74,7 @@ namespace BORis
                 float position = (i + .5f) / repaired.Length;
                 if (repaired[i] || segments[i] == null || position < Mathf.Min(from, to) - radius
                     || position > Mathf.Max(from, to) + radius) continue;
-                repaired[i] = true;
-                segments[i].sharedMaterial = repairedMaterial;
-                repairedCount++;
+                RestoreSegment(i);
                 added++;
             }
             return added;

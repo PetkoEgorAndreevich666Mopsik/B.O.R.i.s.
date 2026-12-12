@@ -13,11 +13,16 @@ namespace BORis
         [SerializeField] Dropdown screenMode;
         [SerializeField] Slider volume;
         [SerializeField] Text volumeLabel;
+        [SerializeField] Text holdModeLabel;
         readonly List<Vector2Int> resolutions = new();
         const string VolumeKey = "BORis.Audio.Volume";
         const string WidthKey = "BORis.Display.Width";
         const string HeightKey = "BORis.Display.Height";
         const string ModeKey = "BORis.Display.Mode";
+        const string HoldModeKey = "BORis.Input.ToggleHold";
+        bool toggleHold;
+
+        public static bool ToggleHoldEnabled => PlayerPrefs.GetInt(HoldModeKey) == 1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void LoadSettings()
@@ -59,6 +64,8 @@ namespace BORis
                 : Screen.fullScreenMode == FullScreenMode.ExclusiveFullScreen ? 1 : 0;
             volume.SetValueWithoutNotify(AudioListener.volume);
             PreviewVolume(volume.value);
+            toggleHold = ToggleHoldEnabled;
+            RefreshHoldMode();
             menu.SetActive(false);
             panel.SetActive(true);
             if (UnityEngine.EventSystems.EventSystem.current != null)
@@ -74,6 +81,7 @@ namespace BORis
             PlayerPrefs.SetInt(HeightKey, size.y);
             PlayerPrefs.SetInt(ModeKey, screenMode.value);
             PlayerPrefs.SetFloat(VolumeKey, volume.value);
+            PlayerPrefs.SetInt(HoldModeKey, toggleHold ? 1 : 0);
             PlayerPrefs.Save();
             Close();
         }
@@ -91,6 +99,18 @@ namespace BORis
         {
             AudioListener.volume = value;
             volumeLabel.text = $"{value:P0}";
+        }
+
+        public void ToggleHoldMode()
+        {
+            toggleHold = !toggleHold;
+            RefreshHoldMode();
+        }
+
+        void RefreshHoldMode()
+        {
+            if (holdModeLabel != null)
+                holdModeLabel.text = toggleHold ? "Захват · Нажатие для включения и отмены" : "Захват · Удерживать ЛКМ";
         }
 
         void Update()

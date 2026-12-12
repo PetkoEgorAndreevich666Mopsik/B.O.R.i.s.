@@ -33,6 +33,8 @@ namespace BORis
         UnityEngine.UI.Text diagnosisHelpLabel;
         int diagnosisHelpLevel;
         bool showDiagnosis;
+        bool introducedCamera, taughtScrew;
+        float cameraHintUntil;
         public bool IsHelpOpen => showHelp;
 
         void Awake()
@@ -58,7 +60,8 @@ namespace BORis
             }
 
             if (controls != null) controls.gameObject.SetActive(false);
-            if (toolsPanel != null) toolsPanel.SetActive(true);
+            bool speaking = robot != null && robot.IsIntroduction && !string.IsNullOrEmpty(robot.BorisSubtitle);
+            if (toolsPanel != null) toolsPanel.SetActive(!speaking);
             if (UnityEngine.InputSystem.Keyboard.current?.f1Key.wasPressedThisFrame == true)
             { showHelp = !showHelp; showDiagnosis = false; WorkshopAudio.Play(WorkshopSound.Hint, .12f); }
             if (UnityEngine.InputSystem.Keyboard.current?.hKey.wasPressedThisFrame == true) ToggleDiagnosis();
@@ -87,11 +90,17 @@ namespace BORis
             }
             bool cleaning = order != null && order.RequiresCleaning;
             bool clean = !cleaning || robot != null && robot.CheckCleaning(out _);
+            bool introduction = interaction.Session != null && interaction.Session.IsIntroductionPending && robot != null;
+            if (introduction && !introducedCamera)
+            {
+                introducedCamera = true;
+                cameraHintUntil = Time.unscaledTime + 7f;
+            }
             bool ready = robot != null && robot.TestResult == RobotTestResult.Passed && clean;
             if (toolsGroup != null) toolsGroup.alpha = robot != null && (robot.IsTesting || robot.IsOnDriveStand) ? .4f : 1f;
 
             if (symptom != null) symptom.gameObject.SetActive(false);
-            if (questPanel != null) questPanel.SetActive(cleaning);
+            if (questPanel != null) questPanel.SetActive(cleaning && !introduction);
             if (robot != null && robot.TestResult == RobotTestResult.Faulty && previousTest != RobotTestResult.Faulty)
                 noticeUntil = Time.unscaledTime + 2.8f;
             previousTest = robot != null ? robot.TestResult : RobotTestResult.NotTested;
@@ -134,28 +143,78 @@ namespace BORis
                 if (!working && interaction.PointedTestButton && robot != null)
                     contextText = robot.CanRunTest(out string testReason) ? "ЛКМ · Проверить руку" : testReason;
                 if (!working && interaction.PointedStand != null) contextText = interaction.PointedStand.Status;
+                Transform cleaningTarget = null;
+                if (introduction)
+                {
+                    if (interaction.Screwdriver != null && interaction.Screwdriver.Target != null) taughtScrew = true;
+                    DirtPatch patch = interaction.Brush?.Target ?? interaction.PointedDirt;
+                    if (patch != null && (interaction.BrushSelected || !working && !patch.IsClean))
+                    {
+                        cleaningTarget = patch.transform;
+                        contextText = !robot.CanClean(patch, out string reason) ? reason
+                            : patch.IsClean ? $"{patch.DisplayName} · чисто"
+                            : interaction.Brush != null && interaction.Brush.IsActive ? $"{patch.DisplayName} · осталась пыль"
+                            : interaction.BrushSelected ? SettingsMenu.ToggleHoldEnabled
+                                ? "ЛКМ · Начните мазок, ведите по пыли" : "Удерживайте ЛКМ и ведите по пыли"
+                            : $"{patch.DisplayName} · пыль · 1: взять щётку";
+                    }
+                    if (!working && interaction.PointedScrew != null && !interaction.BrushSelected && !taughtScrew
+                        && robot.CanTurn(interaction.PointedScrew, out _))
+                    {
+                        cleaningTarget = interaction.PointedScrew.transform;
+                        contextText = SettingsMenu.ToggleHoldEnabled ? "ЛКМ · Начать вращение, повторное нажатие остановит"
+                            : "Удерживайте ЛКМ, пока винт не окажется в лотке";
+                    }
+                    if (!working && !interaction.BrushSelected && interaction.PointedPart == robot.Cover && robot.Cover.IsReleased)
+                    {
+                        cleaningTarget = robot.Cover.transform;
+                        contextText = "ЛКМ · Снять крышку на опору";
+                    }
+                    if (!working && contextText.Length == 0 && !clean)
+                    {
+                        bool exteriorClean = !System.Array.Exists(robot.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean);
+                        contextText = exteriorClean ? robot.Cover.IsInstalled
+                            ? interaction.BrushSelected
+                                ? "Снаружи чисто. Осталась пыль под крышкой. 1 — убрать щётку."
+                                : "Осталась пыль под крышкой. Выкрутите винты."
+                            : "Снаружи чисто. Уберите пыль под крышкой."
+                            : interaction.BrushSelected ? "Проверьте пыль на крышке и левой боковине" : "1 · Взять щётку и очистить корпус";
+                    }
+                    if (!robot.IsTesting && !robot.IsOnDriveStand && clean && contextText.Length == 0)
+                        contextText = IntroductionContext(interaction, robot, ref cleaningTarget);
+                    if (!working && feedback && (interaction.Feedback.StartsWith("Мимо гнезда")
+                        || interaction.Feedback.StartsWith("Место занято")))
+                        contextText = interaction.Feedback;
+                }
                 float solderProgress = -1f;
                 Transform solderTarget = null;
                 var joint = interaction.Soldering != null && interaction.Soldering.IsActive
                     ? interaction.Soldering.Target : interaction.PointedJoint;
-                if (joint != null && !joint.IsRepaired && !interaction.BrushSelected && interaction.SolderingAvailable)
+                if (joint != null && !joint.IsRepaired && !interaction.BrushSelected && interaction.SolderingAvailable
+                    && (!introduction || !interaction.Session.IntroductionCheckpointPending))
                 {
                     solderTarget = joint.transform;
                     solderProgress = joint.Progress;
                     contextText = robot.CanSolder(joint, interaction.Session, out string reason)
-                        ? interaction.Soldering.IsActive ? $"Пайка  {Mathf.RoundToInt(joint.Progress * 100f)}%" : "Зажмите ЛКМ и ведите по шву"
+                        ? SolderHint(interaction.Soldering, joint)
                         : reason;
+                }
+                if (introduction && !working && interaction.Session.IntroductionCheckpointPending)
+                {
+                    contextText = interaction.Session.SaveStatus;
+                    cleaningTarget = null;
                 }
                 if (context != null)
                 {
-                    if (interaction.IsViewMoving || showHelp && solderTarget == null || showDiagnosis) context.Hide();
-                    else context.Present(contextText, interaction.View, solderTarget,
+                    if (speaking) context.Present(robot.BorisSubtitle, interaction.View, immediate: true);
+                    else if (interaction.IsViewMoving || showHelp && solderTarget == null || showDiagnosis) context.Hide();
+                    else context.Present(contextText, interaction.View, solderTarget ?? cleaningTarget,
                         solderProgress >= 0f ? solderProgress
                             : interaction.BrushSelected && interaction.Brush.IsActive && interaction.Brush.Target != null
                                 ? interaction.Brush.Target.Cleanliness : -1f,
                         working || feedback);
                 }
-                else hint.text = contextText;
+                else hint.text = speaking ? robot.BorisSubtitle : contextText;
             }
             if (toolSlots != null)
                 for (int i = 0; i < toolSlots.Length; i++)
@@ -168,7 +227,63 @@ namespace BORis
                         bool selected = i == 2 ? interaction.BrushSelected : interaction.SolderingSelected;
                         toolSlots[i].color = selected ? new Color(.24f, .49f, .44f, .96f) : new Color(.055f, .105f, .13f, .94f);
                     }
-            if (cameraHints != null) cameraHints.gameObject.SetActive(false);
+            if (cameraHints != null)
+            {
+                cameraHints.gameObject.SetActive(introduction && Time.unscaledTime < cameraHintUntil);
+                if (introduction) cameraHints.text = "Ведите с ПКМ · Колесо — зум · R — сброс";
+            }
+        }
+
+        static string SolderHint(SolderingTool tool, SolderJoint joint)
+        {
+            if (!tool.IsActive) return SettingsMenu.ToggleHoldEnabled
+                ? "ЛКМ · Начать пайку, ещё раз — остановить" : "Зажмите ЛКМ и ведите по шву";
+            if (!tool.HasContact) return SettingsMenu.ToggleHoldEnabled
+                ? "Верните жало на шов · ЛКМ — остановить" : "Нет касания · верните жало на шов";
+            if (!tool.IsHeating) return "Пайка · касание · ведите жало вдоль шва";
+            return $"Пайка  {Mathf.RoundToInt(joint.Progress * 100f)}%";
+        }
+
+        static string IntroductionContext(InteractionController input, RobotRepair robot, ref Transform target)
+        {
+            if (input.BrushSelected) return "Чисто · 1 — убрать щётку";
+            if (input.HeldPart != null)
+            {
+                var part = input.HeldPart;
+                if (!robot.CanPlace(part, true, out string reason)) return reason;
+                return input.DropAnchor == null ? "Перетащите деталь в отмеченное гнездо"
+                    : "Отпустите ЛКМ · установить";
+            }
+            if (robot.CanTalk)
+            {
+                target = robot.TalkAnchor;
+                return input.PointedBoris && !robot.HasSpoken ? "ЛКМ · Поговорить" : robot.IntroductionHint;
+            }
+            var screw = input.Screwdriver?.Target ?? input.PointedScrew;
+            if (screw != null)
+            {
+                target = screw.transform;
+                if (screw.IsRemoved) return robot.CanInsertScrew(screw, out string why) ? "Вставьте винт в силуэт" : why;
+                if (!robot.CanTurn(screw, out string reason)) return reason;
+                return screw.IsTight ? "Винт затянут · ЛКМ — выкрутить"
+                    : screw.IsTightening ? "Затяните винт до упора" : "Выкрутите винт до конца";
+            }
+            if (input.PointedConnector != null)
+            {
+                target = input.PointedConnector.transform;
+                if (!robot.CanToggleConnection(input.PointedConnector, out string reason)) return reason;
+                if (robot.HasDrivePower) return robot.PowerStatus + "\nЛКМ · Отключить разъём";
+                return robot.Connector.IsConnected ? "ЛКМ · Отключить разъём" : "Питание отключено · ЛКМ — подключить";
+            }
+            if (input.PointedJoint != null && input.PointedJoint.IsRepaired) return "Контакт восстановлен";
+            if (input.PointedPart is RepairPart drive && drive.Kind == RepairPartKind.Drive && !drive.IsInstalled)
+            {
+                target = drive.transform;
+                if (drive.Faulty) return "Старый привод · неисправен";
+                return robot.CanPlace(drive, true, out string reason) ? "Запасной привод · перетащите в гнездо" : reason;
+            }
+            target = NextHintTarget(input);
+            return robot.IntroductionHint;
         }
 
         public static float CleaningAmount(RobotRepair robot)

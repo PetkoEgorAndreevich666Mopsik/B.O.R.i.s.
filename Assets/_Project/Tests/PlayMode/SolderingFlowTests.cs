@@ -22,11 +22,15 @@ public sealed class SolderingFlowTests
     RobotRepair robot;
     SolderJoint joint;
     SolderingTool tool;
+    const string HoldModeKey = "BORis.Input.ToggleHold";
+    int previousHoldMode;
 
     [UnitySetUp]
     public IEnumerator SetUp()
     {
         fixture.Setup();
+        previousHoldMode = PlayerPrefs.GetInt(HoldModeKey, -1);
+        PlayerPrefs.SetInt(HoldModeKey, 0);
         keyboard = InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/WorkshopPrototype.unity");
@@ -147,6 +151,7 @@ public sealed class SolderingFlowTests
     {
         yield return EnterC();
         OpenCover();
+        yield return WaitForOpenSeam();
         yield return Pointer(ScreenPosition(.5f));
         yield return Press(Key.F);
         Assert.That(interaction.IsInspecting, Is.True);
@@ -227,8 +232,10 @@ public sealed class SolderingFlowTests
 
     IEnumerator WaitForOpenSeam()
     {
+        // Mouse scenarios use the same tray transfer as InteractionController.
+        Assert.That(robot.Cover.StowOnTray(), Is.True);
         float deadline = Time.realtimeSinceStartup + 2f;
-        while ((!SeamIsReachable(.01f) || !SeamIsReachable(.5f) || !SeamIsReachable(.99f))
+        while ((robot.Cover.IsStowing || !SeamIsReachable(.01f) || !SeamIsReachable(.5f) || !SeamIsReachable(.99f))
             && Time.realtimeSinceStartup < deadline)
             yield return null;
         foreach (float position in new[] { .01f, .5f, .99f })
@@ -370,6 +377,65 @@ public sealed class SolderingFlowTests
     }
 
     [UnityTest]
+    public IEnumerator ToggleSolderingFollowsPointerOffSeamAndStopsOnPressOrEscape()
+    {
+        yield return EnterC();
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        PrepareSeam();
+        yield return WaitForOpenSeam();
+        yield return Pointer(ScreenPosition(.05f), true);
+        yield return Pointer(ScreenPosition(.05f));
+        Assert.That(tool.IsActive && tool.HasContact, Is.True);
+        Assert.That(joint.Progress, Is.Zero);
+        yield return Pointer(ScreenPosition(.3f));
+        float progress = joint.Progress;
+        Assert.That(progress, Is.InRange(.2f, .4f));
+        Vector2 away = ScreenPosition(-.4f);
+        yield return Pointer(away);
+        Assert.That(tool.HasContact, Is.False);
+        Assert.That(tool.IsActive, Is.True);
+        Assert.That(tool.GetComponent<AudioSource>().isPlaying, Is.False);
+        Assert.That(Vector2.Distance(interaction.View.WorldToScreenPoint(tool.transform.position), away), Is.LessThan(2f));
+        yield return Pointer(ScreenPosition(.85f));
+        Assert.That(tool.HasContact, Is.True);
+        Assert.That(joint.Progress, Is.EqualTo(progress));
+        yield return Pointer(ScreenPosition(.85f), true);
+        Assert.That(tool.IsActive, Is.False);
+        yield return Pointer(ScreenPosition(.85f));
+        yield return Pointer(ScreenPosition(.85f), true);
+        yield return Pointer(ScreenPosition(.85f));
+        Assert.That(tool.IsActive, Is.True);
+        yield return Press(Key.Escape);
+        Assert.That(tool.IsActive, Is.False);
+        Assert.That(interaction.IsAtWorkbench, Is.True);
+        Assert.That(joint.Progress, Is.EqualTo(progress));
+    }
+
+    [UnityTest]
+    public IEnumerator FastTravelRequiresClearSightAlongTheStroke()
+    {
+        yield return EnterC();
+        PrepareSeam();
+        yield return WaitForOpenSeam();
+        var blocker = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        blocker.transform.position = Vector3.Lerp(interaction.View.transform.position, joint.PointOnSeam(.5f), .5f);
+        blocker.transform.localScale = Vector3.one * .025f;
+        Physics.SyncTransforms();
+        Assert.That(SeamIsReachable(.5f), Is.False);
+        yield return Pointer(ScreenPosition(.01f), true);
+        Assert.That(tool.HasContact, Is.True);
+        yield return Pointer(ScreenPosition(.99f), true);
+        Assert.That(tool.HasContact, Is.True);
+        Assert.That(joint.Progress, Is.Zero);
+        blocker.SetActive(false);
+        Object.Destroy(blocker);
+        yield return Pointer(ScreenPosition(.01f), true);
+        Assert.That(joint.IsRepaired, Is.True);
+        Assert.That(tool.IsActive, Is.False);
+        Assert.That(tool.GetComponent<AudioSource>().isPlaying, Is.False);
+    }
+
+    [UnityTest]
     public IEnumerator LostContactAndOcclusionCannotBridgeUnvisitedSegments()
     {
         yield return EnterC(); PrepareSeam();
@@ -452,7 +518,8 @@ public sealed class SolderingFlowTests
         yield return EnterC(); PrepareSeam();
         var old = robot.InstalledDrive;
         foreach (var screw in old.Screws) robot.Turn(screw, -10000f);
-        robot.TryPlace(old, false, out _);
+        Assert.That(robot.TryPlace(old, false, out _), Is.True);
+        Assert.That(old.StowOnTray(), Is.True);
         var replacement = robot.GetComponentsInChildren<RepairPart>().Single(p => p.Kind == RepairPartKind.Drive && !p.IsInstalled && p != old);
         Assert.That(replacement.Faulty, Is.False);
         Assert.That(robot.TryPlace(replacement, true, out _), Is.True);
@@ -475,14 +542,17 @@ public sealed class SolderingFlowTests
         Assert.That(robot.TestResult, Is.EqualTo(RobotTestResult.Faulty));
         Assert.That(session.CanDeliverOrder(out _), Is.False);
         PrepareSeam();
-        yield return new WaitForSeconds(.6f);
+        yield return WaitForOpenSeam();
         yield return Pointer(ScreenPosition(.1f), true);
+        Assert.That(tool.IsActive, Is.True, PointerState(ScreenPosition(.1f)));
         var overlay = new GameObject("SolderBlockingUI", typeof(RectTransform), typeof(Image));
-        overlay.transform.SetParent(Object.FindAnyObjectByType<Canvas>().transform, false);
+        var hud = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint").canvas;
+        overlay.transform.SetParent(hud.rootCanvas.transform, false);
         var rect = overlay.GetComponent<RectTransform>();
         rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one;
         rect.offsetMin = rect.offsetMax = Vector2.zero;
         yield return null; yield return null;
+        Assert.That(interaction.IsPointerOverUI, Is.True, PointerState(ScreenPosition(.1f)));
         Assert.That(tool.IsActive, Is.False);
         Assert.That(joint.Progress, Is.Zero);
         Object.Destroy(overlay);
@@ -491,6 +561,8 @@ public sealed class SolderingFlowTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        if (previousHoldMode < 0) PlayerPrefs.DeleteKey(HoldModeKey);
+        else PlayerPrefs.SetInt(HoldModeKey, previousHoldMode);
         var scene = SceneManager.GetActiveScene();
         SceneManager.SetActiveScene(SceneManager.CreateScene("SolderCleanup"));
         yield return SceneManager.UnloadSceneAsync(scene);
