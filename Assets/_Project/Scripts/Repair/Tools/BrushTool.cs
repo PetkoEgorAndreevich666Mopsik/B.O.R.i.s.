@@ -116,14 +116,12 @@ namespace BORis
                 : 0f;
             bool changesSurface = hasSurfaceAnchor && normalAngle >= normalTransitionAngle;
 
-            // Do not let a ray jump from the current face to a distant or opposite face.
-            // The user must move through the edge, where both contact points are close.
             if (changesSurface && (normalAngle > maxNormalTransitionAngle
                 || Vector3.Distance(surfaceAnchorPoint, hit.point) > maxNormalTransitionDistance))
             {
                 Target = null;
                 HasContact = false;
-                hasPrevious = hasContactPose = false;
+                hasPrevious = hasContactPose = hasSurfaceAnchor = false;
                 audioSource.Stop();
                 StopDust();
                 return;

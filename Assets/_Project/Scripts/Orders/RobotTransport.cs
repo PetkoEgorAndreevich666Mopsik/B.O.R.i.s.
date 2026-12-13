@@ -15,7 +15,6 @@ namespace BORis
         Vector3 carryVelocity;
         Collider serviceMat;
         WorkshopSession session;
-        Bounds tableSupport;
         public bool IsCarrying { get; private set; }
         public bool IsAtDelivery { get; private set; }
         public Transform Reception => reception;
@@ -27,12 +26,6 @@ namespace BORis
         {
             session = GetComponent<WorkshopSession>();
             serviceMat = workbench != null ? workbench.transform.Find("ServiceMat")?.GetComponent<Collider>() : null;
-            if (tablePlacementHint != null)
-            {
-                tableSupport = new Bounds(tablePlacementHint.transform.position, Vector3.zero);
-                foreach (Renderer edge in tablePlacementHint.GetComponentsInChildren<Renderer>(true))
-                    tableSupport.Encapsulate(edge.bounds);
-            }
         }
 
         public void ReceiveRobot()
@@ -108,9 +101,8 @@ namespace BORis
             bool hit = Physics.Raycast(ray, out RaycastHit target, reach, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             if (session != null && session.IsIntroductionPending)
             {
-                onTable = hit && serviceMat != null && target.collider == serviceMat
-                    && target.point.x >= tableSupport.min.x && target.point.x <= tableSupport.max.x
-                    && target.point.z >= tableSupport.min.z && target.point.z <= tableSupport.max.z;
+                onTable = hit && target.collider.GetComponentInParent<Workbench>() == workbench
+                    && (target.collider == serviceMat || target.collider.name == "TableTop");
                 return onTable ? workbench.transform : null;
             }
             onTable = hit && target.collider.GetComponentInParent<Workbench>() == workbench;

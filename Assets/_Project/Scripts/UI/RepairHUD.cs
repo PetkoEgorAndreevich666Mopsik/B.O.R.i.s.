@@ -35,6 +35,8 @@ namespace BORis
         bool showDiagnosis;
         bool introducedCamera, taughtScrew;
         float cameraHintUntil;
+        Transform suggestedTarget;
+        float progressAt, previousCleaning;
         public bool IsHelpOpen => showHelp;
 
         void Awake()
@@ -56,6 +58,8 @@ namespace BORis
                 noticeUntil = 0f;
                 diagnosisHelpLevel = 0;
                 showHelp = showDiagnosis = false;
+                suggestedTarget = null;
+                progressAt = Time.unscaledTime;
                 if (cleaningProgress != null) cleaningProgress.fillAmount = CleaningAmount(robot);
             }
 
@@ -67,11 +71,6 @@ namespace BORis
             if (UnityEngine.InputSystem.Keyboard.current?.hKey.wasPressedThisFrame == true) ToggleDiagnosis();
             if (helpPanel != null) helpPanel.SetActive(false);
             if (diagnosisButton != null) diagnosisButton.gameObject.SetActive(false);
-            if (hintHighlight != null)
-            {
-                if (showHelp) hintHighlight.Show(NextHintTarget(interaction), interaction.View);
-                else hintHighlight.Hide();
-            }
             if (collapseButton != null) collapseButton.gameObject.SetActive(false);
             OrderDefinition order = interaction.ActiveOrder;
             if (diagnosisPanel != null) diagnosisPanel.SetActive(showDiagnosis);
@@ -112,6 +111,25 @@ namespace BORis
                 repairNotice.color = ready ? new Color(.65f, .89f, .8f) : Color.white;
             }
             float cleanliness = CleaningAmount(robot);
+            Transform nextTarget = NextHintTarget(interaction);
+            bool manipulating = interaction.HeldPart != null || interaction.HeldLimb != null
+                || interaction.Screwdriver != null && interaction.Screwdriver.IsTurning
+                || interaction.Soldering != null && interaction.Soldering.IsActive
+                || interaction.Welder != null && interaction.Welder.IsActive
+                || interaction.Brush != null && interaction.Brush.IsActive
+                    && interaction.Brush.Target != null && !interaction.Brush.Target.IsClean;
+            if (nextTarget != suggestedTarget || Mathf.Abs(cleanliness - previousCleaning) > .001f
+                || interaction.IsViewMoving || manipulating)
+                progressAt = Time.unscaledTime;
+            suggestedTarget = nextTarget;
+            previousCleaning = cleanliness;
+            bool guide = !speaking && !showDiagnosis && !interaction.IsViewMoving
+                && (showHelp || !manipulating && Time.unscaledTime - progressAt >= 4f);
+            if (hintHighlight != null)
+            {
+                if (guide) hintHighlight.Show(nextTarget, interaction.View);
+                else hintHighlight.Hide();
+            }
             if (assemblyState != null)
             {
                 assemblyState.text = $"{Mathf.RoundToInt(cleanliness * 100f)}%";
@@ -147,6 +165,14 @@ namespace BORis
                         : robot.CanRunTest(out string testReason) ? "ЛКМ · Проверить руку" : testReason;
                 if (!working && interaction.PointedStand != null) contextText = interaction.PointedStand.Status;
                 Transform cleaningTarget = null;
+                if (!introduction && !working && contextText.Length == 0)
+                {
+                    Transform pointed = interaction.PointedScrew != null ? interaction.PointedScrew.transform
+                        : interaction.PointedConnector != null ? interaction.PointedConnector.transform
+                        : interaction.PointedPart != null && interaction.PointedPart.IsReleased ? interaction.PointedPart.transform : null;
+                    contextText = RepairHintTarget.Describe(robot, pointed, interaction.BrushSelected);
+                    if (contextText.Length > 0) cleaningTarget = pointed;
+                }
                 if (introduction)
                 {
                     if (interaction.Screwdriver != null && interaction.Screwdriver.Target != null) taughtScrew = true;
@@ -217,10 +243,21 @@ namespace BORis
                     contextText = interaction.Session.SaveStatus;
                     cleaningTarget = null;
                 }
+                bool finishedSurface = cleaningTarget != null && cleaningTarget.TryGetComponent<DirtPatch>(out var finishedPatch)
+                    && finishedPatch.IsClean;
+                if (guide && (contextText.Length == 0 || finishedSurface))
+                {
+                    contextText = RepairHintTarget.Describe(robot, nextTarget, interaction.BrushSelected);
+                    if (!clean && robot != null && robot.Cover.IsInstalled
+                        && !System.Array.Exists(robot.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean))
+                        contextText = interaction.BrushSelected ? "Под крышкой ещё пыль · 1: убрать щётку"
+                            : "Под крышкой ещё пыль · выкрутите винты";
+                    cleaningTarget = nextTarget;
+                }
                 if (context != null)
                 {
                     if (speaking) context.Present(robot.BorisSubtitle, interaction.View, immediate: true);
-                    else if (interaction.IsViewMoving || showHelp && solderTarget == null || showDiagnosis) context.Hide();
+                    else if (interaction.IsViewMoving || showDiagnosis) context.Hide();
                     else context.Present(contextText, interaction.View, solderTarget ?? cleaningTarget,
                         solderProgress >= 0f ? solderProgress
                             : interaction.BrushSelected && interaction.Brush.IsActive && interaction.Brush.Target != null

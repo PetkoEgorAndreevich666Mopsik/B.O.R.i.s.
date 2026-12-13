@@ -35,6 +35,7 @@ namespace BORis
         Quaternion inspectionStartRotation, inspectionDisplayRotation;
         Pose robotRestPose;
         Vector3 robotDisplayPosition;
+        Vector3 workCenterLocal;
         Quaternion robotDisplayRotation;
         bool hasRobotDisplayPosition;
         float inspectionDistance, minimumDistance;
@@ -196,7 +197,7 @@ namespace BORis
             previousFieldOfView = camera.fieldOfView;
             orbitWorkArea = orbitAroundRobot;
             workYaw = 0f;
-            workPitch = 38f;
+            workPitch = 48f;
             overviewPosition = cameraAnchor.position;
             overviewRotation = cameraAnchor.rotation;
             cameraVelocity = Vector3.zero;
@@ -283,9 +284,13 @@ namespace BORis
             }
             else if (orbitWorkArea)
             {
-                // Frame the work surface, so removing the cover never recenters the camera.
-                inspectionPivot = robotRestPose.position + transform.up * .2f;
-                initialDistance = inspectionDistance = 2.65f;
+                if (!hasRobotDisplayPosition)
+                {
+                    workCenterLocal = inspectionRoot.InverseTransformPoint(bounds.center);
+                    hasRobotDisplayPosition = true;
+                }
+                inspectionPivot = inspectionRoot.TransformPoint(workCenterLocal);
+                initialDistance = inspectionDistance = 2.35f;
                 minimumDistance = Mathf.Clamp(bounds.extents.magnitude + inspectionCamera.nearClipPlane + .1f, 1.05f, initialDistance);
                 maximumDistance = 3.1f;
                 WorkAreaCameraPose(out overviewPosition, out overviewRotation);
@@ -364,7 +369,7 @@ namespace BORis
             if (orbitWorkArea && liftedPart == null)
             {
                 workYaw = 0f;
-                workPitch = 38f;
+                workPitch = 48f;
                 return;
             }
             inspectionRoot.SetPositionAndRotation(inspectionStartPosition, inspectionDisplayRotation);

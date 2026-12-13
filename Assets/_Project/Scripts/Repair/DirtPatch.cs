@@ -394,6 +394,11 @@ namespace BORis
                 }
             if (cleaned == 0) return 0;
             remainingDirty -= cleaned;
+            if (IsClean)
+            {
+                RestoreClean();
+                return cleaned;
+            }
             mask.SetPixels32(pixels);
             mask.Apply(false);
             return cleaned;

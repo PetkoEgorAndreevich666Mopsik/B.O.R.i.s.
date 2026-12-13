@@ -97,6 +97,7 @@ namespace BORis
         public static string DefaultPath => Environment.GetEnvironmentVariable("BORIS_SAVE_PATH")
             ?? Path.Combine(Application.persistentDataPath, "workshop.json");
         public static string IntroductionPath => Path.ChangeExtension(DefaultPath, "intro.json");
+        public static string CoastalPath => Path.ChangeExtension(DefaultPath, "coastal.json");
 
         WorkshopProgress Read(string path)
         {

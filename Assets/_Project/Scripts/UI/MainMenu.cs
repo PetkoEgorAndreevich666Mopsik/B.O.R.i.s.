@@ -8,7 +8,7 @@ namespace BORis
 {
     public sealed class MainMenu : MonoBehaviour
     {
-        [SerializeField] string workshopScene = "WorkshopPrototype";
+        [SerializeField] string workshopScene = "CoastalWorkshop";
         [SerializeField] OrderDefinition firstOrder;
         [SerializeField] Button newGameButton;
         [SerializeField] Button continueButton;
@@ -17,6 +17,8 @@ namespace BORis
         bool starting;
         bool confirmReset;
         Vector2 lastPointer;
+        string IntroductionSavePath => workshopScene == "CoastalWorkshop"
+            ? WorkshopProgressStore.CoastalPath : WorkshopProgressStore.IntroductionPath;
 
         void Awake()
         {
@@ -25,7 +27,7 @@ namespace BORis
             Cursor.visible = true;
             lastPointer = Mouse.current?.position.ReadValue() ?? Vector2.zero;
             if (status != null) status.text = "";
-            var introduction = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+            var introduction = new WorkshopProgressStore(IntroductionSavePath, 2);
             var legacy = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
             if (continueButton != null)
             {
@@ -63,7 +65,7 @@ namespace BORis
                 ShowStatus("Новая игра недоступна: проверьте первый заказ.");
                 return;
             }
-            var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+            var store = new WorkshopProgressStore(IntroductionSavePath, 2);
             if (!confirmReset && (System.IO.File.Exists(store.FilePath) || System.IO.File.Exists(store.FilePath + ".bak")))
             {
                 confirmReset = true;
@@ -86,9 +88,9 @@ namespace BORis
 
         void ContinueProfile(bool introduction)
         {
-            if (!CanEnter()) return;
+            if (!CanEnter(introduction)) return;
             var store = introduction
-                ? new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2)
+                ? new WorkshopProgressStore(IntroductionSavePath, 2)
                 : new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
             if (!store.TryLoad(out WorkshopProgress progress, out string reason))
             {
@@ -103,10 +105,10 @@ namespace BORis
             EnterWorkshop(introduction);
         }
 
-        bool CanEnter()
+        bool CanEnter(bool introduction = true)
         {
             if (starting) return false;
-            if (Application.CanStreamedLevelBeLoaded(workshopScene)) return true;
+            if (Application.CanStreamedLevelBeLoaded(introduction ? workshopScene : "WorkshopPrototype")) return true;
             ShowStatus("Сцена мастерской недоступна.");
             return false;
         }
@@ -123,7 +125,7 @@ namespace BORis
             if (continueButton != null) continueButton.interactable = false;
             if (legacyButton != null) legacyButton.interactable = false;
             WorkshopSession.SelectMenuProfile(introduction);
-            SceneManager.LoadSceneAsync(workshopScene);
+            SceneManager.LoadSceneAsync(introduction ? workshopScene : "WorkshopPrototype");
         }
 
         public void Quit()

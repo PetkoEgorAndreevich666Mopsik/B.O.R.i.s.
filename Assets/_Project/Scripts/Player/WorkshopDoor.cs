@@ -16,6 +16,9 @@ namespace BORis
         CharacterController operatorBody;
         bool targetOpen;
         float travel;
+        float swingAngle;
+        BoxCollider panel;
+        readonly Collider[] obstacles = new Collider[16];
 
         public float OpenFraction => Mathf.SmoothStep(0f, 1f, travel);
 
@@ -23,25 +26,12 @@ namespace BORis
         {
             closedPosition = transform.localPosition;
             closedRotation = transform.localRotation;
-            var panel = GetComponent<BoxCollider>();
+            panel = GetComponent<BoxCollider>();
             travelBounds = panel.bounds;
             if (openAngle == 0f)
             {
                 Vector3 worldOffset = transform.parent != null ? transform.parent.TransformVector(openOffset) : openOffset;
                 travelBounds.Encapsulate(new Bounds(travelBounds.center + worldOffset, travelBounds.size));
-                return;
-            }
-
-            // Include the middle of the swing, not just the end positions.
-            Vector3 min = panel.center - panel.size * .5f;
-            Vector3 max = panel.center + panel.size * .5f;
-            for (int step = 1; step <= 8; step++)
-            {
-                var rotation = Quaternion.Euler(0f, openAngle * step / 8f, 0f);
-                foreach (float x in new[] { min.x, max.x })
-                foreach (float y in new[] { min.y, max.y })
-                foreach (float z in new[] { min.z, max.z })
-                    travelBounds.Encapsulate(transform.TransformPoint(rotation * new Vector3(x, y, z)));
             }
             travelBounds.Expand(.02f);
         }
@@ -49,7 +39,15 @@ namespace BORis
         public bool TryToggle(CharacterController body)
         {
             if (!isActiveAndEnabled) return false;
-            if ((targetOpen || openAngle != 0f) && travelBounds.Intersects(body.bounds)) return false;
+            if (body == null) return false;
+            if (openAngle == 0f && targetOpen && travelBounds.Intersects(body.bounds)) return false;
+
+            if (!targetOpen && travel <= 0f && openAngle != 0f)
+            {
+                Vector3 center = transform.TransformPoint(panel.center);
+                Vector3 motion = Vector3.Cross(transform.up, center - transform.position);
+                swingAngle = Mathf.Abs(openAngle) * (Vector3.Dot(motion, body.bounds.center - center) > 0f ? -1f : 1f);
+            }
 
             operatorBody = body;
             targetOpen = !targetOpen;
@@ -60,16 +58,32 @@ namespace BORis
         void Update()
         {
             if (targetOpen ? travel >= 1f : travel <= 0f) return;
-            if (operatorBody != null && travelBounds.Intersects(operatorBody.bounds))
+            if (openAngle == 0f && operatorBody != null && travelBounds.Intersects(operatorBody.bounds))
             {
-                if (openAngle != 0f) return;
                 if (!targetOpen) targetOpen = true;
             }
 
-            travel = Mathf.MoveTowards(travel, targetOpen ? 1f : 0f, Time.deltaTime / TravelTime);
+            float next = Mathf.MoveTowards(travel, targetOpen ? 1f : 0f, Time.deltaTime / TravelTime);
+            if (openAngle != 0f && BlocksSwing(next)) return;
+            travel = next;
             float fraction = OpenFraction;
             transform.SetLocalPositionAndRotation(closedPosition + openOffset * fraction,
-                closedRotation * Quaternion.Euler(0f, openAngle * fraction, 0f));
+                closedRotation * Quaternion.Euler(0f, swingAngle * fraction, 0f));
+        }
+
+        bool BlocksSwing(float next)
+        {
+            Quaternion localRotation = closedRotation * Quaternion.Euler(0f, swingAngle * Mathf.SmoothStep(0f, 1f, next), 0f);
+            Quaternion rotation = transform.parent != null ? transform.parent.rotation * localRotation : localRotation;
+            Vector3 position = closedPosition + openOffset * Mathf.SmoothStep(0f, 1f, next);
+            if (transform.parent != null) position = transform.parent.TransformPoint(position);
+            Vector3 scale = transform.lossyScale;
+            Vector3 center = position + rotation * Vector3.Scale(panel.center, scale);
+            Vector3 half = Vector3.Scale(panel.size, new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z))) * .5f;
+            int count = Physics.OverlapBoxNonAlloc(center, half, obstacles, rotation, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+                if (obstacles[i] is CharacterController) return true;
+            return false;
         }
     }
 }

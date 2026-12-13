@@ -4305,7 +4305,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9e98c5eed5024f2cbc533bc796b4f596, type: 3}
   m_Name: 
   m_EditorClassIdentifier: BORis.Runtime::BORis.MainMenu
-  workshopScene: WorkshopPrototype
+  workshopScene: CoastalWorkshop
   firstOrder: {fileID: 11400000, guid: 680b9a812cd781c418d538cc175fd977, type: 2}
   newGameButton: {fileID: 1532517881}
   continueButton: {fileID: 1638242590}
@@ -7102,14 +7102,6 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2137187034}
   m_CullTransparentMesh: 1
---- !u!1660057539 &9223372036854775807
-SceneRoots:
-  m_ObjectHideFlags: 0
-  m_Roots:
-  - {fileID: 122249332}
-  - {fileID: 1554697995}
-  - {fileID: 1248711244}
-  - {fileID: 350326453}
 --- !u!1 &8731100000
 GameObject:
   m_ObjectHideFlags: 0
@@ -7326,7 +7318,8 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: "Захват · Удерживать ЛКМ"
+  m_Text: "\u0417\u0430\u0445\u0432\u0430\u0442 \xB7 \u0423\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0442\u044C
+    \u041B\u041A\u041C"
 --- !u!222 &8731100009
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -7335,3 +7328,11 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 8731100006}
   m_CullTransparentMesh: 1
+--- !u!1660057539 &9223372036854775807
+SceneRoots:
+  m_ObjectHideFlags: 0
+  m_Roots:
+  - {fileID: 122249332}
+  - {fileID: 1554697995}
+  - {fileID: 1248711244}
+  - {fileID: 350326453}

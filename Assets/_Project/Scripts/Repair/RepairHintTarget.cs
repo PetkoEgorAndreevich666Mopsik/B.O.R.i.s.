@@ -87,6 +87,26 @@ namespace BORis
             return robot.CanPlace(cover, true, out _) ? cover.transform : cover.TrayAnchor;
         }
 
+        public static string Describe(RobotRepair robot, Transform target, bool brushSelected)
+        {
+            if (robot == null || target == null) return "";
+            if (target.TryGetComponent<DirtPatch>(out var patch))
+                return brushSelected ? "Ведите щёткой по пыли" : "1 · Щётка";
+            if (target.TryGetComponent<ScrewFastener>(out var screw))
+                return brushSelected ? "1 · Убрать щётку и перейти к винтам"
+                    : SettingsMenu.ToggleHoldEnabled ? "ЛКМ · Вращать винт"
+                    : screw.IsRemoved ? "Удерживайте ЛКМ · вкрутить" : "Удерживайте ЛКМ · вращать винт";
+            if (target == robot.Cover.transform && robot.Cover.IsInstalled)
+                return brushSelected ? "1 · Убрать щётку" : "ЛКМ · Снять крышку";
+            if (target.TryGetComponent<RepairPart>(out var part))
+                return part.IsInstalled ? robot.CanMove(part, out _) ? "ЛКМ · Снять деталь" : "ЛКМ · Осмотреть деталь"
+                    : "Перетащите деталь в гнездо";
+            if (target.TryGetComponent<RepairConnector>(out var connector))
+                return connector.IsConnected ? "ЛКМ · Отключить питание" : "ЛКМ · Подключить питание";
+            if (target.TryGetComponent<SolderJoint>(out _)) return "Удерживайте ЛКМ · ведите по шву";
+            return "";
+        }
+
         static Transform ScrewTarget(RobotRepair robot, RepairPart part, bool tightening)
         {
             foreach (var screw in part.Screws)

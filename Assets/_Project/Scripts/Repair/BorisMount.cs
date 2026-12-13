@@ -51,7 +51,7 @@ namespace BORis
             pick.size = new Vector3(.16f, .59f, .159f);
             Park();
 
-            Seam = Child(transform, "Weld " + label, arm ? new(-.046f, .035f, -.143f) : new(0, .085f, -.364f));
+            Seam = Child(transform, "Weld " + label, arm ? new(-.13f, .035f, -.143f) : new(0, .085f, -.364f));
             Seam.localRotation = Quaternion.Euler(arm ? 30 : 44, 0, 0);
             var socket = Seam.gameObject.AddComponent<BoxCollider>();
             socket.size = new Vector3(.23f, .104f, .036f);

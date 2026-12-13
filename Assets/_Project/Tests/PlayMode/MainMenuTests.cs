@@ -258,9 +258,9 @@ public sealed class MainMenuFlowTests
     }
 
     [UnityTest]
-    public IEnumerator ToggleCarryRequiresTheMatAndContinueRestoresCleaningAndParkedCover()
+    public IEnumerator ToggleCarryAcceptsTableAndContinueRestoresCleaningAndParkedCover()
     {
-        var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
         var instance = Guid.NewGuid().ToString("N");
         Assert.That(store.TryReset(new WorkshopProgress
         {
@@ -332,6 +332,11 @@ public sealed class MainMenuFlowTests
         player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
         controller.enabled = true;
         yield return new WaitForSecondsRealtime(.15f);
+        var top = mat.GetComponentInParent<Workbench>().transform.Find("TableTop").GetComponent<Collider>();
+        Vector3 outsideMat = new(top.bounds.min.x + .12f, top.bounds.max.y, top.bounds.center.z);
+        var tableRay = new Ray(outsideMat + Vector3.up * 2f, Vector3.down);
+        Assert.That(session.Transport.PreviewDrop(tableRay, 3f), Is.SameAs(top.GetComponentInParent<Workbench>().transform),
+            "The tabletop must accept the robot outside the small service mat.");
         LookAt(player, mat.bounds.center - Vector3.forward * .2f);
         yield return null;
         Assert.That(session.Transport.IsAimingAtSupport, Is.True);
@@ -465,7 +470,7 @@ public sealed class MainMenuFlowTests
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         Assert.That(session.IsProgressReady, Is.True);
         Assert.That(session.IsIntroductionPending, Is.True);
-        Assert.That(session.SavePath, Is.EqualTo(WorkshopProgressStore.IntroductionPath));
+        Assert.That(session.SavePath, Is.EqualTo(WorkshopProgressStore.CoastalPath));
         Assert.That(session.Balance, Is.Zero);
         Assert.That(session.HasSolderingStation, Is.True);
         Assert.That(GameObject.Find("Introduction kit and descent"), Is.Not.Null);
@@ -484,13 +489,16 @@ public sealed class MainMenuFlowTests
         Assert.That(session.ActiveOrder, Is.Null);
         Assert.That(session.VisitorRobot, Is.Null);
 
-        yield return WalkTo(player, new Vector3(-5.68f, .05f, -2.05f));
-        LookAt(player, opening.EntryDoor.GetComponent<BoxCollider>().bounds.center);
+        Vector3 doorway = opening.EntryDoor.GetComponent<BoxCollider>().bounds.center;
+        Vector3 approach = doorway;
+        approach.y = threshold.position.y;
+        yield return WalkTo(player, approach - threshold.forward * .9f);
+        LookAt(player, doorway);
         yield return PressMouse();
         yield return new WaitForSecondsRealtime(.6f);
         Assert.That(opening.EntryDoor.OpenFraction, Is.GreaterThan(.95f));
-        yield return WalkTo(player, new Vector3(-5.16f, .05f, -3.33f));
-        yield return WalkTo(player, new Vector3(-3.40f, .05f, -3.33f));
+        doorway.y = threshold.position.y;
+        yield return WalkTo(player, doorway + threshold.forward * 1.15f);
         var lightSwitch = GameObject.Find("Main light switch").GetComponent<Collider>();
         LookAt(player, lightSwitch.bounds.center);
         yield return PressMouse();
@@ -556,10 +564,12 @@ public sealed class MainMenuFlowTests
     }
 
     [UnityTest]
-    public IEnumerator LocalLightsAndCurtainsWorkIndependently()
+    public IEnumerator PrototypeLocalLightsAndCurtainsWorkIndependently()
     {
+        typeof(MainMenu).GetField("workshopScene", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .SetValue(Object.FindAnyObjectByType<MainMenu>(), "WorkshopPrototype");
         Click(ButtonNamed("NewGameButton"));
-        yield return WaitForWorkshop();
+        yield return WaitForWorkshop("WorkshopPrototype");
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         var player = Object.FindAnyObjectByType<PlayerController>();
         var task = GameObject.Find("TaskLight").GetComponent<Light>();
@@ -641,20 +651,20 @@ public sealed class MainMenuFlowTests
     {
         byte[] legacy = File.ReadAllBytes(WorkshopProgressStore.DefaultPath);
         Click(ButtonNamed("LegacyOrderButton"));
-        yield return WaitForWorkshop();
+        yield return WaitForWorkshop("WorkshopPrototype");
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         Assert.That(session.UsesIntroductionProfile, Is.False);
         Assert.That(session.IsProgressReady, Is.True, session.SaveStatus);
         Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("C"));
         Assert.That(session.Balance, Is.EqualTo(999));
-        Assert.That(File.Exists(WorkshopProgressStore.IntroductionPath), Is.False);
+        Assert.That(File.Exists(WorkshopProgressStore.CoastalPath), Is.False);
         Assert.That(File.ReadAllBytes(WorkshopProgressStore.DefaultPath), Is.EqualTo(legacy));
     }
 
     [UnityTest]
     public IEnumerator IntroductionProfileWithAnOpenServiceWindowOffersOnlyRegularOrders()
     {
-        var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
         Assert.That(store.TryReset(new WorkshopProgress
         {
             version = 2, nextOrder = "A-001", hasSolderingStation = true
@@ -676,8 +686,8 @@ public sealed class MainMenuFlowTests
     public IEnumerator BorisMouseRepairFromNewGameToFirstConversation()
     {
         yield return AcceptAndContinueBoris();
-        var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
-        yield return RepairThroughSpeech(store, false);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        yield return RepairThroughSpeech(store, true);
     }
 
 #if UNITY_EDITOR
@@ -843,7 +853,7 @@ public sealed class MainMenuFlowTests
                 drive = IntroductionDrive.Replacement, powerObserved = true, soldered = true, tested = true, spoken = true
             }
         };
-        var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
         Assert.That(store.TryReset(saved, out _), Is.True);
         yield return ResumeRepair(false);
         var player = Object.FindAnyObjectByType<PlayerController>();
@@ -856,7 +866,7 @@ public sealed class MainMenuFlowTests
         yield return null;
         yield return PressMouse();
         yield return new WaitForSecondsRealtime(1.3f);
-        yield return FinishBoris(false, true);
+        yield return FinishBoris(true, true);
     }
 
     IEnumerator FinishBoris(bool coastal, bool block = false)
@@ -930,7 +940,9 @@ public sealed class MainMenuFlowTests
             yield return Move(mount.Point(.99f), toggle);
             Assert.That(input.Welder.IsActive, Is.False);
             yield return Move(mount.Point(.99f));
+            Assert.That(input.PointedMount, Is.SameAs(mount), $"Restarting {mount.Label} blocked by {input.PointedObject}");
             yield return Move(mount.Point(.99f), true);
+            Assert.That(input.Welder.IsActive && input.Welder.Contact, Is.True, $"No contact at {mount.Label} end");
             yield return Move(mount.Point(.02f), !toggle);
             yield return Move(mount.Point(.02f));
             Assert.That(mount.Welded, Is.True, $"{mount.Label} {mount.Progress}");
@@ -1041,19 +1053,19 @@ public sealed class MainMenuFlowTests
         }
     }
 
-    IEnumerator WaitForWorkshop()
+    IEnumerator WaitForWorkshop(string scene = "CoastalWorkshop")
     {
         float deadline = Time.realtimeSinceStartup + 20f;
-        while (SceneManager.GetActiveScene().name != "WorkshopPrototype" && Time.realtimeSinceStartup < deadline) yield return null;
+        while (SceneManager.GetActiveScene().name != scene && Time.realtimeSinceStartup < deadline) yield return null;
         yield return null;
         yield return null;
-        Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("WorkshopPrototype"));
+        Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(scene));
     }
 
     [UnityTest]
     public IEnumerator SaveFailureKeepsMenuOpenAndAllowsRetry()
     {
-        var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
         Assert.That(store.TryReset("boris-introduction", out _), Is.True);
         byte[] original = File.ReadAllBytes(store.FilePath);
         Click(ButtonNamed("NewGameButton"));

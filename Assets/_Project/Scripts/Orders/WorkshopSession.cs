@@ -105,7 +105,7 @@ namespace BORis
             UsesIntroductionProfile = standaloneIntroduction || loadIntroduction;
             loadIntroduction = false;
             string path = standaloneIntroduction
-                ? System.IO.Path.ChangeExtension(WorkshopProgressStore.DefaultPath, "coastal.json")
+                ? WorkshopProgressStore.CoastalPath
                 : UsesIntroductionProfile ? WorkshopProgressStore.IntroductionPath : WorkshopProgressStore.DefaultPath;
             progressStore = new WorkshopProgressStore(path, UsesIntroductionProfile ? 2 : 1);
             if (workbench != null)
