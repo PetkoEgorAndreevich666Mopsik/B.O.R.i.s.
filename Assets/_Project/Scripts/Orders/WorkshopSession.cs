@@ -5,6 +5,7 @@ namespace BORis
     public sealed class WorkshopSession : MonoBehaviour
     {
         static bool loadIntroduction;
+        [SerializeField] bool standaloneIntroduction;
         bool savedAtWorkbench, savedCoverParked;
         int savedCleanZones;
         IntroductionRepair savedRepair;
@@ -81,11 +82,12 @@ namespace BORis
 
         void Start()
         {
-            UsesIntroductionProfile = loadIntroduction;
+            UsesIntroductionProfile = standaloneIntroduction || loadIntroduction;
             loadIntroduction = false;
-            progressStore = UsesIntroductionProfile
-                ? new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2)
-                : new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
+            string path = standaloneIntroduction
+                ? System.IO.Path.ChangeExtension(WorkshopProgressStore.DefaultPath, "coastal.json")
+                : UsesIntroductionProfile ? WorkshopProgressStore.IntroductionPath : WorkshopProgressStore.DefaultPath;
+            progressStore = new WorkshopProgressStore(path, UsesIntroductionProfile ? 2 : 1);
             if (workbench != null)
             {
                 foreach (var tool in workbench.GetComponentsInChildren<SolderingTool>(true)) tool.Bind(this);

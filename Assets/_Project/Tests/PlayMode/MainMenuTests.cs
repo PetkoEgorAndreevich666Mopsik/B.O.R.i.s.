@@ -270,13 +270,27 @@ public sealed class MainMenuFlowTests
         yield return CarryAndCleanBoris(store, instance);
     }
 
-    IEnumerator CarryAndCleanBoris(WorkshopProgressStore store, string instance)
+    IEnumerator ResumeRepair(bool coastal)
     {
-        PlayerPrefs.SetInt(HoldModeKey, 1);
+#if UNITY_EDITOR
+        if (coastal)
+        {
+            yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(
+                "Assets/_Project/Scenes/CoastalWorkshop.unity",new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            yield break;
+        }
+#endif
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
         yield return null;
         Click(ButtonNamed("ContinueButton"));
         yield return WaitForWorkshop();
+    }
+
+    IEnumerator CarryAndCleanBoris(WorkshopProgressStore store, string instance, bool coastal = false)
+    {
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        yield return ResumeRepair(coastal);
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         var player = Object.FindAnyObjectByType<PlayerController>();
         var robot = session.ActiveRobot;
@@ -424,10 +438,7 @@ public sealed class MainMenuFlowTests
         Assert.That(store.TryLoad(out var snapshot, out string reason), Is.True, reason);
         Assert.That(snapshot.introductionAtWorkbench && snapshot.introductionCoverParked, Is.True);
 
-        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
-        yield return null;
-        Click(ButtonNamed("ContinueButton"));
-        yield return WaitForWorkshop();
+        yield return ResumeRepair(coastal);
         session = Object.FindAnyObjectByType<WorkshopSession>();
         robot = session.ActiveRobot;
         Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
@@ -666,8 +677,29 @@ public sealed class MainMenuFlowTests
     {
         yield return AcceptAndContinueBoris();
         var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+        yield return RepairThroughSpeech(store, false);
+    }
+
+#if UNITY_EDITOR
+    [UnityTest]
+    public IEnumerator CoastalRepairThroughFirstConversation()
+    {
+        yield return ResumeRepair(true);
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        session.Opening.Interact(GameObject.Find("Main light switch").GetComponent<Collider>());
+        Assert.That(session.Window.TrySend(out string reason), Is.True, reason);
+        yield return new WaitUntil(()=>!session.Window.IsBusy, TimeSpan.FromSeconds(15), ()=>Assert.Fail("Delivery failed"));
+        Assert.That(session.Window.Talk(out reason), Is.True, reason);
+        Assert.That(session.Window.TryTakeVisitor(out reason), Is.True, reason);
+        session.Transport.CancelCarry();
+        yield return RepairThroughSpeech(new WorkshopProgressStore(session.SavePath, 2), true);
+    }
+#endif
+
+    IEnumerator RepairThroughSpeech(WorkshopProgressStore store, bool coastal)
+    {
         string instance = Object.FindAnyObjectByType<WorkshopSession>().ActiveOrderId;
-        yield return CarryAndCleanBoris(store, instance);
+        yield return CarryAndCleanBoris(store, instance, coastal);
         PlayerPrefs.SetInt(HoldModeKey, 0);
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         Assert.That(session.ActiveOrderId, Is.EqualTo(instance));

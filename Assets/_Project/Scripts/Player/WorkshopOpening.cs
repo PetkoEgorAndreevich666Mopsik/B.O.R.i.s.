@@ -66,8 +66,16 @@ namespace BORis
             if (target == mainLight.control) return mainLight.IsOn ? "Выключить основной свет" : "Включить основной свет";
             if (target == benchLight.control) return benchLight.IsOn ? "Выключить лампу верстака" : "Включить лампу верстака";
             if (target == windowLight.control) return windowLight.IsOn ? "Выключить лампу окна" : "Включить лампу окна";
-            if (target == curtainControl) return curtainsOpen ? "Закрыть шторы" : "Открыть шторы";
+            if (IsCurtain(target)) return curtainsOpen ? "Закрыть шторы" : "Открыть шторы";
             return "";
+        }
+
+        bool IsCurtain(Collider target)
+        {
+            if (target == curtainControl) return true;
+            foreach (var curtain in curtains)
+                if (target.transform == curtain.panel) return true;
+            return false;
         }
 
         public void Interact(Collider target)
@@ -79,7 +87,7 @@ namespace BORis
             }
             else if (target == benchLight.control) benchLight.Set(!benchLight.IsOn);
             else if (target == windowLight.control) windowLight.Set(!windowLight.IsOn);
-            else if (target == curtainControl) curtainsOpen = !curtainsOpen;
+            else if (IsCurtain(target)) curtainsOpen = !curtainsOpen;
             WorkshopAudio.Play(WorkshopSound.UiClick, .3f, target.transform.position);
         }
 

@@ -26,7 +26,7 @@ public sealed class IsolatedWorkshopSaves : ITestRunCallback
         if (result.Test.IsSuite) return;
         Environment.SetEnvironmentVariable("BORIS_SAVE_PATH", previousPath);
         if (directory == null || !Directory.Exists(directory)) return;
-        foreach (string profile in new[] { "workshop.json", "workshop.intro.json" })
+            foreach (string profile in new[] { "workshop.json", "workshop.intro.json", "workshop.coastal.json" })
             foreach (string suffix in new[] { "", ".tmp", ".bak" })
             {
                 string file = Path.Combine(directory, profile + suffix);

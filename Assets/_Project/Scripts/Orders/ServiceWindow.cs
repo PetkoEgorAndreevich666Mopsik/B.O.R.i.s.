@@ -15,6 +15,7 @@ namespace BORis
         [SerializeField] Transform platform;
         [SerializeField] Collider sendButton;
         [SerializeField] Transform[] beltSlats;
+        [SerializeField, Min(0)] float beltExtension;
         [SerializeField] Transform[] rollers;
         [SerializeField] UnityEngine.UI.Text stateLabel;
         [SerializeField] UnityEngine.UI.Text contractLabel;
@@ -380,7 +381,8 @@ namespace BORis
             for (int i = 0; i < beltSlats.Length; i++)
             {
                 Vector3 p = slatOrigins[i];
-                p.z = Mathf.Repeat(p.z + beltOffset + 1f, 2.2f) - 1f;
+                float rear = -1f - beltExtension;
+                p.z = Mathf.Repeat(p.z + beltOffset - rear, 2.2f + beltExtension) + rear;
                 beltSlats[i].localPosition = p;
             }
             foreach (Transform roller in rollers) roller.Rotate(Vector3.up, distance / .11f * Mathf.Rad2Deg);

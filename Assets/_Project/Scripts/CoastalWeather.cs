@@ -1,0 +1,105 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace BORis
+{
+    // One instance per coastal scene. The shared materials are never edited at runtime.
+    public sealed class CoastalWeather : MonoBehaviour
+    {
+        [SerializeField, Min(1)] float secondsPerHour = 115;
+        [SerializeField, Min(10)] float weatherInterval = 110;
+        static readonly int SkyState = Shader.PropertyToID("_BorisSky");
+        static readonly int SunDir = Shader.PropertyToID("_BorisSun");
+        static readonly float[] Fronts = { 0, .35f, .86f, .52f, 1, .2f };
+        float hour=18.5f, elapsed, hold;
+        int front;
+        Light sun, daylight;
+        Color originalAmbient;
+        UnityEngine.UI.Text clock;
+        WorkshopSession session;
+        InteractionController player;
+        ParticleSystem rain;
+        AudioSource surf;
+        int minute=-1;
+        public float Hour => hour;
+        public float Storm { get; private set; }
+
+        void Start()
+        {
+            sun=RenderSettings.sun;
+            originalAmbient=RenderSettings.ambientLight;
+            clock=transform.Find("Workshop/Shift clock").GetComponentInChildren<UnityEngine.UI.Text>();
+            session=FindAnyObjectByType<WorkshopSession>();
+            player=FindAnyObjectByType<InteractionController>();
+            daylight=session.Opening.transform.Find("Diffuse daylight from glazing").GetComponent<Light>();
+            surf=FindAnyObjectByType<WorkshopAmbience>().transform.Find("BalconyWind").GetComponent<AudioSource>();
+            rain=GetComponentInChildren<ParticleSystem>();
+            Apply();
+        }
+
+        void Update()
+        {
+            if (!session.IsProgressReady || !session.Opening.HasStartedShift || Time.timeScale==0) return;
+            hour=Mathf.Min(23.98f,hour+Time.deltaTime/secondsPerHour);
+            elapsed+=Time.deltaTime;
+            if(elapsed>=weatherInterval) NextFront();
+            Storm=Mathf.MoveTowards(Storm,Fronts[front],Time.deltaTime/22);
+            var keys=Keyboard.current;
+            bool free=keys!=null && !player.IsAtWorkbench && !player.IsAtEquipmentShop && !player.IsAtOrderDesk
+                && !session.Transport.IsCarrying && !session.Window.IsBusy && !session.Window.IsCarryingParcel;
+            hold=free && keys.nKey.isPressed?hold+Time.deltaTime:0;
+            if(hold>=1.2f)
+            {
+                hold=-100; // require release before another day can start
+                hour=8;
+                NextFront();
+            }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if(free && keys.f6Key.wasPressedThisFrame)
+            {
+                NextFront();
+                Storm=Fronts[front];
+            }
+            if(free && keys.f7Key.wasPressedThisFrame)
+                hour=hour<12?13:hour<17?18.5f:hour<20?22:8;
+#endif
+            Apply();
+        }
+
+        void NextFront()
+        {
+            front=(front+1)%Fronts.Length;
+            elapsed=0;
+        }
+
+        void Apply()
+        {
+            int m=(int)(hour*60);
+            if(m!=minute)
+            {
+                minute=m;
+                clock.text=$"{m/60:00}:{m%60:00}";
+            }
+            float sunAngle=(19.12f-hour)*.135f;
+            Vector3 direction=new Vector3(-.413f,Mathf.Sin(sunAngle),.907f*Mathf.Cos(sunAngle)).normalized;
+            float day=Mathf.InverseLerp(18.5f,14,hour);
+            float night=Mathf.SmoothStep(0,1,Mathf.InverseLerp(18.5f,20.6f,hour));
+            Shader.SetGlobalVector(SkyState,new Vector4(day,night,Storm,1));
+            Shader.SetGlobalVector(SunDir,direction);
+            sun.transform.rotation=Quaternion.LookRotation(-direction);
+            sun.intensity=(1.48f+day*.45f)*(1-night)*(1-.9f*Storm);
+            sun.color=Color.Lerp(new Color(1,.64f,.35f),new Color(1,.94f,.82f),day);
+            daylight.color=Color.Lerp(sun.color,new Color(.28f,.42f,.66f),Mathf.Max(Storm,night));
+            RenderSettings.ambientLight=originalAmbient*(1+day*.24f-night*.27f);
+            var emission=rain.emission;
+            emission.rateOverTime=1150*Mathf.InverseLerp(.4f,1,Storm);
+            surf.pitch=.94f+Storm*.22f;
+        }
+
+        void OnDisable()
+        {
+            Shader.SetGlobalVector(SkyState,Vector4.zero);
+            if(sun) RenderSettings.ambientLight=originalAmbient;
+        }
+    }
+}
