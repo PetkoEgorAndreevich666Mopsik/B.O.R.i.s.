@@ -15,6 +15,7 @@ namespace BORis
         [SerializeField] RobotRepair robotPrefab;
         [SerializeField] GameObject emptyIndicator;
         RobotRepair robot;
+        Transform introductionKit;
         Transform view;
         Vector3 previousPosition;
         Quaternion previousRotation;
@@ -59,6 +60,7 @@ namespace BORis
         public RobotRepair Robot => robot;
         public bool RobotOnTable { get; private set; } = true;
         public bool HasRobot => RobotOnTable && robot != null && robot.isActiveAndEnabled;
+        internal bool LeavingBench => robot != null && robot.Leaving;
         public DriveTestStand DriveStand { get; private set; }
 
         void Awake()
@@ -74,7 +76,7 @@ namespace BORis
 
         public bool ClearRobot()
         {
-            if (IsOccupied) return false;
+            if (IsOccupied || LeavingBench) return false;
             if (DriveStand != null) DriveStand.Cancel();
             if (robot != null)
             {
@@ -87,6 +89,24 @@ namespace BORis
             return true;
         }
 
+        internal void PrepareIntroduction(Transform kit)
+        {
+            introductionKit = kit;
+            robot.IsIntroduction = true;
+            robot.PrepareKit(kit);
+        }
+
+        // The helper keeps this very body. Never clear or despawn it with the next order.
+        internal void ReleaseCompanion()
+        {
+            robot.transform.SetParent(null, true);
+            robot = null;
+            introductionKit = null;
+            RobotOnTable = false;
+            transportHidden.Clear();
+            if (emptyIndicator != null) emptyIndicator.SetActive(true);
+        }
+
         public RobotRepair LoadRobot(RobotRepair prefab)
         {
             if (!isActiveAndEnabled || prefab == null || !prefab.gameObject.activeSelf || !ClearRobot()) return null;
@@ -94,12 +114,18 @@ namespace BORis
             return SpawnRobot();
         }
 
+        internal RobotRepair InstantiateAtBench(RobotRepair prefab)
+        {
+            var instance = Instantiate(prefab, robotParent);
+            instance.transform.SetLocalPositionAndRotation(robotPosition, robotRotation);
+            instance.transform.localScale = robotScale;
+            return instance;
+        }
+
         RobotRepair SpawnRobot()
         {
             RobotOnTable = true;
-            robot = Instantiate(robotPrefab, robotParent);
-            robot.transform.SetLocalPositionAndRotation(robotPosition, robotRotation);
-            robot.transform.localScale = robotScale;
+            robot = InstantiateAtBench(robotPrefab);
             SynchronizeRobotPhysics();
             if (emptyIndicator != null) emptyIndicator.SetActive(false);
             return robot;
@@ -107,7 +133,7 @@ namespace BORis
 
         public void PositionRobot(Transform destination)
         {
-            if (robot == null || IsOccupied) return;
+            if (robot == null || IsOccupied || LeavingBench) return;
             RobotOnTable = destination == null;
             foreach (GameObject hidden in transportHidden) if (hidden != null) hidden.SetActive(true);
             transportHidden.Clear();
@@ -144,14 +170,14 @@ namespace BORis
 
         public RobotRepair ResetRobot()
         {
-            if (robotPrefab == null || robot == null) return null;
+            if (robotPrefab == null || robot == null || LeavingBench) return null;
             if (DriveStand != null) DriveStand.Cancel();
             ReturnToOverview(true);
             var oldRobot = robot;
             hasRobotDisplayPosition = false;
             oldRobot.gameObject.SetActive(false);
             SpawnRobot();
-            robot.IsIntroduction = oldRobot.IsIntroduction;
+            if (oldRobot.IsIntroduction) PrepareIntroduction(introductionKit);
             Destroy(oldRobot.gameObject);
             Focus(null);
             return robot;
@@ -159,7 +185,7 @@ namespace BORis
 
         public bool Enter(Camera camera, bool orbitAroundRobot = false)
         {
-            if (!HasRobot || IsOccupied || cameraAnchor == null || camera == null) return false;
+            if (!HasRobot || IsOccupied || LeavingBench || cameraAnchor == null || camera == null) return false;
             view = camera.transform;
             robotRestPose = new Pose(robot.InspectionPivot.position, robot.InspectionPivot.rotation);
             hasRobotDisplayPosition = false;
@@ -291,12 +317,12 @@ namespace BORis
 
         public void ReturnToOverview(bool immediate = false)
         {
-            if (inspectionRoot != null)
+            if (inspectionRoot != null && !LeavingBench)
             {
                 inspectionRoot.SetPositionAndRotation(inspectionStartPosition, inspectionStartRotation);
                 SynchronizeRobotPhysics();
             }
-            if (view != null && robot != null)
+            if (view != null && robot != null && !LeavingBench)
             {
                 robot.InspectionPivot.SetPositionAndRotation(robotRestPose.position, robotRestPose.rotation);
                 SynchronizeRobotPhysics();
@@ -397,6 +423,21 @@ namespace BORis
             inspectionCamera.fieldOfView = Mathf.Lerp(inspectionCamera.fieldOfView, inspectionFieldOfView,
                 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
             return moving || changed;
+        }
+
+        // Keep the rise and descent in frame until the player steps away. The rig alone owns the body.
+        internal void FollowFirstSteps(Vector2 orbitDelta)
+        {
+            if (view == null || !LeavingBench) return;
+            workYaw = Mathf.Clamp(workYaw + orbitDelta.x * .27f, -65f, 65f);
+            workPitch = Mathf.Clamp(workPitch - orbitDelta.y * .24f, 12f, 50f);
+            var focus = robot.InspectionPivot.position - Vector3.up * .12f;
+            var offset = Quaternion.Euler(workPitch - 10f, workYaw, 0) * Vector3.back;
+            view.position = Vector3.SmoothDamp(view.position, focus + offset * 3.1f, ref cameraVelocity, .24f);
+            view.rotation = Quaternion.Slerp(view.rotation, Quaternion.LookRotation(focus - view.position),
+                1f - Mathf.Exp(-11f * Time.unscaledDeltaTime));
+            inspectionCamera.fieldOfView = Mathf.Lerp(inspectionCamera.fieldOfView, 48f,
+                1f - Mathf.Exp(-6f * Time.unscaledDeltaTime));
         }
 
         void WorkAreaCameraPose(out Vector3 position, out Quaternion rotation)

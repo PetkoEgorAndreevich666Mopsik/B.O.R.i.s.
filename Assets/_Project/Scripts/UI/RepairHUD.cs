@@ -135,13 +135,16 @@ namespace BORis
                 }
                 bool feedback = interaction.Feedback.Length > 0 && feedbackTarget == target;
                 bool working = robot != null && robot.IsTesting || interaction.HeldPart != null
+                    || interaction.HeldLimb != null || interaction.Welder != null && interaction.Welder.IsActive
                     || interaction.Screwdriver != null && interaction.Screwdriver.IsTurning
                     || interaction.Brush != null && interaction.Brush.IsActive
                     || interaction.Soldering != null && interaction.Soldering.IsActive;
                 if (feedback && !working && (interaction.Feedback.StartsWith("Сначала") || interaction.Feedback.Contains("недоступ")
                     || interaction.Feedback.StartsWith("Освободите"))) contextText = interaction.Feedback;
                 if (!working && interaction.PointedTestButton && robot != null)
-                    contextText = robot.CanRunTest(out string testReason) ? "ЛКМ · Проверить руку" : testReason;
+                    contextText = introduction && robot.TestResult == RobotTestResult.Passed
+                        ? robot.CanWalk(out string walkReason) ? "ЛКМ · Проверка хода" : walkReason
+                        : robot.CanRunTest(out string testReason) ? "ЛКМ · Проверить руку" : testReason;
                 if (!working && interaction.PointedStand != null) contextText = interaction.PointedStand.Status;
                 Transform cleaningTarget = null;
                 if (introduction)
@@ -199,6 +202,16 @@ namespace BORis
                         ? SolderHint(interaction.Soldering, joint)
                         : reason;
                 }
+                if (introduction && interaction.Welder != null && interaction.Welder.IsActive)
+                {
+                    var welder = interaction.Welder;
+                    solderTarget = welder.Target.Seam;
+                    solderProgress = welder.Target.Progress;
+                    contextText = !welder.Contact ? "Нет контакта · верните горелку на шов"
+                        : $"Сварка · {welder.Target.Label} · {Mathf.RoundToInt(solderProgress * 100f)}%";
+                }
+                else if (introduction && !working && interaction.LimbFeedback.Length > 0)
+                    contextText = interaction.LimbFeedback;
                 if (introduction && !working && interaction.Session.IntroductionCheckpointPending)
                 {
                     contextText = interaction.Session.SaveStatus;
@@ -253,6 +266,25 @@ namespace BORis
                 if (!robot.CanPlace(part, true, out string reason)) return reason;
                 return input.DropAnchor == null ? "Перетащите деталь в отмеченное гнездо"
                     : "Отпустите ЛКМ · установить";
+            }
+            if (input.HeldLimb != null)
+            {
+                target = input.HeldLimb.Seam;
+                if (input.LimbFits) return SettingsMenu.ToggleHoldEnabled ? "ЛКМ · Установить" : "Отпустите ЛКМ · установить";
+                return input.PointedMount != null ? "Другая опора" : input.HeldLimb.Label + " · совместите метки";
+            }
+            if (robot.CanTalk && robot.HasSpoken)
+            {
+                if (input.PointedBoris) { target = robot.TalkAnchor; return "ЛКМ · Повторить реплику"; }
+                var mount = input.PointedMount ?? robot.NextMount;
+                if (mount == null) { target = NextHintTarget(input); return robot.AssemblyPrompt; }
+                target = mount.Seated ? mount.Seam : mount.Part;
+                if (mount.Welded) return mount.Label + " · шов готов";
+                if (!mount.Seated) return SettingsMenu.ToggleHoldEnabled
+                    ? mount.Label + " · ЛКМ взять, ещё раз — поставить" : mount.Label + " · перетащите из лотка в опору";
+                if (robot.WeldedLimbs != 0) return mount.Label + " · сварите стык";
+                return SettingsMenu.ToggleHoldEnabled ? "ЛКМ · ведите горелку по шву, ещё раз — стоп"
+                    : "Сварка · зажмите ЛКМ и ведите по шву";
             }
             if (robot.CanTalk)
             {

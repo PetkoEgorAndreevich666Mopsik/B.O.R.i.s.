@@ -1,0 +1,165 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace BORis
+{
+    public sealed partial class RobotRepair
+    {
+        BorisMount[] mounts;
+        readonly List<Collider> disabledForWalk = new();
+        readonly List<GameObject> leftOnBench = new();
+        public BorisWalk Walk { get; private set; }
+        public bool Leaving => Walk != null && (Walk.IsWalking || Walk.AtCounter);
+        public int SeatedLimbs => Mask(false);
+        public int WeldedLimbs => Mask(true);
+        public BorisMount NextMount => mounts == null ? null : System.Array.Find(mounts, m => !m.Welded);
+        public string AssemblyPrompt => NextMount == null ? "Три шва готовы · треугольник — проверка хода"
+            : NextMount.Seated ? NextMount.Label + " · проведите по шву" : NextMount.Label + " · возьмите деталь из лотка слева";
+
+        int Mask(bool weld)
+        {
+            int mask = 0;
+            if (mounts != null)
+                for (int i = 0; i < mounts.Length; i++)
+                    if (weld ? mounts[i].Welded : mounts[i].Seated) mask |= 1 << i;
+            return mask;
+        }
+
+        internal void PrepareKit(Transform kit)
+        {
+            if (mounts != null) return;
+            var rack = kit.Find("Angled limb rack");
+            foreach (Transform child in rack)
+                if (child.name == "Foot block" || child.name == "Wrist block") child.gameObject.SetActive(false);
+
+            mounts = new BorisMount[3];
+            var parts = new Transform[3];
+            Mount(0, "Left shoulder mount", "Second arm", "Вторая рука");
+            Mount(1, "Left hip mount", "Left leg", "Левая нога");
+            Mount(2, "Right hip mount", "Right leg", "Правая нога");
+            Walk = gameObject.AddComponent<BorisWalk>();
+            Walk.Initialize(this, kit, parts);
+
+            void Mount(int index, string anchor, string source, string label)
+            {
+                var socket = inspectionPivot.Find(anchor).gameObject.AddComponent<BorisMount>();
+                socket.Build(rack.Find(source), index, label);
+                mounts[index] = socket;
+                parts[index] = socket.Part;
+            }
+        }
+
+        void ShowMounts(bool visible)
+        {
+            if (mounts != null)
+                foreach (var socket in mounts) socket.ShowSocket(visible);
+        }
+
+        internal BorisMount MountAt(Collider hit)
+        {
+            if (mounts != null)
+                foreach (var socket in mounts)
+                    if (socket.IsSocket(hit) || socket.IsPickup(hit)) return socket;
+            return null;
+        }
+
+        internal void RestoreLimbs(int seated, int welded)
+        {
+            for (int i = 0; i < mounts.Length; i++)
+            {
+                if ((seated & (1 << i)) == 0) continue;
+                mounts[i].Seat();
+                if ((welded & (1 << i)) != 0) mounts[i].Stroke(0f, 1f, true);
+            }
+        }
+
+        internal void RestoreCompanion(Transform kit)
+        {
+            PrepareKit(kit);
+            RestoreIntroductionCleaning(7, false);
+            RestoreIntroductionRepair(new IntroductionRepair
+            {
+                drive = IntroductionDrive.Replacement, soldered = true, tested = true, spoken = true,
+                seatedLimbs = IntroductionRepair.AllLimbs, weldedLimbs = IntroductionRepair.AllLimbs
+            });
+            LeaveTools();
+            Walk.PlaceAtCounter();
+        }
+
+        public bool CanWalk(out string reason)
+        {
+            reason = "";
+            if (!IsIntroduction || Walk == null || !HasSpoken) reason = "Сначала поговорите с Борисом";
+            else if (Leaving) reason = "Проверка хода уже началась";
+            else if (speaking != null) reason = "Дождитесь ответа Бориса";
+            else if (!CanRunTest(out reason)) return false;
+            else if (NextMount != null) reason = NextMount.Label + (NextMount.Seated ? " · завершите шов" : " · опора пуста");
+            return reason.Length == 0;
+        }
+
+        bool TryWalk(out string reason)
+        {
+            if (!CanWalk(out reason) || !Walk.TryStart(out reason)) return false;
+            LeaveTools();
+            return true;
+        }
+
+        void LeaveTools()
+        {
+            foreach (Transform child in transform)
+            {
+                if (!child.gameObject.activeSelf || child == inspectionPivot) continue;
+                if (child.TryGetComponent<RepairPart>(out var part) && part.IsInstalled) continue;
+                leftOnBench.Add(child.gameObject);
+                child.gameObject.SetActive(false);
+            }
+            foreach (var c in GetComponentsInChildren<Collider>())
+            {
+                if (!c.enabled) continue;
+                disabledForWalk.Add(c);
+                c.enabled = false;
+            }
+        }
+
+        internal void RetryWalk()
+        {
+            Walk.ReturnToBench();
+            foreach (var child in leftOnBench) child.SetActive(true);
+            foreach (var c in disabledForWalk) c.enabled = true;
+            leftOnBench.Clear();
+            disabledForWalk.Clear();
+        }
+
+        internal void AnnounceOpening()
+        {
+            WorkshopAudio.Play(WorkshopSound.OpenSign, .36f);
+            speaking = StartCoroutine(GreetAtCounter());
+        }
+
+        IEnumerator GreetAtCounter()
+        {
+            BorisSubtitle = "Первый заказ завершён · Приём открыт";
+            yield return new WaitForSecondsRealtime(2.4f);
+            if (speech == null) speech = serviceHead.gameObject.AddComponent<AudioSource>();
+            speech.playOnAwake = false;
+            speech.volume = .64f;
+            ambience = FindAnyObjectByType<WorkshopAmbience>();
+            if (ambience != null) ambience.BorisSpeaking = true;
+            BorisSubtitle = "Борис: До окна дошёл. Можно останусь?";
+            speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisAtCounter");
+            if (speech.clip != null) speech.Play();
+            yield return new WaitForSecondsRealtime(2.85f);
+            BorisSubtitle = "Борис: Один у верстака, другой на приёме.";
+            yield return new WaitForSecondsRealtime(3f);
+            BorisSubtitle = "Мастер: Оставайся.";
+            yield return new WaitForSecondsRealtime(1.6f);
+            BorisSubtitle = "Борис: Договорились. Позови, если нужно второе мнение.";
+            speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisStay");
+            if (speech.clip != null) speech.Play();
+            yield return new WaitForSecondsRealtime(4.4f);
+            speaking = null;
+            EndBorisSpeech();
+        }
+    }
+}

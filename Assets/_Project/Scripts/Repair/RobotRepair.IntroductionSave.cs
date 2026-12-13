@@ -17,6 +17,8 @@ namespace BORis
             state.soldered = solderJoint.IsRepaired;
             state.tested = TestResult == RobotTestResult.Passed;
             state.spoken = state.tested && HasSpoken;
+            state.seatedLimbs = SeatedLimbs;
+            state.weldedLimbs = WeldedLimbs;
             if (cover.IsInstalled) CaptureScrews(cover, 0, ref state);
             if (drive != null) CaptureScrews(drive, IntroductionRepair.DriveOffset, ref state);
             return true;
@@ -66,6 +68,7 @@ namespace BORis
                 JointFaultFound = true;
             }
             if (state.tested && CanRunTest(out _)) RestoreAwakening(state.spoken);
+            if (state.seatedLimbs != 0) RestoreLimbs(state.seatedLimbs, state.weldedLimbs);
         }
 
         void RestoreScrews(RepairPart part, int offset, IntroductionRepair state)

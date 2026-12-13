@@ -43,6 +43,12 @@ namespace BORis
         ScrewdriverTool screwdriver;
         BrushTool brush;
         SolderingTool soldering;
+        public WeldingTool Welder { get; private set; }
+        public BorisMount HeldLimb { get; private set; }
+        public BorisMount PointedMount { get; private set; }
+        public bool LimbFits => HeldLimb != null && PointedMount == HeldLimb;
+        public string LimbFeedback { get; private set; } = "";
+        float limbFeedbackUntil;
         RepairTool selectedTool;
         RobotRepair robot;
         bool placementArmed, placementDragging, placementReturnOnClick;
@@ -137,6 +143,19 @@ namespace BORis
         {
             CanInteract = false;
             openingPrompt = "";
+            if (Time.unscaledTime >= limbFeedbackUntil) LimbFeedback = "";
+            if (session != null && session.IsBorisWalking && session.ActiveRobot.Walk.AtCounter)
+            {
+                var arriving = session.ActiveRobot;
+                if (IsAtWorkbench) ExitWorkbench();
+                if (session.TryOpenReception(arriving, out string reason)) arriving.AnnounceOpening();
+                else
+                {
+                    arriving.RetryWalk();
+                    Say(reason);
+                    feedbackUntil = Time.unscaledTime + 7f;
+                }
+            }
             if (player.IsReturning) return;
             if (saveStatus != null && session != null)
             {
@@ -160,7 +179,8 @@ namespace BORis
                 else if (cancel.WasPressedThisFrame())
                 {
                     bool closedOverlay = repairHUD != null && repairHUD.CloseOverlay();
-                    if (HeldPart != null || selectedTool != null && selectedTool.IsActive || screwdriver != null && screwdriver.IsTurning
+                    if (HeldLimb != null || Welder != null && Welder.IsActive) CancelLimb();
+                    else if (HeldPart != null || selectedTool != null && selectedTool.IsActive || screwdriver != null && screwdriver.IsTurning
                         || soldering != null && soldering.IsActive)
                     {
                         CancelPart();
@@ -173,6 +193,13 @@ namespace BORis
                         if (DriveStand != null && DriveStand.Part != null) DriveStand.Cancel();
                         else ExitWorkbench();
                     }
+                }
+                else if (activeWorkbench.LeavingBench)
+                {
+                    if (move.ReadValue<Vector2>().sqrMagnitude > .01f || Keyboard.current?.wKey.wasPressedThisFrame == true
+                        || Keyboard.current?.aKey.wasPressedThisFrame == true || Keyboard.current?.sKey.wasPressedThisFrame == true
+                        || Keyboard.current?.dKey.wasPressedThisFrame == true) ExitWorkbench();
+                    else activeWorkbench.FollowFirstSteps(orbit.IsPressed() ? orbitDelta.ReadValue<Vector2>() : Vector2.zero);
                 }
                 else TickBench();
             }
@@ -358,7 +385,11 @@ namespace BORis
             }
             if (hint != null)
             {
-                if (IsAtWorkbench && repairHUD != null) repairHUD.Show(this);
+                if (session != null && session.IsBorisWalking && repairHUD != null)
+                    repairHUD.ShowShop(session.ActiveRobot.Walk.WaitingForPlayer
+                        ? "Освободите проход Борису · отойдите в сторону"
+                        : IsAtWorkbench ? "Проверка хода · ПКМ — обзор · Esc — встать" : "Борис идёт открывать приём");
+                else if (IsAtWorkbench && repairHUD != null) repairHUD.Show(this);
                 else
                 {
                     RobotTransport transport = session != null ? session.Transport : null;
@@ -371,6 +402,9 @@ namespace BORis
                     string message = IsAtOrderDesk || IsAtEquipmentShop ? ""
                         : carryPrompt.Length > 0 ? carryPrompt : openingPrompt.Length > 0 ? "ЛКМ · " + openingPrompt
                         : session != null && session.IntroductionCheckpointPending ? session.SaveStatus : Feedback;
+                    if (session != null && session.Companion != null && session.Companion.BorisSubtitle.Length > 0
+                        && !IsAtOrderDesk && !IsAtEquipmentShop && carryPrompt.Length == 0)
+                        message = session.Companion.BorisSubtitle;
                     if (repairHUD != null) repairHUD.ShowShop(message);
                     else hint.text = message;
                 }
@@ -395,6 +429,7 @@ namespace BORis
             PointedObject = null;
             PointedTestButton = false;
             PointedBoris = false;
+            PointedMount = null;
             PointedStand = null;
             if (robot != null && robot.IsTesting)
             {
@@ -432,7 +467,13 @@ namespace BORis
             PointedJoint = null;
             bool overUI = PointerOverUI();
             PointedTool = null;
+            if (HeldLimb != null)
+            {
+                DragLimb(pointer, overUI);
+                return;
+            }
             RepairTool activeTool = screwdriver != null && screwdriver.IsTurning ? screwdriver
+                : Welder != null && Welder.IsActive ? Welder
                 : soldering != null && soldering.IsActive ? soldering : selectedTool;
             if (activeTool != null && activeTool.IsActive)
             {
@@ -465,7 +506,8 @@ namespace BORis
             bool hasHit = !overUI && Physics.Raycast(player.View.ScreenPointToRay(pointer), out hit, RepairReach,
                 ~(1 << gameObject.layer), QueryTriggerInteraction.Ignore);
             // Restrict tools and focus to this table; the closest collider also blocks hidden screws.
-            hasHit &= hit.collider != null && hit.collider.GetComponentInParent<Workbench>() == activeWorkbench;
+            if (hasHit && robot.IsIntroduction) PointedMount = robot.MountAt(hit.collider);
+            hasHit &= PointedMount != null || hit.collider != null && hit.collider.GetComponentInParent<Workbench>() == activeWorkbench;
             if (hasHit)
             {
                 PointedObject = hit.transform;
@@ -489,14 +531,45 @@ namespace BORis
             ObserveDrive(canObserve ? PointedPart : null, canObserve ? PointedJoint : null);
             if (rotating || overUI || !hasHit) return;
             if (!primary.WasPressedThisFrame()) return;
-            if (PointedBoris)
+            if (PointedMount != null && !BrushSelected)
+            {
+                SelectTool(null);
+                if (!robot.HasSpoken || !robot.CanTalk)
+                    LimbNotice(robot.HasSpoken ? "Дождитесь ответа Бориса" : "Сначала проверьте руку и поговорите с Борисом");
+                else if (PointedMount.IsPickup(hit.collider))
+                {
+                    HeldLimb = PointedMount;
+                    PointedMount = null;
+                    LimbFeedback = "";
+                    WorkshopAudio.Play(WorkshopSound.PartPickUp, .22f);
+                    DragLimb(pointer, false, true);
+                }
+                else if (PointedMount.Seated && !PointedMount.Welded)
+                {
+                    LimbFeedback = "";
+                    if (Welder == null)
+                    {
+                        var torch = new GameObject("Welding torch");
+                        torch.transform.SetParent(activeWorkbench.transform, false);
+                        Welder = torch.AddComponent<WeldingTool>();
+                        Welder.Build(PointedMount);
+                    }
+                    Welder.Begin(PointedMount, player.View, pointer);
+                }
+                else LimbNotice(PointedMount.Label + (PointedMount.Welded ? " · шов готов" : " · сначала установите деталь"));
+            }
+            else if (PointedBoris)
             {
                 if (robot.TryTalk()) Say("");
             }
             else if (PointedTestButton)
             {
                 SelectTool(null);
-                if (!robot.RunTest(out string reason)) Say(reason);
+                if (!robot.RunTest(out string reason))
+                {
+                    if (robot.HasSpoken) LimbNotice(reason);
+                    Say(reason);
+                }
                 else Say("");
             }
             else if (PointedStand != null) Say("Выберите снятый привод, затем нажмите на стенд");
@@ -558,6 +631,46 @@ namespace BORis
             }
         }
 
+        void LimbNotice(string text)
+        {
+            LimbFeedback = text;
+            limbFeedbackUntil = Time.unscaledTime + 2.4f;
+        }
+
+        void DragLimb(Vector2 pointer, bool overUI, bool pickup = false)
+        {
+            Ray ray = player.View.ScreenPointToRay(pointer);
+            RaycastHit hit = default;
+            PointedMount = !overUI && Physics.Raycast(ray, out hit, RepairReach, ~(1 << gameObject.layer),
+                QueryTriggerInteraction.Ignore) ? robot.MountAt(hit.collider) : null;
+            if (pickup || PointedMount != null && !PointedMount.IsSocket(hit.collider)) PointedMount = null;
+            if (!overUI && (pickup || (SettingsMenu.ToggleHoldEnabled ? !primary.WasPressedThisFrame() : primary.IsPressed())))
+            {
+                float depth = Vector3.Dot(HeldLimb.Seam.position - ray.origin, ray.direction);
+                HeldLimb.Preview(ray.GetPoint(Mathf.Max(.35f, depth - .2f)), LimbFits);
+                return;
+            }
+            if (LimbFits)
+            {
+                HeldLimb.Seat();
+                WorkshopAudio.Play(WorkshopSound.PartInstall, .3f, HeldLimb.Seam.position);
+            }
+            else
+            {
+                HeldLimb.Park();
+                LimbNotice(PointedMount == null ? "Мимо опоры · деталь снова в лотке"
+                    : PointedMount.Seated ? "Опора занята · деталь в лотке" : "Другая опора · нужна деталь «" + PointedMount.Label + "»");
+            }
+            HeldLimb = null;
+        }
+
+        void CancelLimb()
+        {
+            if (HeldLimb != null) HeldLimb.Park();
+            HeldLimb = PointedMount = null;
+            if (Welder != null && Welder.IsActive) Welder.End();
+        }
+
         void ObserveDrive(RepairPart part, SolderJoint joint)
         {
             if (robot != null && joint != null && !robot.JointFaultFound && !robot.Cover.IsInstalled && !joint.IsRepaired)
@@ -604,7 +717,8 @@ namespace BORis
 
         public void ToggleBrush()
         {
-            if (!IsAtWorkbench || robot == null || robot.IsTesting || robot.IsOnDriveStand) return;
+            if (!IsAtWorkbench || robot == null || robot.IsTesting || robot.IsOnDriveStand || robot.Leaving) return;
+            CancelLimb();
             SelectTool(BrushSelected ? null : brush);
             WorkshopAudio.Play(WorkshopSound.ToolPickUp, .2f);
         }
@@ -861,6 +975,7 @@ namespace BORis
         {
             if (!focused)
             {
+                CancelLimb();
                 carryCandidate = null;
                 if (PointedScrew != null) PointedScrew.SetHovered(false);
                 if (session != null && session.Transport != null) session.Transport.CancelCarry();
@@ -891,6 +1006,8 @@ namespace BORis
 
         public void ExitWorkbench()
         {
+            CancelLimb();
+            LimbFeedback = "";
             waitForPrimaryRelease = false;
             PointedStand = null;
             PointedObject = null;
@@ -922,6 +1039,7 @@ namespace BORis
         public void ResetRepair()
         {
             if (!IsAtWorkbench || activeWorkbench == null) return;
+            CancelLimb();
             PointedStand = null;
             ClearObservation();
             CancelPart();

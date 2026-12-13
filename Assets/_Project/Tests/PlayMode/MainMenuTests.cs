@@ -727,48 +727,7 @@ public sealed class MainMenuFlowTests
         Assert.That(Vector3.Distance(start, view.transform.position), Is.LessThan(.02f));
 
         var label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
-        void Capture(string name, bool includeHud = false)
-        {
-            string directory = Environment.GetEnvironmentVariable("BORIS_EVIDENCE");
-            if (string.IsNullOrEmpty(directory)) return;
-            var texture = new Texture2D(1280, 720, TextureFormat.RGB24, false);
-            var buffer = RenderTexture.GetTemporary(1280, 720, 24);
-            var previous = RenderTexture.active;
-            var target = view.targetTexture;
-            var canvas = label.canvas.rootCanvas;
-            var mode = canvas.renderMode;
-            var previousCamera = canvas.worldCamera;
-            var distance = canvas.planeDistance;
-            try
-            {
-                view.targetTexture = buffer;
-                if (includeHud)
-                {
-                    canvas.renderMode = RenderMode.ScreenSpaceCamera;
-                    canvas.worldCamera = view;
-                    canvas.planeDistance = view.nearClipPlane + .05f;
-                    Canvas.ForceUpdateCanvases();
-                }
-                view.Render();
-                RenderTexture.active = buffer;
-                texture.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
-                File.WriteAllBytes(Path.Combine(directory, name + ".png"), texture.EncodeToPNG());
-            }
-            finally
-            {
-                view.targetTexture = target;
-                if (includeHud)
-                {
-                    canvas.planeDistance = distance;
-                    canvas.worldCamera = previousCamera;
-                    canvas.renderMode = mode;
-                    Canvas.ForceUpdateCanvases();
-                }
-                RenderTexture.active = previous;
-                RenderTexture.ReleaseTemporary(buffer);
-                Object.Destroy(texture);
-            }
-        }
+        void Capture(string name, bool includeHud = false) => SaveFrame(view, label, name, includeHud);
         Capture("01-open");
         IEnumerator Move(Vector3 world, bool down = false)
         {
@@ -868,6 +827,218 @@ public sealed class MainMenuFlowTests
         yield return new WaitUntil(() => robot.CanTalk, TimeSpan.FromSeconds(9), () => Assert.Fail("Speech never ended"));
         Assert.That(robot.BorisSubtitle, Is.Empty);
         Assert.That(session.IsRepairComplete, Is.False);
+        yield return FinishBoris(coastal);
+    }
+
+    [UnityTest]
+    public IEnumerator ThreeWeldsWithToggleAndBlockedDescent()
+    {
+        var saved = new WorkshopProgress
+        {
+            version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
+            activeInstance = Guid.NewGuid().ToString("N"), hasSolderingStation = true,
+            introductionAtWorkbench = true, introductionCleanZones = 7,
+            introductionRepair = new IntroductionRepair
+            {
+                drive = IntroductionDrive.Replacement, powerObserved = true, soldered = true, tested = true, spoken = true
+            }
+        };
+        var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+        Assert.That(store.TryReset(saved, out _), Is.True);
+        yield return ResumeRepair(false);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
+        body.enabled = true;
+        LookAt(player, mat.bounds.center - Vector3.forward * .2f);
+        yield return null;
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(1.3f);
+        yield return FinishBoris(false, true);
+    }
+
+    IEnumerator FinishBoris(bool coastal, bool block = false)
+    {
+        bool toggle = coastal || block;
+        PlayerPrefs.SetInt(HoldModeKey, toggle ? 1 : 0);
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        var robot = session.ActiveRobot;
+        var bench = robot.GetComponentInParent<Workbench>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var input = player.GetComponent<InteractionController>();
+        var view = player.View;
+        var label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        void Capture(string name) => SaveFrame(view, label, (coastal ? "sea-" : "shop-") + name, true);
+        IEnumerator Move(Vector3 world, bool down = false)
+        {
+            Vector3 screen = view.WorldToScreenPoint(world);
+            Assert.That(view.pixelRect.Contains(screen), Is.True, $"Off screen {world} -> {screen}, {view.pixelRect}");
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = screen, buttons = (ushort)(down ? 1 : 0) });
+            yield return null;
+            yield return null;
+        }
+        Assert.That(bench.IsOccupied, Is.True);
+        Assert.That(robot.CanWalk(out _), Is.False);
+        Capture("07-kit");
+        for (int i = 0; i < 3; i++)
+        {
+            var mount = robot.NextMount;
+            Vector3 from = mount.Handle;
+            IEnumerator Pick()
+            {
+                yield return Move(from);
+                Assert.That(input.PointedMount, Is.SameAs(mount), $"Picking {mount.Label} blocked by {input.PointedObject}");
+                yield return Move(from, true);
+                Assert.That(input.HeldLimb, Is.SameAs(mount), input.LimbFeedback);
+                if (toggle) yield return Move(from);
+            }
+            if (i == 0)
+            {
+                yield return Pick();
+                var wrong = robot.GetComponentsInChildren<BorisMount>().First(m => m != mount);
+                yield return Move(wrong.Seam.position, !toggle);
+                yield return Move(wrong.Seam.position, toggle);
+                yield return Move(from);
+                Assert.That(input.LimbFeedback, Does.Contain("Другая опора"));
+                Assert.That(mount.Handle, Is.EqualTo(from));
+                yield return Pick();
+                input.SendMessage("OnApplicationFocus", false);
+                yield return Move(from);
+                Assert.That(mount.Handle, Is.EqualTo(from));
+            }
+            yield return Pick();
+            yield return Move(mount.Seam.position, !toggle);
+            Assert.That(input.LimbFits, Is.True, $"{mount.Label} {input.PointedMount}");
+            yield return Move(mount.Seam.position, toggle);
+            yield return Move(mount.Point(.01f));
+            Assert.That(mount.Seated, Is.True, input.LimbFeedback);
+            Assert.That(robot.RunTest(out string reason), Is.False);
+            Assert.That(reason, Does.Contain(mount.Label));
+            Assert.That(robot.CanTurn(robot.Cover.Screws[0], out _), Is.False);
+            yield return Move(mount.Point(.01f), true);
+            Assert.That(input.Welder != null && input.Welder.Contact, Is.True, $"{mount.Label} blocked by {input.PointedObject}");
+            yield return Move(mount.Point(.43f), !toggle);
+            Assert.That(mount.Progress, Is.InRange(.3f, .6f));
+            if (i == 0) Capture("08-welding");
+            float partial = mount.Progress;
+            yield return Move(robot.TalkAnchor.position, !toggle);
+            Assert.That(input.Welder.Contact, Is.False);
+            yield return Move(mount.Point(.99f), !toggle);
+            Assert.That(mount.Progress, Is.EqualTo(partial));
+            yield return Move(mount.Point(.99f), toggle);
+            Assert.That(input.Welder.IsActive, Is.False);
+            yield return Move(mount.Point(.99f));
+            yield return Move(mount.Point(.99f), true);
+            yield return Move(mount.Point(.02f), !toggle);
+            yield return Move(mount.Point(.02f));
+            Assert.That(mount.Welded, Is.True, $"{mount.Label} {mount.Progress}");
+            Assert.That(robot.WeldedLimbs, Is.EqualTo((1 << (i + 1)) - 1));
+        }
+        Assert.That(robot.CanWalk(out string ready), Is.True, ready);
+        Capture("09-ready");
+        var test = bench.TestButton.bounds.center;
+        yield return Move(test);
+        yield return Move(test, true);
+        yield return Move(test);
+        Assert.That(session.IsBorisWalking, Is.True, $"{input.Feedback} {input.PointedObject}");
+        Assert.That(robot.RunTest(out _), Is.False);
+        Assert.That(session.Window.TrySend(out _), Is.False);
+        var ramp = Object.FindAnyObjectByType<BorisRamp>();
+        if (block)
+        {
+            var body = player.GetComponent<CharacterController>();
+            Vector3 old = player.transform.position;
+            body.enabled = false;
+            player.transform.position = ramp.Landing;
+            yield return new WaitUntil(() => robot.Walk.WaitingForPlayer, TimeSpan.FromSeconds(7), () => Assert.Fail("Did not wait"));
+            Vector3 at = robot.InspectionPivot.position;
+            yield return new WaitForSecondsRealtime(.45f);
+            Assert.That(robot.InspectionPivot.position, Is.EqualTo(at));
+            Assert.That(session.IsIntroductionPending, Is.True);
+            player.transform.position = old;
+            body.enabled = true;
+        }
+        else
+        {
+            yield return new WaitForSecondsRealtime(1.85f);
+            Capture("10-lift");
+        }
+        yield return new WaitUntil(() => robot.InspectionPivot.position.x > ramp.Upper.x + .55f,
+            TimeSpan.FromSeconds(10), () => Assert.Fail($"No descent at {robot.InspectionPivot.position}"));
+        Capture("11-descent");
+        if (coastal)
+        {
+            input.ExitWorkbench();
+            yield return new WaitForSecondsRealtime(.55f);
+            LookAt(player, robot.InspectionPivot.position);
+            yield return null;
+            Capture("12-room");
+        }
+        yield return new WaitUntil(() => !session.IsBorisWalking, TimeSpan.FromSeconds(24),
+            () => Assert.Fail($"Stuck at {robot.InspectionPivot.position}, waiting={robot.Walk.WaitingForPlayer}, player={player.transform.position}"));
+        Assert.That(session.Companion, Is.SameAs(robot), session.SaveStatus);
+        Assert.That(bench.HasRobot || bench.IsOccupied, Is.False);
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("A-001"));
+        Assert.That(session.Balance + session.CompletedOrders, Is.Zero);
+        Assert.That(session.Window.CanCallVisitor, Is.True);
+        Assert.That(session.TryOpenReception(robot, out _), Is.False);
+        yield return new WaitForSecondsRealtime(.65f);
+        LookAt(player, robot.InspectionPivot.position);
+        yield return null;
+        Capture("13-counter");
+        yield return ResumeRepair(coastal);
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.Companion.Walk.AtCounter, Is.True);
+        Assert.That(Object.FindObjectsByType<RobotRepair>().Length, Is.EqualTo(1));
+        Assert.That(session.Window.TrySend(out string delivery), Is.True, delivery);
+        yield return new WaitUntil(() => !session.Window.IsBusy, TimeSpan.FromSeconds(12), () => Assert.Fail("Mira did not arrive"));
+        Assert.That(session.VisitorRobot, Is.Not.Null);
+        Assert.That(session.VisitorRobot.IsIntroduction, Is.False);
+    }
+
+    static void SaveFrame(Camera view, Text label, string name, bool includeHud = false)
+    {
+        string directory = Environment.GetEnvironmentVariable("BORIS_EVIDENCE");
+        if (string.IsNullOrEmpty(directory)) return;
+        var texture = new Texture2D(1280, 720, TextureFormat.RGB24, false);
+        var buffer = RenderTexture.GetTemporary(1280, 720, 24);
+        var previous = RenderTexture.active;
+        var target = view.targetTexture;
+        var canvas = label.canvas.rootCanvas;
+        var mode = canvas.renderMode;
+        var previousCamera = canvas.worldCamera;
+        var distance = canvas.planeDistance;
+        try
+        {
+            view.targetTexture = buffer;
+            if (includeHud)
+            {
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = view;
+                canvas.planeDistance = view.nearClipPlane + .05f;
+                Canvas.ForceUpdateCanvases();
+            }
+            view.Render();
+            RenderTexture.active = buffer;
+            texture.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
+            File.WriteAllBytes(Path.Combine(directory, name + ".png"), texture.EncodeToPNG());
+        }
+        finally
+        {
+            view.targetTexture = target;
+            if (includeHud)
+            {
+                canvas.planeDistance = distance;
+                canvas.worldCamera = previousCamera;
+                canvas.renderMode = mode;
+                Canvas.ForceUpdateCanvases();
+            }
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(buffer);
+            Object.Destroy(texture);
+        }
     }
 
     IEnumerator WaitForWorkshop()

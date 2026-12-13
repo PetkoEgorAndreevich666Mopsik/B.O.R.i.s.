@@ -9,6 +9,9 @@ namespace BORis
         {
             if (robot == null) return null;
             if (robot.IsTesting) return testButton;
+            if (robot.IsIntroduction && robot.HasSpoken)
+                return robot.NextMount == null ? testButton : robot.NextMount.Seated
+                    ? robot.NextMount.Seam : robot.NextMount.Part;
             if (robot.IsOnDriveStand) return robot.ActiveDriveStand.transform;
 
             var cover = robot.Cover;

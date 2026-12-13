@@ -29,7 +29,7 @@ namespace BORis
         public string BorisSubtitle { get; private set; } = "";
         public Transform TalkAnchor => serviceHead;
         public bool CanTalk => IsIntroduction && isActiveAndEnabled && serviceHead != null
-            && TestResult == RobotTestResult.Passed && !IsTesting && speaking == null;
+            && TestResult == RobotTestResult.Passed && !IsTesting && speaking == null && !Leaving;
 
         public bool IsTalkTarget(Collider target) => CanTalk && target != null
             && target.transform.IsChildOf(serviceHead);
@@ -65,6 +65,7 @@ namespace BORis
             TestResult = RobotTestResult.Passed;
             LastArmObservation = ArmObservation.FullMovement;
             HasSpoken = spoken;
+            ShowMounts(spoken);
             SetEyes(true);
             shoulder.localRotation = restingShoulder * Quaternion.AngleAxis(GreetingAngle, Vector3.forward);
             if (serviceHead != null) serviceHead.localRotation = Quaternion.Euler(12f, -10f, 0f) * restingHead;
@@ -76,6 +77,7 @@ namespace BORis
             EndBorisSpeech();
             SetEyes(false);
             HasSpoken = false;
+            ShowMounts(false);
             if (serviceHead != null) serviceHead.localRotation = restingHead;
         }
 
@@ -100,6 +102,7 @@ namespace BORis
             Camera view = Camera.main;
             yield return new WaitForSecondsRealtime(.24f);
             HasSpoken = true;
+            ShowMounts(true);
             BorisSubtitle = FirstLine;
             if (speech.clip != null) speech.Play();
             float duration = Mathf.Max(4f, speech.clip != null ? speech.clip.length + .25f : 0f);

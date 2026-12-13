@@ -51,7 +51,9 @@ namespace BORis
                 reason = "Дождитесь окончания отправки";
                 return false;
             }
-            if (!isActiveAndEnabled || Robot == null || !Robot.isActiveAndEnabled || workbench.IsOccupied || IsCarrying)
+            if (session != null && session.IsBorisWalking)
+                reason = "Борис сам идёт к стойке";
+            else if (!isActiveAndEnabled || Robot == null || !Robot.isActiveAndEnabled || workbench.IsOccupied || IsCarrying)
                 reason = "Робот недоступен для переноса";
             else if (!(session != null && session.IsIntroductionPending
                 ? Robot.CanTransport(out reason) : Robot.CanRunTest(out reason))) return false;

@@ -15,13 +15,17 @@ namespace BORis
         public bool disconnected, powerObserved, soldered, tested, spoken;
         // Bits 0–3 are the cover, 4–5 the installed drive. Detached parts have no screws.
         public int removed, inserted;
+        // Bits 0–2 are the second arm, left leg and right leg, in that order.
+        public int seatedLimbs, weldedLimbs;
+        internal const int AllLimbs = 7;
         internal const int DriveOffset = 4;
         const int CoverMask = 15, DriveMask = 48;
 
         internal bool Matches(IntroductionRepair other) =>
             drive == other.drive && disconnected == other.disconnected && powerObserved == other.powerObserved
             && soldered == other.soldered && tested == other.tested && spoken == other.spoken
-            && removed == other.removed && inserted == other.inserted;
+            && removed == other.removed && inserted == other.inserted
+            && seatedLimbs == other.seatedLimbs && weldedLimbs == other.weldedLimbs;
 
         internal bool IsValid(bool coverParked)
         {
@@ -35,6 +39,8 @@ namespace BORis
             else if (drive != IntroductionDrive.Original && drive != IntroductionDrive.Replacement) return false;
             if (!disconnected && (unsecured & DriveMask) != 0) return false;
             if (powerObserved && drive != IntroductionDrive.Replacement || spoken && !tested) return false;
+            if ((seatedLimbs & ~AllLimbs) != 0 || (weldedLimbs & ~seatedLimbs) != 0
+                || seatedLimbs != 0 && !spoken) return false;
             return !tested || drive == IntroductionDrive.Replacement && !coverParked && soldered && unsecured == 0;
         }
     }
@@ -57,6 +63,8 @@ namespace BORis
         public bool introductionCoverParked;
         public int introductionCleanZones;
         public IntroductionRepair introductionRepair;
+        // The three dirt surfaces of the v2 introduction must be clean to pass the arm test.
+        const int RequiredCleanZones = 7;
         // Absent in older saves and in the original workshop.
         public CoastalWeather.State coast;
 
@@ -65,6 +73,7 @@ namespace BORis
             && !string.IsNullOrWhiteSpace(nextOrder)
             && (version == 2 || !introductionAtWorkbench && !introductionCoverParked && introductionCleanZones == 0)
             && introductionCleanZones >= 0
+            && (!introductionRepair.tested || (introductionCleanZones & RequiredCleanZones) == RequiredCleanZones)
             && (introductionAtWorkbench
                 ? !string.IsNullOrEmpty(activeOrder) && activeOrder == nextOrder && introductionRepair.IsValid(introductionCoverParked)
                 : !introductionCoverParked && introductionCleanZones == 0 && introductionRepair.Matches(default))

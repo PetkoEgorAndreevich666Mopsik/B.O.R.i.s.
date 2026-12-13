@@ -421,12 +421,20 @@ public sealed partial class CoastalWorkshopBuilder
             for(int j=0;j<6;j++)
                 Pipe(room,new(x,3.54f,-6+j*1.5f),new(x,3.54f,-5.9f+j*1.5f),.158f,steel);
         }
-        Box(room,"Shift panel",new(EntryX-1.28f,1.87f,Back+.048f),new(1.02f,.53f,.12f),steel);
-        Label(room,"shift",new(EntryX-1.28f,1.73f,Back+.119f),.057f,180);
-        Label(room,"18:30",new(EntryX-1.28f,1.96f,Back+.12f),.182f,180);
+        // The large digits are readable across the workbench, above the tool rack.
+        const float clockX=2.4f, clockY=3.12f;
+        var casing=Group("Shift panel",room);
+        casing.localPosition=new(clockX,clockY,Back+.098f);
+        Box(casing,"Housing",Vector3.zero,new(2.12f,.83f,.19f),enamel);
+        Box(casing,"Bezel",new(0,0,.098f),new(2.04f,.756f,.045f),steel);
+        Box(casing,"Display",new(0,0,.123f),new(1.83f,.674f,.016f),
+            AssetDatabase.LoadAssetAtPath<Material>(Art+"/Rubber.mat"));
+        foreach(float x in new[]{-.967f,.967f})
+        foreach(float y in new[]{-.307f,.307f})
+            Pipe(casing,new(x,y,.119f),new(x,y,.133f),.028f,brass);
+        Label(room,"shift",new(clockX,clockY-.211f,Back+.237f),.088f,180);
+        Label(room,"18:30",new(clockX,clockY+.088f,Back+.237f),.34f,180);
         room.Find("Stencil 18:30").name="Shift clock";
-        Box(room,"Wall badge",new(2.4f,3.12f,Back+.09f),new(4.62f,.72f,.13f),steel);
-        Label(room,"repair",new(2.4f,3.12f,Back+.168f),.18f,180);
     }
 
     void Lift()
@@ -606,13 +614,6 @@ public sealed partial class CoastalWorkshopBuilder
         Box(frame,"Curtain valance",new(Center,3.94f,2.57f),new(9.78f,.267f,.41f),steel);
         foreach(float side in new[]{-1f,1f})
             Box(frame,"Curtain pocket",new(Center+side*4.86f,1.98f,2.706f),new(.42f,3.95f,.30f),steel,true);
-        // Return the walls behind the side pockets to keep exterior light off the inside faces.
-        foreach(float side in new[]{-1f,1f})
-        {
-            float outer=side<0?West:East;
-            float inner=Center+side*4.99f;
-            Box(frame,"Window backing",new((outer+inner)*.5f,2,3.27f),new(Mathf.Abs(outer-inner),4.13f,.13f),steel);
-        }
         Box(frame,"Sliding track",new(4,3.86f,2.832f),new(2.64f,.12f,.135f),steel);
         opening.Find("Opening controls/Curtain pull housing").SetPositionAndRotation(
             new(East-.03f,1.33f,2.39f),Quaternion.Euler(0,-90,0));
@@ -674,8 +675,11 @@ public sealed partial class CoastalWorkshopBuilder
     {
         var works=Group("Factory",outside);
         Box(works,"Overhang",new(Center,4.223f,3.125f),new(10.03f,.42f,.57f),panel);
+        // Keep the exterior shader behind the plaster returns on both sides of the glazing.
+        const float insideFace=WindowZ+.2f;
         foreach(float side in new[]{-1f,1f})
-            Box(works,"Plinth",new(Center+side*215,1.2f,3.1f),new(420,6.4f,.6f),panel,true);
+            Box(works,"Plinth",new(Center+side*215,1.2f,(insideFace+FacadeZ)/2),
+                new(420,6.4f,FacadeZ-insideFace),panel,true);
         // Positive local Y must point inland (-Z).
         var slope=Group("Batter 10 degrees",works);
         slope.position=new(Center,4.4f,FacadeZ);

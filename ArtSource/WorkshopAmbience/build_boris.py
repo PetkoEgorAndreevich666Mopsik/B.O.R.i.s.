@@ -10,6 +10,37 @@ RATE = 24000
 OUTPUT = Path(__file__).resolve().parents[2] / "Assets/_Project/Resources/WorkshopSounds"
 
 
+# The recording sheet uses the same IDs as Unity's Resources/WorkshopSounds.
+# Only entries with a performance in TAKES below produce placeholder WAVs.
+LINES = {
+    "BorisFirstLine": "Слышу. Рука слушается. А до окна сам дойду?",
+    "BorisAtCounter": "До окна дошёл. Можно останусь? Один у верстака, другой на приёме.",
+    "BorisStay": "Договорились. Позови, если нужно второе мнение.",
+    "BorisFirstClient": "У окна Мира. Кажется, я уже знаю, как ей помочь.",
+    "BorisFirstDelivery": "Первый заказ вместе. Лента свободна.",
+    # Room conversations.
+    "BorisRoomWindow": "Отсюда море видно. Можно я побуду здесь ещё немного?",
+    "BorisRoomShelf": "Пересчитал винты. Все на месте.",
+    "BorisRoomCounter": "Я у окна. Если кто придёт, дам знать.",
+    "BorisRoomRain": "Слышишь, как по стеклу стучит? Это дождь.",
+    "BorisRoomWalk": "До стойки уже дохожу без остановки.",
+    "BorisRoomArm": "Помнишь, рука не двигалась? Теперь могу и помахать.",
+    # Workbench responses.
+    "BorisBenchReady": "Я здесь. Что посмотрим?",
+    "BorisBenchBusy": "Отсюда тоже видно. Слушаю.",
+    "BorisBenchPower": "Разъём подключён. Можно проверить руку.",
+    "BorisBenchDone": "Всё, отойду. Зови, если что.",
+    # Advice by stage. Keep the shared observation and test diagnosis-neutral.
+    "BorisDustObserve": "На светлой крышке остались тёмные пятна.",
+    "BorisDustTest": "Переверни крышку и посмотри на края.",
+    "BorisDustSolve": "Пройдись щёткой по внутренней стороне крышки.",
+    "BorisTrayObserve": "Обрати внимание, как рука держит поднос.",
+    "BorisTrayTest": "Сравни, что будет с пустым и с полным подносом.",
+    "BorisDriveSolve": "Замени привод. Сначала отключи разъём.",
+    "BorisContactSolve": "Сначала отключи питание. Потом восстанови контакт.",
+}
+
+
 def save(name, samples):
     peak = max(map(abs, samples))
     data = array("h", (round(27000 * x / peak) for x in samples))
@@ -51,6 +82,14 @@ PHONES = {
     "ц": (300, 1750, 2680, 0, .54, 4900),
     "с": (310, 1700, 2550, 0, .55, 5900),
     "ш": (350, 1250, 2230, 0, .43, 2080),
+    "е": (485, 1860, 2630, .81, 0, 0),
+    "ж": (350, 1350, 2320, .50, .32, 2190),
+    "з": (335, 1680, 2610, .45, .34, 5330),
+    "в": (290, 1120, 2480, .53, .048, 2340),
+    "ф": (310, 1270, 2560, 0, .079, 2480),
+    "г": (355, 1680, 2360, .38, .25, 1730),
+    "п": (360, 950, 2170, 0, .38, 1040),
+    "т": (290, 1720, 2700, 0, .18, 3830),
 }
 
 # Слышу. Рука слушается. А до окна сам дойду?
@@ -71,6 +110,47 @@ LINE = [
 ]
 
 
+# Short rests before stops close the vocal tract. Leave the counter question
+# room to rise and settle before the more matter-of-fact second sentence.
+AT_COUNTER = [
+    ("_", 35, 122), ("д", 35, 122), ("ъ", 75, 122), ("а", 85, 126),
+    ("_", 49, 126), ("к", 34, 128), ("н", 77, 134), ("а", 150, 143),
+    ("_", 63, 135), ("д", 34, 129), ("а", 78, 123), ("ш", 119, 113),
+    ("о", 186, 108), ("л", 91, 98), ("_", 280, 116),
+    ("м", 83, 123), ("о", 148, 135), ("ж", 100, 133), ("н", 70, 127),
+    ("ъ", 71, 124), ("_", 48, 123), ("а", 90, 119), ("с", 104, 119),
+    ("_", 39, 121), ("т", 32, 138), ("а", 176, 184), ("н", 83, 161),
+    ("у", 120, 122), ("й", 24, 114), ("с", 110, 108), ("_", 324, 122),
+    ("а", 96, 123), ("_", 44, 125), ("д", 32, 129), ("и", 154, 143),
+    ("н", 71, 136), ("у", 79, 132), ("в", 62, 126), ("и", 69, 122),
+    ("р", 55, 119), ("с", 100, 116), ("_", 36, 116), ("т", 33, 118),
+    ("а", 84, 121), ("_", 50, 124), ("к", 35, 129), ("а", 157, 145),
+    ("_", 190, 131), ("д", 32, 126), ("р", 61, 122), ("у", 77, 120),
+    ("_", 50, 126), ("г", 40, 134), ("о", 147, 149), ("й", 65, 138),
+    ("н", 66, 131), ("а", 66, 124), ("_", 54, 118), ("п", 39, 117),
+    ("р", 57, 118), ("и", 91, 121), ("й", 49, 124), ("о", 168, 113),
+    ("м", 89, 106), ("и", 100, 96), ("_", 85, 96),
+]
+
+STAY = [
+    ("_", 38, 118), ("д", 35, 118), ("ъ", 72, 119), ("_", 45, 122),
+    ("г", 39, 125), ("а", 88, 125), ("в", 75, 123), ("а", 83, 124),
+    ("р", 60, 128), ("и", 158, 143), ("л", 76, 122), ("и", 110, 106),
+    ("с", 130, 100), ("_", 256, 116),
+    ("п", 39, 116), ("ъ", 69, 118), ("з", 82, 124), ("а", 90, 129),
+    ("в", 78, 132), ("и", 163, 147), ("_", 142, 131), ("й", 54, 127),
+    ("е", 125, 130), ("с", 98, 125), ("л", 62, 122), ("и", 70, 122),
+    ("н", 82, 124), ("у", 152, 136), ("ж", 113, 127), ("н", 65, 118),
+    ("ъ", 67, 117), ("_", 65, 116), ("ф", 67, 116), ("_", 34, 117),
+    ("т", 33, 118), ("а", 84, 121), ("р", 68, 128), ("о", 161, 137),
+    ("й", 58, 128), ("и", 79, 121), ("_", 53, 117), ("м", 84, 115),
+    ("н", 63, 114), ("е", 157, 108), ("н", 68, 103), ("и", 70, 99),
+    ("й", 48, 97), ("и", 96, 94), ("_", 92, 94),
+]
+
+TAKES = {"BorisFirstLine": LINE, "BorisAtCounter": AT_COUNTER, "BorisStay": STAY}
+
+
 class Resonator:
     """Second-order filter with unit gain at DC."""
     def __init__(self, bandwidth):
@@ -84,14 +164,14 @@ class Resonator:
         return self.y
 
 
-def voice():
+def voice(line):
     noise = Random(120)
     vocal_tract = [Resonator(b) for b in (82, 102, 156, 250)]
     hiss = Resonator(1350)
     phase = previous = 0
     source = PHONES["_"]
-    pitch = LINE[0][2]
-    for phone, ms, target_pitch in LINE:
+    pitch = line[0][2]
+    for phone, ms, target_pitch in line:
         target = PHONES[phone]
         count = round(RATE * ms / 1000)
         for i in range(count):
@@ -112,13 +192,14 @@ def voice():
                 voiced += .16 * sin(tau * phase * 2) * sin(tau * .5 * t)
             fricative = hiss.step(noise.uniform(-1, 1), target[5] or 3000)
             envelope = min(1, t * 9, (1 - t) * 7)
-            if phone in "кд":
+            if phone in "кдгпт":
                 envelope *= exp(-4 * t)
-            hiss_gain = .13 if phone in "сц" else .28 if phone == "ш" else 1.8
+            hiss_gain = .13 if phone in "сцз" else .28 if phone in "шж" else 1.8
             yield tanh(voiced + target[4] * fricative * envelope * hiss_gain)
         source, pitch = target, target_pitch
 
 
 if __name__ == "__main__":
     save("BorisServo", list(servo()))
-    save("BorisFirstLine", list(voice()))
+    for cue, line in TAKES.items():
+        save(cue, list(voice(line)))

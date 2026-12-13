@@ -6,10 +6,9 @@ vent	ВЫТЯЖКА	EXHAUST
 counter	ПРИЁМ	INTAKE
 curtain	ШТОРЫ	BLINDS
 meter	СТЕНД	TEST
-tools	БОРИС   /   КАЛИБРОВКА	B.O.R.i.S.   /   CALIBRATION
+tools	КАЛИБРОВКА	CALIBRATION
 stock	СКЛАД   /   07	STOCK   /   07
 shift	N  ·  КОНЕЦ СМЕНЫ	N  ·  END SHIFT
-repair	БОРИС   /   РЕМОНТ РОБОТОВ	B.O.R.i.S.   /   ROBOT REPAIR
 workshop	С-07   /   МАСТЕРСКАЯ	C-07   /   WORKSHOP
 exit	ВЫХОД	EXIT
 intake	01   /   ПРИЁМ ЗАКАЗОВ	01   /   INTAKE

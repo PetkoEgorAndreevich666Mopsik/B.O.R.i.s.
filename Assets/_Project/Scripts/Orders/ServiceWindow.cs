@@ -58,6 +58,8 @@ namespace BORis
 
         public OrderDefinition DisplayedOrder => displayedOrder;
         public bool IsCarryingParcel => Phase == ServiceWindowPhase.ParcelCarried;
+        string WalkStatus => session.ActiveRobot.Walk.WaitingForPlayer
+            ? "Освободите проход для Бориса" : "Борис идёт к стойке";
         bool CanStartIntroduction => session.Opening == null || session.Opening.HasStartedShift;
         public bool CanCallVisitor => (Phase == ServiceWindowPhase.WaitingForNext
                 || Phase == ServiceWindowPhase.Loading
@@ -183,10 +185,20 @@ namespace BORis
             speech.transform.rotation = Quaternion.LookRotation(speech.transform.position - view.transform.position);
         }
 
+        internal void OpenReception(bool justOpened)
+        {
+            Phase = ServiceWindowPhase.WaitingForNext;
+            displayedOrder = null;
+            HasHeardRequest = false;
+            lastReceipt = justOpened ? "Первый заказ завершён" : "";
+            RefreshDisplay();
+        }
+
         public bool Talk(out string reason)
         {
             reason = "";
             if (!session.IsProgressReady) return session.TryReloadProgress(out reason);
+            if (session.IsBorisWalking) { reason = WalkStatus; return false; }
             if (IsBusy || Robot == null) { reason = "Дождитесь остановки ленты и закрытия двери"; return false; }
             displayedOrder = session.ActiveOrder != null ? session.ActiveOrder : session.OfferedOrder;
             if (displayedOrder == null) { reason = "Сейчас нет посетителя"; return false; }
@@ -233,6 +245,7 @@ namespace BORis
             }
             reason = "";
             if (IsBusy) reason = "Дождитесь окончания отправки";
+            else if (session.IsBorisWalking) reason = WalkStatus;
             else if (session.IsIntroductionPending && !CanStartIntroduction) reason = "Включите основной свет у двери";
             else if (session.IsIntroductionPending && (Phase == ServiceWindowPhase.AwaitingConversation
                 || Phase == ServiceWindowPhase.AwaitingPickup)) return Talk(out reason);
@@ -410,6 +423,12 @@ namespace BORis
                 details = session.SaveStatus + "\nНажмите на кнопку, чтобы повторить загрузку";
                 light = new Color(1f, .35f, .12f);
             }
+            else if (session.IsBorisWalking)
+            {
+                state = "ПОДГОТОВКА К ОТКРЫТИЮ";
+                details = WalkStatus;
+                light = new Color(1f, .65f, .22f);
+            }
             else if (session.IsIntroductionPending)
             {
                 state = Phase is ServiceWindowPhase.Loading or ServiceWindowPhase.InRepair ? "ПРИЁМ ЗАКРЫТ" : "ДОСТАВКА";
@@ -438,6 +457,7 @@ namespace BORis
             else if (Phase == ServiceWindowPhase.WaitingForNext || Phase == ServiceWindowPhase.Loading)
             {
                 state = session.UsesIntroductionProfile ? "ПРИЁМ ОТКРЫТ" : "ОКНО СВОБОДНО";
+                if (session.UsesIntroductionProfile) light = new Color(.35f, 1f, .5f);
                 details = session.EquipmentOfferPending
                     ? lastReceipt + "\nДоступна паяльная станция"
                     : lastReceipt;
@@ -459,7 +479,7 @@ namespace BORis
             if (contractLabel.text != details) contractLabel.text = details;
             if (buttonLabel != null)
             {
-                string action = CanCallVisitor ? "ВЫЗВАТЬ" : session.IsIntroductionPending
+                string action = CanCallVisitor ? "ВЫЗВАТЬ" : session.IsBorisWalking ? "ОЖИДАНИЕ" : session.IsIntroductionPending
                     ? Phase == ServiceWindowPhase.AwaitingConversation || Phase == ServiceWindowPhase.AwaitingPickup
                         ? "КАРТОЧКА" : "РЕМОНТ" : "ОТПРАВИТЬ";
                 if (buttonLabel.text != action) buttonLabel.text = action;

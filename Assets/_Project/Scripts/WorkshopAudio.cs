@@ -8,20 +8,34 @@ namespace BORis
         UiHover, UiClick, ToolPickUp, PartPickUp, PartInstall, ConnectorOn, ConnectorOff,
         ScrewComplete, CleanComplete, SolderComplete, TestStart, TestFailed, RepairComplete,
         Payment, OrderAccepted, Purchase, RobotPickUp, RobotPlace, DoorOpen, DoorClose,
-        StandStart, StandPassed, StandFailed, Hint, BorisServo
+        StandStart, StandPassed, StandFailed, Hint, BorisServo,
+        BorisLift, StepBench, StepRamp, StepFloor, WeldLoop, WeldDone, OpenSign,
+        StepBenchAlt, StepRampAlt, StepFloorAlt
     }
 
     public static class WorkshopAudio
     {
         static readonly Dictionary<WorkshopSound, AudioSource> voices = new();
         static Transform root;
+        static bool alternateFoot;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void Reset() { voices.Clear(); root = null; }
+        static void Reset() { voices.Clear(); root = null; alternateFoot = false; }
 
         public static void Play(WorkshopSound cue, float volume = .3f, Vector3? position = null)
         {
             if (!Application.isPlaying) return;
+            if (cue is WorkshopSound.StepBench or WorkshopSound.StepRamp or WorkshopSound.StepFloor)
+            {
+                if (alternateFoot)
+                    cue = cue switch
+                    {
+                        WorkshopSound.StepBench => WorkshopSound.StepBenchAlt,
+                        WorkshopSound.StepRamp => WorkshopSound.StepRampAlt,
+                        _ => WorkshopSound.StepFloorAlt
+                    };
+                alternateFoot = !alternateFoot;
+            }
             if (!voices.TryGetValue(cue, out var voice) || voice == null)
             {
                 var clip = Resources.Load<AudioClip>("WorkshopSounds/" + cue);

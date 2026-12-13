@@ -35,9 +35,12 @@ public sealed class CoastalWorkshopTests
         if(!string.IsNullOrEmpty(directory)) yield return Sample("rain",new(1.1f,1.65f,5.6f),0,0);
         yield return KeyStroke(Key.F7);
         Assert.That(sky.Hour,Is.GreaterThan(21));
+        var clock=GameObject.Find("Shift clock").GetComponentInChildren<UnityEngine.UI.Text>();
+        Assert.That(clock.text, Does.StartWith("22:"));
         CaptureReferences(weather:"21-night");
         yield return KeyStroke(Key.N,1.35f);
         Assert.That(sky.Hour,Is.InRange(8,8.2f));
+        Assert.That(clock.text, Does.StartWith("08:"));
         yield return KeyStroke(Key.F6);
         yield return KeyStroke(Key.F6);
         yield return KeyStroke(Key.F6);
@@ -104,13 +107,25 @@ public sealed class CoastalWorkshopTests
         CheckWall("Service window lamp switch", "Service wall", Vector3.left, new(-3.85f,1.65f,-.33f));
         var signs=Object.FindAnyObjectByType<WorkshopSigns>();
         Assert.That(signs.Read("exit"), Is.EqualTo("ВЫХОД"));
+        Assert.That(signs.Read("tools"), Is.EqualTo("КАЛИБРОВКА"));
         signs.SetLanguage("en");
+        Assert.That(signs.Read("tools"), Is.EqualTo("CALIBRATION"));
         Assert.That(GameObject.Find("stock").GetComponent<UnityEngine.UI.Text>().text, Does.Contain("STOCK"));
         signs.SetLanguage("fr");
         Assert.That(GameObject.Find("stock").GetComponent<UnityEngine.UI.Text>().text, Does.Contain("СКЛАД"));
         signs.SetLanguage("ru");
+        foreach (var side in new[]{"West return","East return"})
+        {
+            var wall=GameObject.Find(side).GetComponent<Renderer>();
+            Assert.That(wall.sharedMaterial, Is.EqualTo(GameObject.Find("East wall").GetComponent<Renderer>().sharedMaterial));
+            Vector3 eye=wall.bounds.center-Vector3.forward*1.1f;
+            Assert.That(Physics.Raycast(eye,Vector3.forward,out var surface,1.5f), Is.True,side);
+            Assert.That(surface.collider.gameObject, Is.EqualTo(wall.gameObject),side+" covered by "+surface.collider.name);
+        }
         Assert.That(RenderSettings.ambientLight.maxColorComponent, Is.LessThan(.15f));
         CaptureReferences(detail:"23-dark");
+        CaptureReferences(detail:"30-curtains");
+        CaptureReferences(detail:"31-clock-dark");
         Vector3 tools=new(5.24f,1.65f,-1.16f), stock=new(-3.85f,1.65f,-5.25f);
         foreach(var rack in new[]{"Calibration station","Stock"})
         {
@@ -133,6 +148,8 @@ public sealed class CoastalWorkshopTests
         yield return null;
         CaptureReferences(detail:"26-main");
         CaptureReferences(detail:"27-entry");
+        CaptureReferences(detail:"32-clock");
+        CaptureReferences(detail:"33-curtains-lit");
         Toggle("Main light switch",stock);
         Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
         yield return new WaitForSeconds(.95f);
@@ -322,6 +339,10 @@ public sealed class CoastalWorkshopTests
                     case "25-tools": Shot(detail,3.36f,1.65f,.38f,85,-2); break;
                     case "27-entry": Shot(detail,-2.36f,1.65f,-3.65f,186,0); break;
                     case "29-door": Shot(detail,3.66f,1.65f,.71f,9,2); break;
+                    case "30-curtains":
+                    case "33-curtains-lit": Shot(detail,.7f,1.65f,-5.34f,0,-2); break;
+                    case "31-clock-dark":
+                    case "32-clock": Shot(detail,1.38f,1.65f,-3.31f,169,-11); break;
                     default: Shot(detail,-2.91f,1.65f,-4.82f,49,-6); break;
                 }
                 return;

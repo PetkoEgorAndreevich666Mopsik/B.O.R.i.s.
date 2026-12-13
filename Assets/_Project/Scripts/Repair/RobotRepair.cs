@@ -172,6 +172,7 @@ namespace BORis
             if (screw == null || !screw.isActiveAndEnabled || !isActiveAndEnabled || screw.GetComponentInParent<RobotRepair>() != this)
                 reason = "Винт недоступен";
             else if (IsTesting) reason = "Дождитесь окончания теста руки";
+            else if (IsIntroduction && SeatedLimbs != 0) reason = "Корпус собран · завершите наружные швы";
             else if (IsOnDriveStand) reason = "Сначала верните привод со стенда · ESC";
             else
             {
@@ -357,6 +358,7 @@ namespace BORis
 
         public bool RunTest(out string reason)
         {
+            if (IsIntroduction && TestResult == RobotTestResult.Passed) return TryWalk(out reason);
             if (!CanRunTest(out reason)) return false;
             InvalidateTest();
             WorkshopAudio.Play(WorkshopSound.TestStart, .24f);
@@ -447,7 +449,8 @@ namespace BORis
             {
                 if (IsTesting) return "Проверка руки…";
                 if (speaking != null) return BorisSubtitle;
-                if (CanTalk) return HasSpoken ? "Борис на связи · ЛКМ по голове — повторить" : "ЛКМ по голове · Поговорить";
+                if (HasSpoken) return AssemblyPrompt;
+                if (CanTalk) return "ЛКМ по голове · Поговорить";
                 if (!CheckCleaning(out string cleaning)) return cleaning;
                 var drive = InstalledDrive;
                 if (cover.IsInstalled)

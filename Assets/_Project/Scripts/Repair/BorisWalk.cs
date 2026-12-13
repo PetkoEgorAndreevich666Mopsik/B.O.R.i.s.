@@ -1,0 +1,425 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.AI;
+
+namespace BORis
+{
+    // The repair root also owns stationary trays. Only the inspection pivot
+    // moves. The agent supplies the floor trajectory, never a second pose.
+    public sealed class BorisWalk : MonoBehaviour
+    {
+        const float HipOffset = .383f;
+        const float LegLength = .60f;
+        const float SoleHeight = .10f;
+        const float BodyHeight = HipOffset + LegLength;
+        const float Side = .19f;
+        static readonly Quaternion Across = Quaternion.Euler(0, -90f, 0);
+        static readonly Quaternion CounterFacing = Quaternion.Euler(0, 90f, 0);
+        static readonly Quaternion RightRest = Quaternion.Euler(0, 0, -70f);
+        static readonly Quaternion LeftRest = Quaternion.Euler(0, 0, -10f);
+        readonly Transform[] legs = new Transform[2], feet = new Transform[2];
+        readonly Vector3[] scale = new Vector3[2];
+        readonly Pose[] planted = new Pose[2];
+        readonly Quaternion[] seated = new Quaternion[2];
+        Transform pivot, left, right, head, player;
+        BorisRamp ramp;
+        Pose rest;
+        Quaternion seatedRight, seatedLeft, seatedHead;
+        NavMeshData floor;
+        NavMeshDataInstance instance;
+        NavMeshAgent agent;
+        float progress;
+        int swinging;
+
+        public bool IsWalking { get; private set; }
+        public bool AtCounter { get; private set; }
+        public bool WaitingForPlayer { get; private set; }
+
+        public void Initialize(RobotRepair robot, Transform kit, Transform[] limbs)
+        {
+            ramp = kit.GetComponentInChildren<BorisRamp>(true);
+            pivot = robot.InspectionPivot;
+            right = pivot.Find("ShoulderPivot");
+            head = robot.TalkAnchor;
+            left = limbs[0];
+            for (int i = 0; i < 2; ++i)
+            {
+                legs[i] = limbs[i + 1];
+                feet[i] = legs[i].Find("Foot");
+            }
+        }
+
+        public bool TryStart(out string reason)
+        {
+            if (!GetComponent<RobotRepair>().CanWalk(out reason)) return false;
+            if (!ramp || !pivot || !left || !right || !legs[0] || !legs[1] || !feet[0] || !feet[1])
+                reason = "Проверьте опоры и трап верстака";
+            else if (!PrepareFloor())
+            {
+                ReleaseFloor();
+                reason = "Нет прохода к стойке. Повторите проверку хода";
+            }
+            if (reason.Length > 0) return false;
+            player = FindAnyObjectByType<PlayerController>()?.transform;
+            rest = new Pose(pivot.position, pivot.rotation);
+            seatedRight = right.localRotation;
+            seatedLeft = left.localRotation;
+            if (head) seatedHead = head.localRotation;
+            for (int i = 0; i < 2; ++i)
+            {
+                seated[i] = legs[i].localRotation;
+                scale[i] = legs[i].localScale;
+            }
+            IsWalking = true;
+            StartCoroutine(FirstSteps());
+            return true;
+        }
+
+        public void ReturnToBench()
+        {
+            StopAllCoroutines();
+            ReleaseFloor();
+            ramp.Deploy(0f);
+            IsWalking = AtCounter = WaitingForPlayer = false;
+            pivot.SetPositionAndRotation(rest.position, rest.rotation);
+            left.localRotation = seatedLeft;
+            right.localRotation = seatedRight;
+            if (head) head.localRotation = seatedHead;
+            for (int i = 0; i < 2; ++i) ResetLeg(i, seated[i]);
+        }
+
+        void ResetLeg(int i, Quaternion rotation)
+        {
+            legs[i].localScale = scale[i];
+            legs[i].localRotation = rotation;
+            feet[i].SetParent(legs[i], false);
+            feet[i].SetLocalPositionAndRotation(Vector3.down * (LegLength - SoleHeight), Quaternion.identity);
+        }
+
+        public void PlaceAtCounter()
+        {
+            ReleaseFloor();
+            ramp.Deploy(0f);
+            pivot.SetPositionAndRotation(ramp.Counter + Vector3.up * BodyHeight, CounterFacing);
+            left.localRotation = LeftRest;
+            right.localRotation = RightRest;
+            if (head) head.localRotation = Quaternion.Euler(3, -18, 0);
+            for (int i = 0; i < 2; ++i)
+            {
+                if (IsWalking) ResetLeg(i, Quaternion.identity);
+                else legs[i].localRotation = Quaternion.identity;
+            }
+            WaitingForPlayer = IsWalking = false;
+            AtCounter = true;
+        }
+
+        // Bake only the three strips of clear floor between the ramp and
+        // service window. The table, conveyor and threshold are excluded.
+        bool PrepareFloor()
+        {
+            Vector3 from = ramp.Landing, to = ramp.Counter;
+            float aisle = from.z - 3.12f;
+            var sources = new List<NavMeshBuildSource>(3);
+            void Strip(Vector3 a, Vector3 b)
+            {
+                sources.Add(new NavMeshBuildSource
+                {
+                    shape = NavMeshBuildSourceShape.Box,
+                    transform = Matrix4x4.Translate((a + b) * .5f - Vector3.up * .05f),
+                    size = new Vector3(Mathf.Abs(a.x - b.x) + 1.70f, .1f, Mathf.Abs(a.z - b.z) + 1.70f)
+                });
+            }
+            Vector3 bend = new(from.x, from.y, aisle), corner = new(to.x, to.y, aisle);
+            Strip(from, bend);
+            Strip(bend, corner);
+            Strip(corner, to);
+            var bounds = new Bounds(from, Vector3.zero);
+            bounds.Encapsulate(to);
+            bounds.Encapsulate(bend);
+            bounds.Expand(new Vector3(2f, 4f, 2f));
+            var settings = NavMesh.GetSettingsByID(0);
+            settings.overrideVoxelSize = true;
+            settings.voxelSize = .06f;
+            settings.minRegionArea = 0f;
+            floor = NavMeshBuilder.BuildNavMeshData(settings, sources, bounds, Vector3.zero, Quaternion.identity);
+            if (floor == null) return false;
+            instance = NavMesh.AddNavMeshData(floor);
+            if (!instance.valid || !NavMesh.SamplePosition(from, out var a, .25f, NavMesh.AllAreas)
+                || !NavMesh.SamplePosition(to, out var b, .25f, NavMesh.AllAreas)
+                || Vector3.ProjectOnPlane(b.position - to, Vector3.up).magnitude > .05f) return false;
+
+            var driver = new GameObject("Boris floor path");
+            driver.transform.SetParent(ramp.transform, false);
+            driver.transform.position = a.position;
+            agent = driver.AddComponent<NavMeshAgent>();
+            agent.updateRotation = false;
+            agent.speed = 1.28f;
+            agent.acceleration = 4f;
+            agent.autoBraking = true;
+            agent.stoppingDistance = .03f;
+            if (!agent.isOnNavMesh) return false;
+            var path = new NavMeshPath();
+            if (!agent.CalculatePath(b.position, path) || path.status != NavMeshPathStatus.PathComplete
+                || !agent.SetPath(path)) return false;
+            agent.isStopped = true;
+            return true;
+        }
+
+        void ReleaseFloor()
+        {
+            if (agent)
+            {
+                agent.enabled = false;
+                Destroy(agent.gameObject);
+                agent = null;
+            }
+            if (instance.valid) instance.Remove();
+            if (floor) Destroy(floor);
+            floor = null;
+        }
+
+        void OnDestroy() => ReleaseFloor();
+
+        bool Blocked(Vector3 start, Vector3 end)
+        {
+            if (!player) return false;
+            Vector3 delta = player.position - start, line = end - start;
+            delta.y = line.y = 0f;
+            float fraction = Mathf.Clamp01(Vector3.Dot(delta, line) / Mathf.Max(.0001f, line.sqrMagnitude));
+            return (delta - line * fraction).sqrMagnitude < .85f * .85f;
+        }
+
+        static float Ease(float t, float start, float end) =>
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, end, t));
+
+        IEnumerator FirstSteps()
+        {
+            Vector3 start = new(rest.position.x, ramp.MatHeight, rest.position.z);
+            progress = 0f;
+            swinging = 0;
+            yield return StandUp(start);
+            yield return Turn(start, Across);
+
+            // Hold with both soles on the mat if someone occupies the opening
+            // arc. Once it is out, check again before each stride down the ramp.
+            for (float t = 0f; t < 1f;)
+            {
+                WaitingForPlayer = Blocked(ramp.Upper, ramp.Landing);
+                if (!WaitingForPlayer)
+                {
+                    t = Mathf.Min(1f, t + Time.deltaTime / .94f);
+                    ramp.Deploy(t);
+                }
+                yield return null;
+            }
+
+            Vector3 at = start;
+            while (at != ramp.Landing)
+            {
+                Vector3 ahead = at + Vector3.right * .44f;
+                if (Blocked(at, ahead))
+                {
+                    yield return WaitForClearance(at, Across, ahead, true);
+                    continue;
+                }
+                Vector3 target = at.x < ramp.Upper.x ? ramp.Upper : at.x < ramp.Lower.x ? ramp.Lower : ramp.Landing;
+                Vector3 next = Vector3.MoveTowards(at, target, Time.deltaTime * (target == ramp.Upper ? .84f : .91f));
+                Stride(next, Across, Vector3.Distance(next, at), .27f, true);
+                at = next;
+                yield return null;
+            }
+            yield return Turn(at, Quaternion.identity);
+
+            // Hand-off at the landing. The gait follows measured distance on
+            // the NavMesh, so braking or waiting never advances the foot cycle.
+            float extension = 1f;
+            Quaternion facing = Quaternion.identity;
+            agent.isStopped = false;
+            while (Vector3.Distance(at, ramp.Counter) > .10f)
+            {
+                Vector3 next = agent.transform.position;
+                next.y = ramp.Landing.y;
+                Vector3 move = next - at;
+                if (move.sqrMagnitude > .0000001f)
+                {
+                    facing = Quaternion.RotateTowards(facing, Quaternion.LookRotation(-move), 300f * Time.deltaTime);
+                    Stride(next, facing, move.magnitude, .36f, false);
+                }
+                at = next;
+                Vector3 ahead = at + Vector3.ClampMagnitude(agent.steeringTarget - at, .35f);
+                if (Blocked(at, ahead))
+                {
+                    agent.isStopped = true;
+                    yield return WaitForClearance(at, facing, ahead, false);
+                    agent.isStopped = false;
+                }
+                if (extension > 0f && Vector3.Distance(at, ramp.Landing) > .6f)
+                {
+                    extension = Mathf.Max(0f, extension - Time.deltaTime);
+                    ramp.Deploy(extension);
+                }
+                yield return null;
+            }
+            agent.isStopped = true;
+            yield return Turn(ramp.Counter, CounterFacing);
+            PlaceAtCounter();
+        }
+
+        IEnumerator WaitForClearance(Vector3 centre, Quaternion facing, Vector3 ahead, bool onBench)
+        {
+            WaitingForPlayer = true;
+            // Complete the lifted foot rather than freezing it in mid-air.
+            Pose foot = Stance(centre, facing, swinging, onBench);
+            Pose from = CurrentSole(swinging);
+            for (float t = 0f; t < 1f; t += Time.deltaTime / .18f)
+            {
+                PoseLeg(swinging, Swing(from, foot, t, .012f));
+                yield return null;
+            }
+            PoseLeg(swinging, foot);
+            planted[swinging] = foot;
+            progress = 0f;
+            swinging = 1 - swinging;
+            while (Blocked(centre, ahead)) yield return null;
+            WaitingForPlayer = false;
+        }
+
+        IEnumerator StandUp(Vector3 start)
+        {
+            bool lifting = false;
+            for (float t = 0f; t < 2.45f; t += Time.deltaTime)
+            {
+                float lower = Ease(t, 0f, .68f);
+                float lift = Ease(t, .73f, 1.92f);
+                float lean = lower - lift;
+                if (lower >= 1f && !lifting)
+                {
+                    lifting = true;
+                    WorkshopAudio.Play(WorkshopSound.BorisLift, .27f, pivot.position);
+                }
+                // Brace the two grippers, bring the feet underneath, then
+                // finish the lift with a small overshoot and a balance pause.
+                Vector3 pos = Vector3.Lerp(rest.position, start + Vector3.up * BodyHeight, lift);
+                pos += new Vector3(.018f * Mathf.Sin(lift * Mathf.PI), -.107f * lean
+                    + .014f * (Ease(t, 1.64f, 1.9f) - Ease(t, 1.9f, 2.2f)), -.07f * lean);
+                pivot.SetPositionAndRotation(pos, Quaternion.Euler(-9f * lean, 0, 0));
+                if (head) head.localRotation = Quaternion.Slerp(seatedHead, Quaternion.identity, lower);
+                right.localRotation = Quaternion.Slerp(seatedRight, Quaternion.Euler(0, 0, -79f), lower);
+                right.localRotation = Quaternion.Slerp(right.localRotation, RightRest, lift);
+                left.localRotation = Quaternion.Slerp(seatedLeft, Quaternion.identity, lower);
+                left.localRotation = Quaternion.Slerp(left.localRotation, LeftRest, lift);
+                for (int i = 0; i < 2; ++i)
+                {
+                    float angle = Mathf.Acos(Mathf.Clamp((legs[i].position.y - start.y - SoleHeight)
+                        / (LegLength - SoleHeight), -1f, 1f)) * Mathf.Rad2Deg;
+                    legs[i].rotation = Quaternion.Euler(angle, 0, 0);
+                    feet[i].rotation = Quaternion.Slerp(legs[i].rotation, Quaternion.identity, Ease(t, 0, .6f));
+                }
+                yield return null;
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                // Keep the shoe rigid as the strut telescopes. It returns to
+                // the ankle hierarchy at the end of the sequence.
+                feet[i].SetParent(legs[i].parent, true);
+                planted[i] = Stance(start, Quaternion.identity, i, true);
+            }
+        }
+
+        Pose Stance(Vector3 centre, Quaternion facing, int side, bool onBench)
+        {
+            Vector3 sole = centre + facing * Vector3.right * (side == 0 ? -Side : Side);
+            if (onBench)
+            {
+                float t = Mathf.InverseLerp(ramp.Upper.x, ramp.Lower.x, sole.x);
+                sole.y = t == 0 ? ramp.MatHeight : Mathf.Lerp(ramp.Upper.y, ramp.Lower.y, t);
+                if (sole.x >= ramp.Lower.x) sole.y = ramp.Landing.y;
+                else if (t > 0f)
+                {
+                    Vector3 slope = ramp.Lower - ramp.Upper;
+                    facing = Quaternion.LookRotation(-slope);
+                    sole.y += .006f;
+                }
+            }
+            return new Pose(sole, facing);
+        }
+
+        void PoseLeg(int side, Pose sole)
+        {
+            Transform leg = legs[side];
+            Vector3 ankle = sole.position + sole.up * SoleHeight;
+            Vector3 axis = ankle - leg.position;
+            leg.rotation = Quaternion.FromToRotation(-sole.up, axis) * sole.rotation;
+            Vector3 size = scale[side];
+            // The struts telescope between the hip and the fixed ankle.
+            size.y *= axis.magnitude / (LegLength - SoleHeight);
+            leg.localScale = size;
+            feet[side].SetPositionAndRotation(ankle, sole.rotation);
+        }
+
+        Pose CurrentSole(int side) => new(feet[side].position - feet[side].up * SoleHeight, feet[side].rotation);
+
+        static Pose Swing(Pose a, Pose b, float t, float clearance = .105f)
+        {
+            float ease = Mathf.SmoothStep(0f, 1f, t);
+            return new Pose(Vector3.Lerp(a.position, b.position, ease) + Vector3.up * (clearance * Mathf.Sin(Mathf.PI * t)),
+                Quaternion.Slerp(a.rotation, b.rotation, ease));
+        }
+
+        IEnumerator Turn(Vector3 centre, Quaternion facing)
+        {
+            Pose from = new(pivot.position, pivot.rotation);
+            bool bench = centre.y > ramp.Landing.y + .05f;
+            planted[swinging] = CurrentSole(swinging);
+            for (int turn = 0; turn < 2; ++turn)
+            {
+                int side = (swinging + turn) % 2;
+                Pose target = Stance(centre, facing, side, bench);
+                for (float t = 0; t < 1f; t += Time.deltaTime / .31f)
+                {
+                    float s = (turn + t) * .5f;
+                    pivot.SetPositionAndRotation(Vector3.Lerp(from.position, centre + Vector3.up * BodyHeight, s),
+                        Quaternion.Slerp(from.rotation, facing, s));
+                    PoseLeg(side, Swing(planted[side], target, t));
+                    PoseLeg(1 - side, planted[1 - side]);
+                    yield return null;
+                }
+                planted[side] = target;
+                PoseLeg(side, target);
+                WorkshopAudio.Play(bench ? WorkshopSound.StepBench : WorkshopSound.StepFloor, .28f, target.position);
+            }
+            progress = 0;
+        }
+
+        void Stride(Vector3 centre, Quaternion facing, float distance, float step, bool bench)
+        {
+            progress += distance / step;
+            Vector3 ahead = facing * Vector3.back;
+            while (progress >= 1f)
+            {
+                progress -= 1f;
+                var contact = Stance(centre + ahead * step * (.5f - progress), facing, swinging, bench);
+                planted[swinging] = contact;
+                WorkshopSound sound = !bench || contact.position.x >= ramp.Lower.x ? WorkshopSound.StepFloor
+                    : contact.position.x > ramp.Upper.x ? WorkshopSound.StepRamp : WorkshopSound.StepBench;
+                WorkshopAudio.Play(sound, .38f, contact.position);
+                swinging = 1 - swinging;
+            }
+            float weight = Mathf.Sin(progress * Mathf.PI) * (swinging == 0 ? 1f : -1f);
+            float sweep = Mathf.Cos(progress * Mathf.PI) * (swinging == 0 ? 1f : -1f);
+            pivot.SetPositionAndRotation(centre + facing * new Vector3(.038f * weight,
+                BodyHeight - .05f + .026f * Mathf.Abs(weight), 0), facing);
+            // Raise the grippers over the rack and soldering station while
+            // balancing at the lip, then relax them before the floor turn.
+            float edge = centre.x - ramp.Upper.x;
+            float balance = bench ? Ease(edge, -1.6f, -.96f) * (1f - Ease(edge, .04f, .98f)) : 0f;
+            left.localRotation = Quaternion.Euler(17f * sweep, 0f, -10f - 38f * balance);
+            right.localRotation = Quaternion.Euler(-17f * sweep, 0f, -70f + 38f * balance);
+            if (head) head.localRotation = Quaternion.Euler(-12f * balance, 0, 0);
+            Pose next = Stance(centre + ahead * step * (1.5f - progress), facing, swinging, bench);
+            PoseLeg(swinging, Swing(planted[swinging], next, progress));
+            PoseLeg(1 - swinging, planted[1 - swinging]);
+        }
+    }
+}
