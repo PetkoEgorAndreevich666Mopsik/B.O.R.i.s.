@@ -14,7 +14,7 @@ public sealed class CoastalWorkshopTests
     public IEnumerator ShiftAndWeather()
     {
         Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
-        Toggle("Curtain pull",new(4.5f,1.65f,2.4f));
+        Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
         yield return new WaitForSeconds(1);
         var sky=Object.FindAnyObjectByType<CoastalWeather>();
         Assert.That(sky.Hour, Is.GreaterThan(18.5f));
@@ -43,6 +43,16 @@ public sealed class CoastalWorkshopTests
         yield return KeyStroke(Key.F6);
         yield return new WaitForSeconds(1.25f);
         CaptureReferences(weather:"22-morning");
+        var expected=sky.Current;
+        yield return EditorSceneManager.LoadSceneAsyncInPlayMode(ScenePath, new LoadSceneParameters(LoadSceneMode.Single));
+        yield return null;
+        yield return null;
+        var restored=Object.FindAnyObjectByType<CoastalWeather>().Current;
+        Assert.That(restored.started, Is.True);
+        Assert.That(restored.hour, Is.EqualTo(expected.hour).Within(.02f));
+        Assert.That(restored.front, Is.EqualTo(expected.front));
+        Assert.That(restored.elapsed, Is.EqualTo(expected.elapsed).Within(.6f));
+        Assert.That(restored.storm, Is.EqualTo(expected.storm).Within(.04f));
 
         IEnumerator KeyStroke(Key key,float hold=.12f)
         {
@@ -79,6 +89,85 @@ public sealed class CoastalWorkshopTests
                 view.transform.localPosition=Vector3.up*1.65f;
             }
         }
+    }
+
+    [UnityTest]
+    public IEnumerator FixturesAndGlazing()
+    {
+        yield return null;
+        CheckWall("Main light switch", "Tool wall", Vector3.back, new(-3.66f,1.65f,-5.24f));
+        CheckWall("Stock switch", "Tool wall", Vector3.back, new(-3.85f,1.65f,-5.25f));
+        CheckWall("Workbench lamp switch", "Tool wall", Vector3.back, new(-1.07f,1.65f,-5.12f));
+        CheckWall("Ventilation switch", "Tool wall", Vector3.back, new(-.59f,1.65f,-5.12f));
+        CheckWall("Calibration switch", "East wall", Vector3.right, new(5.24f,1.65f,-1.16f));
+        CheckWall("Curtain pull", "East wall", Vector3.right, new(5.2f,1.65f,1.82f));
+        CheckWall("Service window lamp switch", "Service wall", Vector3.left, new(-3.85f,1.65f,-.33f));
+        var signs=Object.FindAnyObjectByType<WorkshopSigns>();
+        Assert.That(signs.Read("exit"), Is.EqualTo("ВЫХОД"));
+        signs.SetLanguage("en");
+        Assert.That(GameObject.Find("stock").GetComponent<UnityEngine.UI.Text>().text, Does.Contain("STOCK"));
+        signs.SetLanguage("fr");
+        Assert.That(GameObject.Find("stock").GetComponent<UnityEngine.UI.Text>().text, Does.Contain("СКЛАД"));
+        signs.SetLanguage("ru");
+        Assert.That(RenderSettings.ambientLight.maxColorComponent, Is.LessThan(.15f));
+        CaptureReferences(detail:"23-dark");
+        Vector3 tools=new(5.24f,1.65f,-1.16f), stock=new(-3.85f,1.65f,-5.25f);
+        foreach(var rack in new[]{"Calibration station","Stock"})
+        {
+            var station=GameObject.Find(rack);
+            var lights=station.GetComponentsInChildren<Light>(true);
+            Assert.That(lights.Length, Is.EqualTo(2));
+            string name=rack=="Stock"?"Stock switch":"Calibration switch";
+            Vector3 eye=rack=="Stock"?stock:tools;
+            foreach(bool on in new[]{true,false})
+            {
+                Assert.That(lights[0].enabled,Is.EqualTo(!on));
+                Toggle(name,eye);
+                yield return null;
+                foreach(var light in lights) Assert.That(light.enabled, Is.EqualTo(on));
+                Assert.That(station.transform.Find("Lit surfaces/Strip").gameObject.activeInHierarchy, Is.EqualTo(on));
+                if(on) CaptureReferences(detail:rack=="Stock"?"24-stock":"25-tools");
+            }
+        }
+        Toggle("Main light switch",stock);
+        yield return null;
+        CaptureReferences(detail:"26-main");
+        CaptureReferences(detail:"27-entry");
+        Toggle("Main light switch",stock);
+        Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
+        yield return new WaitForSeconds(.95f);
+        Assert.That(RenderSettings.sun.enabled,Is.True);
+        Assert.That(RenderSettings.ambientLight.maxColorComponent,Is.GreaterThan(.3f));
+        CaptureReferences(detail:"28-daylight");
+        var door=GameObject.Find("Sliding balcony door").GetComponent<WorkshopDoor>();
+        Vector3 inside=new(4.55f,1.65f,1.57f);
+        for(int i=0;i<2;i++)
+        {
+            Vector3 handle=door.transform.TransformPoint(.553f,1.31f,-.09f);
+            Assert.That(Physics.Raycast(inside,handle-inside,out var hit,2.2f,~(1<<body.gameObject.layer)), Is.True);
+            Assert.That(hit.collider.GetComponentInParent<WorkshopDoor>(), Is.EqualTo(door), hit.collider.name);
+            Assert.That(door.TryToggle(body),Is.True);
+            yield return new WaitForSeconds(.64f);
+            if(i==0)
+            {
+                CaptureReferences(detail:"29-door");
+                var outside=new Vector3(4.58f,1.65f,4.21f);
+                Assert.That(Physics.Raycast(outside,door.transform.TransformPoint(.553f,1.31f,.09f)-outside,out hit,2.2f),Is.True);
+                Assert.That(hit.collider.GetComponentInParent<WorkshopDoor>(),Is.EqualTo(door),hit.collider.name);
+            }
+        }
+        Assert.That(door.OpenFraction, Is.Zero);
+    }
+
+    void CheckWall(string name, string wall, Vector3 towardWall, Vector3 eye)
+    {
+        var control=GameObject.Find(name).GetComponent<Collider>();
+        var center=control.bounds.center;
+        Assert.That(Physics.Raycast(eye,center-eye,out var hit,3f,~(1<<body.gameObject.layer)), Is.True,name);
+        Assert.That(hit.collider,Is.EqualTo(control),name+" obstructed by "+hit.collider.name);
+        Assert.That(Physics.Raycast(center,towardWall,out var backing,.08f), Is.True,name+" detached");
+        Assert.That(backing.collider.name,Is.EqualTo(wall),name);
+        Assert.That(backing.distance,Is.EqualTo(Mathf.Abs(Vector3.Dot(control.bounds.extents,towardWall))).Within(.012f),name);
     }
 
     const string ScenePath = "Assets/_Project/Scenes/CoastalWorkshop.unity";
@@ -138,9 +227,9 @@ public sealed class CoastalWorkshopTests
             Is.EqualTo("Открыть шторы"));
         CaptureReferences(arrival:true);
         Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
-        Toggle("Workbench lamp switch",new(1.83f,1.65f,-5.12f));
+        Toggle("Workbench lamp switch",new(-.9f,1.65f,-5.12f));
         Toggle("Service window lamp switch",new(-3.85f,1.65f,-.33f));
-        Toggle("Curtain pull",new(4.5f,1.65f,2.4f));
+        Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
         yield return new WaitForSeconds(.95f);
         var window = session.Window;
         Assert.That(window.TrySend(out string reason), Is.True, reason);
@@ -211,7 +300,7 @@ public sealed class CoastalWorkshopTests
     }
 
     // Set BORIS_COASTAL_FRAMES in the Editor process to opt into the visual review.
-    void CaptureReferences(bool arrival=false,bool repair=false,bool lift=false,string belt=null,string weather=null)
+    void CaptureReferences(bool arrival=false,bool repair=false,bool lift=false,string belt=null,string weather=null,string detail=null)
     {
         string path=System.Environment.GetEnvironmentVariable("BORIS_COASTAL_FRAMES");
         if (string.IsNullOrEmpty(path)) return;
@@ -225,6 +314,18 @@ public sealed class CoastalWorkshopTests
         {
             camera.targetTexture=target;
             camera.aspect=16f/9;
+            if(detail!=null)
+            {
+                switch(detail)
+                {
+                    case "24-stock": Shot(detail,-2.02f,1.65f,-4.35f,-100,-2); break;
+                    case "25-tools": Shot(detail,3.36f,1.65f,.38f,85,-2); break;
+                    case "27-entry": Shot(detail,-2.36f,1.65f,-3.65f,186,0); break;
+                    case "29-door": Shot(detail,3.66f,1.65f,.71f,9,2); break;
+                    default: Shot(detail,-2.91f,1.65f,-4.82f,49,-6); break;
+                }
+                return;
+            }
             if(belt!=null)
             {
                 Shot(belt,-2.69f,1.65f,-1.55f,-90,3);

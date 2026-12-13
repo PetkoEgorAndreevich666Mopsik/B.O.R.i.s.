@@ -36,7 +36,12 @@ namespace BORis
         [SerializeField] Circuit mainLight;
         [SerializeField] Circuit benchLight;
         [SerializeField] Circuit windowLight;
+        [SerializeField] Circuit calibrationLight;
+        [SerializeField] Circuit stockLight;
+        [SerializeField] WorkshopSigns signs;
         [SerializeField] Collider curtainControl;
+        public float CurtainProgress => curtainProgress;
+        public bool MainLightOn => mainLight.IsOn;
         [SerializeField] Curtain[] curtains;
         [SerializeField] Light daylight;
         [SerializeField, Min(0f)] float daylightIntensity = 1.3f;
@@ -55,6 +60,11 @@ namespace BORis
             mainLight.Set(!firstArrival);
             benchLight.Set(!firstArrival);
             windowLight.Set(!firstArrival);
+            if (signs != null)
+            {
+                calibrationLight.Set(false);
+                stockLight.Set(false);
+            }
             curtainsOpen = !firstArrival;
             curtainProgress = curtainsOpen ? 1f : 0f;
             ApplyCurtains();
@@ -63,6 +73,15 @@ namespace BORis
         public string ActionFor(Collider target)
         {
             if (!isActiveAndEnabled || target == null) return "";
+            if (signs != null)
+            {
+                if (target == mainLight.control) return signs.Read(mainLight.IsOn ? "main.off" : "main.on");
+                if (target == benchLight.control) return signs.Read(benchLight.IsOn ? "bench.off" : "bench.on");
+                if (target == windowLight.control) return signs.Read(windowLight.IsOn ? "window.off" : "window.on");
+                if (target == calibrationLight.control) return signs.Read(calibrationLight.IsOn ? "tools.off" : "tools.on");
+                if (target == stockLight.control) return signs.Read(stockLight.IsOn ? "stock.off" : "stock.on");
+                return IsCurtain(target) ? signs.Read(curtainsOpen ? "curtains.off" : "curtains.on") : "";
+            }
             if (target == mainLight.control) return mainLight.IsOn ? "Выключить основной свет" : "Включить основной свет";
             if (target == benchLight.control) return benchLight.IsOn ? "Выключить лампу верстака" : "Включить лампу верстака";
             if (target == windowLight.control) return windowLight.IsOn ? "Выключить лампу окна" : "Включить лампу окна";
@@ -87,6 +106,8 @@ namespace BORis
             }
             else if (target == benchLight.control) benchLight.Set(!benchLight.IsOn);
             else if (target == windowLight.control) windowLight.Set(!windowLight.IsOn);
+            else if (signs != null && target == calibrationLight.control) calibrationLight.Set(!calibrationLight.IsOn);
+            else if (signs != null && target == stockLight.control) stockLight.Set(!stockLight.IsOn);
             else if (IsCurtain(target)) curtainsOpen = !curtainsOpen;
             WorkshopAudio.Play(WorkshopSound.UiClick, .3f, target.transform.position);
         }

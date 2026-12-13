@@ -5,6 +5,7 @@ Shader "BORis/Coastal sunset"
         [Enum(Sky,0,Water,1,Cladding,2,Stone,3,Paint,4)] _Surface ("Surface", Float) = 0
         _Tint ("Tint", Color) = (1,1,1,1)
         _Shore ("Waterline Z", Float) = 8.4
+        _CloudVolume ("Cloud density", 3D) = "white" {}
     }
     SubShader
     {
@@ -21,6 +22,8 @@ Shader "BORis/Coastal sunset"
                 float4 _Tint;
                 float _Surface, _Shore;
             CBUFFER_END
+            TEXTURE3D(_CloudVolume);
+            SAMPLER(sampler_CloudVolume);
             float4 _BorisSky;
             float3 _BorisSun;
             #define DAY _BorisSky.x
@@ -94,62 +97,80 @@ Shader "BORis/Coastal sunset"
                 float3 col = lerp(low,float3(.14,.20,.43),smoothstep(0,.49,h));
                 col=lerp(col,float3(.045,.12,.28),smoothstep(.38,1,h));
                 col=lerp(col,lerp(float3(.57,.74,.92),float3(.045,.27,.68),smoothstep(0,.82,h)),DAY);
-                float2 uv=d.xz/(h+.08)*2.1+float2(6.7+_Time.y*.003,3.8);
-                float mass=clouds(uv)+.17*STORM;
-                float rim=clouds(uv+float2(.03,-.08));
-                float3 warm=float3(1,.43,.21)*(.8+1.6*glow);
-                float3 shade=lerp(float3(.31,.18,.27),float3(.095,.095,.18),saturate(h*1.6));
-                float3 vapor=lerp(lerp(warm,1.15,DAY),lerp(shade,float3(.41,.52,.71),DAY),smoothstep(.43,.69,rim));
-                vapor+=.25*saturate((mass-rim)*6)*float3(1,.79,.64);
-                col=lerp(col,vapor,smoothstep(.398,.57,mass)*smoothstep(.015,.14,h));
-                col+=float3(1,.57,.21)*(1-STORM)*(1-NIGHT)*(glow*.42+exp(-20*r)+3*(1-smoothstep(.026,.028,r)));
-                // Low cloud bank above the works. Use the same directional field
-                // for both sides of the transition from geometry to distant sky.
-                float bankFacing=smoothstep(-.31,.24,-d.z);
-                if(bankFacing>.01 && h>.04)
+                // March between cloud base and top. All rays use the same moving world-space volume.
+                float facing=smoothstep(-.05,.58,-d.z);
+                float bottom=lerp(69,39,facing)-STORM*12;
+                float thickness=lerp(32,61,facing);
+                float3 origin=_WorldSpaceCameraPos;
+                float start=max(0,(bottom-origin.y)/max(h,.025));
+                float stride=thickness/(max(h,.025)*22);
+                float3 pos=origin+d*(start+.5*stride);
+                float3 wind=float3(.83,.013,.21)*_Time.y;
+                float trans=1;
+                float3 scatter=0;
+                float3 edgeLight=lerp(float3(1,.49,.25)*(1+1.15*glow),float3(1.11,1.14,1.18),DAY);
+                float3 overcast=lerp(float3(.16,.135,.235),float3(.31,.43,.63),DAY);
+                [loop] for(int stepIndex=0;stepIndex<22;stepIndex++)
                 {
-                    // Independent layers slide along the high wall and catch light on their edges.
-                    float2 dome=d.xz/(h+.48)*7;
-                    float3 bank=0;
-                    float mask=0;
-                    [unroll] for(int k=0;k<3;k++)
+                    float alt=(pos.y-bottom)/thickness;
+                    float profile=smoothstep(0,.27,alt)*(1-smoothstep(.55,1,alt));
+                    float3 uv=(pos+wind)*float3(.0046,.009,.0046);
+                    float base=SAMPLE_TEXTURE3D_LOD(_CloudVolume,sampler_CloudVolume,uv,0).r;
+                    float detail=SAMPLE_TEXTURE3D_LOD(_CloudVolume,sampler_CloudVolume,uv*3.1+wind*.002,0).r;
+                    float threshold=.602-.114*facing-.152*STORM+.155*(1-profile);
+                    float density=saturate((base+.29*(detail-.5)-threshold)*5)*profile;
+                    if(density>.002)
                     {
-                        float2 q=dome*(1+.31*k)+float2(_Time.y*(.009+.004*k),5.24*k);
-                        float mass3=clouds(q)+.20*h+.11*STORM;
-                        float opacity=smoothstep(.38,.61,mass3);
-                        float rim3=clouds(q+float2(-.085,.06));
-                        float light=saturate((mass3-rim3)*1.8-.025);
-                        float3 surface=lerp(float3(.114,.129,.229),float3(.93,.51,.36),light);
-                        surface=lerp(surface,float3(.42,.6,.81)+.45*light,DAY);
-                        bank=lerp(bank,surface,opacity);
-                        mask=lerp(mask,1,opacity);
+                        float sunward=SAMPLE_TEXTURE3D_LOD(_CloudVolume,sampler_CloudVolume,uv+sun*.048,0).r;
+                        float shade=saturate((sunward-threshold)*4+.28*density);
+                        float source=saturate(.89+.3*alt-.89*shade+.83*(base-sunward));
+                        float opacity=1-exp(-density*min(stride,6)*.18);
+                        scatter+=trans*opacity*lerp(overcast,edgeLight,source);
+                        trans*=1-opacity;
                     }
-                    col=lerp(col,bank,mask*bankFacing*smoothstep(.06,.45,h));
+                    if(trans<.022) break;
+                    pos+=d*stride;
                 }
+                col+=float3(1,.57,.21)*(1-STORM)*(1-NIGHT)*(glow*.42+exp(-20*r)+3*(1-smoothstep(.026,.028,r)));
+                col=lerp(col,scatter+trans*col,smoothstep(.027,.16,h));
                 float star=step(.9986,hash(floor(d.xz/(h+.15)*540)))*smoothstep(.18,.5,h);
-                return weather(col)+star*NIGHT*(1-STORM)*.48;
+                return weather(col)+star*NIGHT*trans*(1-STORM)*.48;
             }
             float3 water(float3 p,float3 d,float distanceToEye)
             {
-                float t=_Time.y*(1+STORM*.67);
+                float t=_Time.y*(1+STORM*.56);
                 float2 uv=p.xz;
-                float swell=noise(uv*float2(.53,1.9)+float2(.14,.55)*t);
-                float ripples=noise(uv*float2(2.5,9)+swell+float2(-.21,.7)*t);
-                float crest=saturate(swell*.65+ripples*.35);
-                float reflected=exp(-abs(d.x-sun.x)*12)*(1-STORM)*(1-NIGHT)*(1-DAY*.79);
-                float3 deep=lerp(float3(.014,.056,.103),float3(.095,.24,.31),crest);
-                float3 horizon=seaHorizon(d);
-                float3 col=deep*(.84+.16*DAY);
-                col+=float3(.26,.17,.18)*smoothstep(.55,.87,crest);
-                col+=float3(2.7,1.26,.36)*smoothstep(.64,.77,crest+reflected*.23)*reflected;
                 float edge=p.z-_Shore;
-                float phase=edge*4+t*1.5+noise(float2(p.x*.58,t*.15))*3;
-                float froth=noise(uv*16+t*.31)*.34+noise(uv*6-t*.38)*.23;
-                float foam=smoothstep(.73,1.12,sin(phase)*.3+ripples*.45+froth+.25+.14*STORM)
-                    *(1-smoothstep(.05,2.4+STORM*2,edge));
-                foam=max(foam,STORM*smoothstep(.73,.92,crest+froth*.23));
-                col=lerp(col,float3(.86,.77,.71),foam);
-                return lerp(weather(col),horizon,max(exp(-abs(d.y)*12),smoothstep(27,152,distanceToEye)));
+                float coast=1-smoothstep(0,4,edge);
+                float swell=cos(uv.y*2.7+t*1.6+sin(uv.x*.61)*.75);
+                float chop=cos(uv.y*4.05+uv.x*.87+t*2.38);
+                float2 slope=float2(.46*cos(uv.x*.61)*swell+.42*chop,2.7*swell+1.94*chop);
+                float2 q=uv*float2(.7,1.38)+float2(.145,.53)*t;
+                float2 small=uv*float2(3.2,6.1)+float2(-.37,1.19)*t;
+                float ripple=noise(q);
+                float detail=noise(small+ripple);
+                float2 grad=float2(noise(q+float2(.12,0)),noise(q+float2(0,.12)))-ripple;
+                float2 speck=float2(noise(small+ripple+float2(.17,0)),noise(small+ripple+float2(0,.17)))-detail;
+                slope=slope*(.031+.041*STORM)+(.86+STORM*.63)*grad+speck*.62;
+                float3 normal=normalize(float3(-slope.x,1,-slope.y));
+                float3 reflected=reflect(d,normal);
+                float facing=saturate(dot(-d,normal));
+                float fresnel=.09+.91*pow(1-facing,4);
+                float3 deep=lerp(float3(.009,.051,.081),float3(.035,.23,.213),coast+.19*ripple);
+                float3 skyTint=lerp(float3(.49,.39,.45),float3(.108,.203,.36),saturate(reflected.y*2));
+                skyTint=lerp(skyTint,float3(.33,.56,.81),DAY);
+                float3 col=lerp(deep,skyTint,fresnel);
+                float glint=saturate(dot(sun,reflected));
+                col+=float3(1,.58,.26)*(pow(glint,260)*3+pow(glint,24)*.22)*(1-STORM)*(1-NIGHT);
+                float roll=edge*3.4+t*1.69+noise(float2(p.x*.62,t*.17))*3;
+                float breaking=sin(roll)*.27+ripple*.42+.54*detail;
+                float lace=noise(uv*13+t*.37+detail)*.41+noise(uv*5-t*.29)*.59;
+                float spray=smoothstep(.82,1.09,breaking+lace*.46+.14*STORM);
+                float wash=1-smoothstep(-.52,1.4+1.55*STORM,edge+sin(roll)*.32);
+                float foam=max(spray*(1-smoothstep(.2,2.4+STORM*2,edge)),wash*smoothstep(.21,.62,lace));
+                foam=max(foam,STORM*smoothstep(.98,1.21,breaking+lace*.33));
+                col=lerp(col,float3(.84,.84,.82),foam);
+                return lerp(weather(col),seaHorizon(d),max(exp(-abs(d.y)*18),smoothstep(42,185,distanceToEye)));
             }
             half4 Frag(Varyings i) : SV_Target
             {

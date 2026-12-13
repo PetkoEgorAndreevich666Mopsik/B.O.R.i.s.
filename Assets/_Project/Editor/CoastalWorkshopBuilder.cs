@@ -10,7 +10,7 @@ using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 // Build from the original scene so the bench, order definitions and UI remain wired.
-public sealed class CoastalWorkshopBuilder
+public sealed partial class CoastalWorkshopBuilder
 {
     const string Scenes = "Assets/_Project/Scenes/";
     const string Destination = Scenes + "CoastalWorkshop.unity";
@@ -119,6 +119,7 @@ public sealed class CoastalWorkshopBuilder
         plaster=Finish("Ivory","D1BD98");
         brass=Finish("Safety ochre","E5983D");
         glow=Finish("Opal","FFCB80");
+        glow.globalIlluminationFlags=MaterialGlobalIlluminationFlags.RealtimeEmissive;
         glow.EnableKeyword("_EMISSION");
         glow.SetColor("_EmissionColor",new Color(2.5f,1.15f,.32f));
         facade=Finish("Ceramic","8793A7",2);
@@ -136,6 +137,15 @@ public sealed class CoastalWorkshopBuilder
         Landing();
         Factory();
         Beach();
+        Legends();
+        var signs=root.gameObject.AddComponent<WorkshopSigns>();
+        Set(signs,"table",p=>p.objectReferenceValue=AssetDatabase.LoadAssetAtPath<TextAsset>(Art+"/Signs.txt"));
+        Set(signs,"signs",p=>{
+            p.arraySize=labels.Count;
+            for (int i=0;i<labels.Count;i++) p.GetArrayElementAtIndex(i).objectReferenceValue=labels[i];
+        });
+        signs.SetLanguage("ru");
+        Set(session.Opening,"signs",p=>p.objectReferenceValue=signs);
         Lighting();
         root.gameObject.AddComponent<CoastalWeather>();
         tower.name="Existing workshop fittings";
@@ -148,9 +158,7 @@ public sealed class CoastalWorkshopBuilder
 
     void FitRoom(WorkshopSession session)
     {
-        var lamp=tower.Find("LivingNook/Warm shade light");
-        lamp.SetParent(room);
-        lamp.localPosition=new(4.85f,2.4f,-2.8f);
+        Remove(tower,"Blue hour lighting");
         var pendant=tower.Find("InteriorFinish/Suspended bench luminaire");
         pendant.SetParent(room);
         pendant.position+=benchShift;
@@ -161,7 +169,7 @@ public sealed class CoastalWorkshopBuilder
             if(t.name!="Roof") Object.DestroyImmediate(t.gameObject);
         var roof=shell.Find("Roof");
         roof.localPosition=new(.7f,4.14f,-1.7f);
-        roof.localScale=new(RoomWidth+.4f,.28f,RoomDepth+.6f);
+        roof.localScale=new(RoomWidth+.4f,.28f,RoomDepth+.46f);
         roof.GetComponent<Renderer>().sharedMaterial=steel;
         Box(room,"Floor",new(.7f,-.125f,-1.8f),new(RoomWidth,.25f,RoomDepth),floor,true);
         Box(room,"East wall",new(East+.1f,2,-1.8f),new(.2f,4,RoomDepth+.2f),plaster,true);
@@ -186,10 +194,11 @@ public sealed class CoastalWorkshopBuilder
             Box(room,"Overhead conduit",new(6.14f+i*.21f,3.74f,-1.8f),new(.095f,.095f,RoomDepth),i==0?brass:enamel);
             Box(room,"Suspension",new(.16f+i*1.11f,3.5f,-2.061f),new(.018f,1f,.018f),steel);
         }
-        Box(room,"Skirting",new(East-.07f,.17f,-1.8f),new(.14f,.34f,RoomDepth),enamel);
+        Box(room,"Skirting",new(East-.08f,.17f,-1.74f),new(.156f,.34f,RoomDepth-.12f),enamel);
         var storage=tower.Find("Storage");
         storage.localRotation=Quaternion.Euler(0,180,0);
         storage.localPosition=new(2.35f,0,-2.88f);
+        storage.Find("Ventilation switch").position=new(-.59f,1.33f,Back+.032f);
         var diffuser=storage.Find("Under-shelf fixture/Shelf diffuser");
         var strips=Group("Task lights",room);
         diffuser.SetParent(strips);
@@ -217,7 +226,7 @@ public sealed class CoastalWorkshopBuilder
         Box(room,"Parts shelf",new(West+.29f,2.12f,1.68f),new(.55f,.08f,1.68f),steel);
         Box(mainStrips,"Service strip",new(West+.52f,2.064f,1.68f),new(.056f,.032f,1.48f),glow);
         opening.Find("Opening controls/Workbench lamp switch housing").SetPositionAndRotation(
-            new(1.83f,1.49f,-6.46f),Quaternion.identity);
+            new(-1.07f,1.33f,Back+.03f),Quaternion.identity);
         for(int i=0;i<3;i++)
         {
             var rack=Group("Parts locker",room);
@@ -271,7 +280,9 @@ public sealed class CoastalWorkshopBuilder
         }
     }
 
-    static void Label(Transform parent,string message,Vector3 position,float size,float yaw=0)
+    readonly List<UnityEngine.UI.Text> labels=new();
+
+    void Label(Transform parent,string message,Vector3 position,float size,float yaw=0)
     {
         var panel=new GameObject("Stencil "+message,typeof(RectTransform),typeof(Canvas));
         panel.transform.SetParent(parent,false);
@@ -289,6 +300,9 @@ public sealed class CoastalWorkshopBuilder
         text.fontStyle=FontStyle.Bold;
         text.color=new Color(.97f,.81f,.5f);
         text.text=message;
+        if (message=="18:30") return;
+        text.name=message;
+        labels.Add(text);
     }
 
     static void Pipe(Transform parent,Vector3 a,Vector3 b,float diameter,Material material)
@@ -307,7 +321,8 @@ public sealed class CoastalWorkshopBuilder
     {
         var l=Group("Practical",parent).gameObject.AddComponent<Light>();
         l.transform.localPosition=pos;
-        l.color=color; l.intensity=power; l.range=range;
+        l.color=color;
+        Beam(l,Vector3.down,108,power,range);
     }
 
     static void FinishGrain(Material material, Texture2D grain,float x,float y)
@@ -353,10 +368,16 @@ public sealed class CoastalWorkshopBuilder
             Box(station,"Catch",new(x,.85f,-.931f),new(.23f,.058f,.044f),brass);
             for(int j=0;j<4;j++)
                 Box(station,"Cooling slot",new(x,.24f+j*.059f,-.926f),new(.32f,.018f,.03f),enamel);
-            float h=.24f+.04f*(i%3);
-            Pipe(station,new(x,1.13f,-.62f),new(x,1.13f+h,-.62f),.3f,enamel);
-            Pipe(station,new(x,1.13f+h,-.62f),new(x,1.17f+h,-.62f),.32f,brass);
-            Pipe(station,new(x,1.17f+h,-.62f),new(x,1.3f+h,-.62f),.12f,steel);
+            if(i==0)
+            {
+                Pipe(station,new(x,1.13f,-.62f),new(x,1.46f,-.62f),.3f,enamel);
+                Pipe(station,new(x,1.46f,-.62f),new(x,1.50f,-.62f),.32f,brass);
+                for(int bit=0;bit<4;bit++)
+                {
+                    float tip=x+bit*.06f-.1f;
+                    Pipe(station,new(tip,1.5f,-.62f),new(tip,1.72f-.028f*bit,-.62f),.041f,plaster);
+                }
+            }
             for(int j=0;j<2;j++)
             {
                 float tx=x-.12f+j*.24f;
@@ -364,9 +385,11 @@ public sealed class CoastalWorkshopBuilder
                 Pipe(station,new(tx,2.5f,-.32f),new(tx,2.31f,-.32f),.075f,j==0?brass:enamel);
             }
         }
-        Box(station,"Strip",new(0,2.66f,-.34f),new(2.9f,.035f,.09f),glow);
-        Label(station,"B.O.R.i.S.     /     CALIBRATION",new(0,2.84f,-.26f),.129f);
-        Pool(station,new(0,2.37f,-.77f),new(1,.63f,.31f),2.25f,2.68f);
+        Instrumentation(station);
+        StationLight(station,"calibrationLight","Calibration switch",new(East-.03f,1.33f,-1.19f),-90,2.56f,-1.13f,2.9f);
+        Box(station,"Header",new(0,2.724f,-1.13f),new(2.94f,.235f,.092f),steel);
+        Label(station,"tools",new(0,2.732f,-1.185f),.12f);
+
         var rack=Group("Stock",room);
         rack.position=new(West,0,-4.86f);
         rack.rotation=Quaternion.Euler(0,-90,0);
@@ -387,9 +410,10 @@ public sealed class CoastalWorkshopBuilder
                 Box(rack,"Paper tag",new(x-.16f,y+.132f,-.824f),new(.117f,.057f,.014f),plaster);
             }
         }
-        Box(rack,"Shelf light",new(0,2.51f,-.64f),new(2.4f,.034f,.1f),glow);
-        Label(rack,"STOCK   /   07",new(0,2.67f,-.38f),.134f);
-        Pool(rack,new(0,2.28f,-1.05f),new(1,.68f,.4f),1.6f,2.9f);
+        StationLight(rack,"stockLight","Stock switch",new(EntryX-1.38f,1.33f,Back+.03f),0,2.55f,-1.15f,2.4f);
+        Box(rack,"Header",new(0,2.723f,-1.15f),new(2.44f,.24f,.09f),steel);
+        Label(rack,"stock",new(0,2.73f,-1.204f),.115f);
+
         for(int side=0;side<2;side++)
         {
             float x=West+.44f+side*.19f;
@@ -397,12 +421,12 @@ public sealed class CoastalWorkshopBuilder
             for(int j=0;j<6;j++)
                 Pipe(room,new(x,3.54f,-6+j*1.5f),new(x,3.54f,-5.9f+j*1.5f),.158f,steel);
         }
-        Box(room,"Shift panel",new(EntryX-1,1.87f,Back+.03f),new(1.02f,.53f,.12f),steel);
-        Label(room,"N   /   END SHIFT",new(EntryX-1,1.73f,Back+.109f),.066f,180);
-        Label(room,"18:30",new(EntryX-1,1.96f,Back+.11f),.182f,180);
+        Box(room,"Shift panel",new(EntryX-1.28f,1.87f,Back+.048f),new(1.02f,.53f,.12f),steel);
+        Label(room,"shift",new(EntryX-1.28f,1.73f,Back+.119f),.057f,180);
+        Label(room,"18:30",new(EntryX-1.28f,1.96f,Back+.12f),.182f,180);
         room.Find("Stencil 18:30").name="Shift clock";
         Box(room,"Wall badge",new(2.4f,3.12f,Back+.09f),new(4.62f,.72f,.13f),steel);
-        Label(room,"B.O.R.i.S.    /    ROBOT REPAIR",new(2.4f,3.12f,Back+.168f),.18f,180);
+        Label(room,"repair",new(2.4f,3.12f,Back+.168f),.18f,180);
     }
 
     void Lift()
@@ -415,6 +439,8 @@ public sealed class CoastalWorkshopBuilder
         var frame=lobby.Find("Workshop entry frame");
         door.SetParent(portal,false);
         frame.SetParent(portal,false);
+        foreach(Transform part in door)
+            if (part.name=="Kick plate") part.localScale=Vector3.Scale(part.localScale,new(.98f,1,.98f));
         door.localPosition=new(0,0,-.678f);
         frame.localPosition=Vector3.zero;
         Set(door.GetComponent<WorkshopDoor>(),"openAngle",p=>p.floatValue=90);
@@ -422,8 +448,8 @@ public sealed class CoastalWorkshopBuilder
         foreach(Transform t in opening.Cast<Transform>().Where(t=>t.name=="Corridor guide inlay").ToArray())
             Object.DestroyImmediate(t.gameObject);
         opening.Find("Door locator").SetPositionAndRotation(new(EntryX,2.26f,Back-.26f),portal.rotation);
-        opening.Find("Threshold guide").position=new(EntryX-.79f,1.93f,Back+.46f);
-        opening.Find("Opening controls/Main light switch housing").position=new(EntryX-.94f,1.33f,Back+.048f);
+        Remove(opening,"Threshold guide");
+        opening.Find("Opening controls/Main light switch housing").position=new(EntryX-.94f,1.33f,Back+.03f);
         opening.Find("Opening corridor start").SetPositionAndRotation(new(EntryX,.05f,Back-5.8f),Quaternion.identity);
         foreach(float side in new[]{-1f,1f})
         {
@@ -431,16 +457,16 @@ public sealed class CoastalWorkshopBuilder
             float from=EntryX+side*.71f;
             float x=(edge+from)/2, width=Mathf.Abs(edge-from);
             Box(room,"Tool wall",new(x,2,Back-.1f),new(width,4,.2f),plaster,true);
-            Box(room,"Skirting",new(x,.16f,Back+.04f),new(width,.32f,.08f),enamel);
+            Box(room,"Skirting",new(x-.07f*side,.16f,Back+.04f),new(width-.14f,.32f,.08f),enamel);
         }
-        Box(room,"Entry header",new(EntryX,3.17f,Back-.1f),new(1.43f,1.66f,.2f),steel,true);
+        Box(room,"Entry header",new(EntryX,3.17f,Back-.1f),new(1.42f,1.66f,.214f),steel,true);
         Box(room,"Threshold",new(EntryX,.007f,Back-.1f),new(1.42f,.014f,.39f),brass);
-        Label(room,"C-07    /    SERVICE",new(EntryX,2.63f,Back-.214f),.112f);
-        Label(room,"EXIT",new(EntryX,2.63f,Back+.015f),.117f,180);
+        Label(room,"workshop",new(EntryX,2.63f,Back-.214f),.112f);
+        Label(room,"exit",new(EntryX,2.63f,Back+.015f),.117f,180);
         var hall=Group("Freight lift and corridor",room);
         hall.position=new(EntryX,0,Back);
         Box(hall,"Floor",new(0,-.105f,-3.6f),new(2.9f,.21f,7.2f),floor,true);
-        Box(hall,"Canopy",new(0,2.96f,-3.62f),new(2.91f,.18f,7.25f),steel,true);
+        Box(hall,"Canopy",new(0,2.96f,-3.71f),new(2.91f,.18f,7.04f),steel,true);
         Box(hall,"Lift rear",new(0,1.45f,-7.2f),new(2.9f,2.9f,.16f),steel,true);
         Box(hall,"Lift header",new(0,2.66f,-4.85f),new(2.8f,.42f,.24f),steel,true);
         for(int i=0;i<4;i++)
@@ -448,11 +474,11 @@ public sealed class CoastalWorkshopBuilder
             float z=-.82f-1.72f*i;
             Box(hall,"Light housing",new(0,2.78f,z),new(1.58f,.15f,.34f),steel);
             Box(hall,"Glass",new(0,2.695f,z),new(1.32f,.024f,.21f),glow);
-            Pool(hall,new(0,2.5f,z),i==0?new(1,.66f,.33f):new Color(.44f,.67f,1),i==0?3.7f:1.55f,3.6f);
+            Pool(hall,new(0,2.625f,z),i==0?new(1,.66f,.33f):new Color(.44f,.67f,1),i==0?3.7f:1.55f,3.6f);
         }
         foreach(float side in new[]{-1f,1f})
         {
-            Box(hall,"Side",new(1.4f*side,1.45f,-3.6f),new(.16f,2.9f,7.2f),steel,true);
+            Box(hall,"Side",new(1.4f*side,1.45f,-3.69f),new(.16f,2.9f,7f),steel,true);
             Box(hall,"Lift jamb",new(1.14f*side,1.22f,-4.85f),new(.4f,2.45f,.24f),enamel,true);
             Box(hall,"Lift edge",new(.934f*side,1.22f,-4.85f),new(.035f,2.44f,.25f),brass);
             Pipe(hall,new(1.18f*side,1,-7.07f),new(1.18f*side,1,-5),.084f,brass);
@@ -461,7 +487,7 @@ public sealed class CoastalWorkshopBuilder
             {
                 float z=-.79f-i*1.14f;
                 Box(hall,"Panel",new(1.33f*side,1.45f,z),new(.1f,2.22f,1.105f),enamel);
-                Box(hall,"Kick plate",new(1.267f*side,.5f,z),new(.04f,.33f,1.105f),steel);
+                Box(hall,"Kick plate",new(1.267f*side,.5f,z),new(.04f,.33f,1.095f),steel);
                 Box(hall,"Guide",new(.76f*side,.003f,z),new(.045f,.004f,1.07f),brass);
                 Box(hall,"Glow",new(1.23f*side,.24f,z),new(.03f,.043f,.72f),glow);
             }
@@ -475,18 +501,20 @@ public sealed class CoastalWorkshopBuilder
     {
         var bay=window.transform;
         bay.position=new(West,0,BayZ);
-        opening.Find("Service counter lamp").position=new(West+1.32f,2.13f,BayZ+.65f);
-        opening.Find("Opening controls/Service window lamp switch housing").position=new(West+.06f,1.31f,BayZ+1.22f);
+        var safety=bay.Find("LiftDoor/DoorSafetyEdge");
+        safety.localScale=Vector3.Scale(safety.localScale,new(.99f,1,.99f));
+        PrefabUtility.RecordPrefabInstancePropertyModifications(safety);
+        opening.Find("Opening controls/Service window lamp switch housing").position=new(West+.03f,1.33f,BayZ+1.28f);
         foreach(float side in new[]{-1f,1f})
         {
             float edge=side<0?Back:WindowZ, from=BayZ+side;
             float z=(edge+from)/2, span=Mathf.Abs(edge-from);
             Box(room,"Service wall",new(West-.11f,2,z),new(.22f,4,span),plaster,true);
-            Box(room,"Kick rail",new(West+.028f,.16f,z),new(.06f,.32f,span),enamel);
+            Box(room,"Kick rail",new(West+.028f,.16f,z),new(.06f,.32f,span-.018f),enamel);
         }
         Box(room,"Above service bay",new(West-.11f,3.25f,BayZ),new(.22f,1.5f,2),steel,true);
         Box(room,"Under belt",new(West-.11f,.4f,BayZ),new(.22f,.8f,2),steel,true);
-        Label(room,"01   /   INTAKE",new(West+.025f,3.45f,BayZ),.15f,-90);
+        Label(room,"intake",new(West+.025f,3.45f,BayZ),.15f,-90);
         const float extension=4.4f;
         bay.Find("OutsideArrival").localPosition=new(0,.99f,-.95f-extension);
         Set(window,"transitDuration",p=>p.floatValue=4.85f);
@@ -504,6 +532,8 @@ public sealed class CoastalWorkshopBuilder
             p.arraySize=slats.Count;
             for(int j=0;j<slats.Count;j++) p.GetArrayElementAtIndex(j).objectReferenceValue=slats[j];
         });
+        var windowTitle=bay.GetComponentsInChildren<UnityEngine.UI.Text>(true).Single(t=>t.name=="WindowTitleText");
+        labels.Add(windowTitle);
         var tube=Group("Dispatch tunnel",bay);
         Box(tube,"Conveyor bed",new(0,.9f,-3.66f),new(1.7f,.12f,4.92f),steel);
         Box(tube,"Ceiling",new(0,2.61f,-3.19f),new(2.02f,.14f,5.96f),steel);
@@ -544,16 +574,16 @@ public sealed class CoastalWorkshopBuilder
         var door=tower.Find("Facade/Glazing and sliding threshold/Sliding balcony door");
         door.SetParent(frame);
         foreach(Transform t in door.Cast<Transform>().ToArray()) Object.DestroyImmediate(t.gameObject);
-        door.localPosition=new(4.59f,0,3.105f);
+        door.localPosition=new(4.59f,0,2.832f);
         var hit=door.GetComponent<BoxCollider>();
         hit.size=new(1.34f,3.77f,.085f);
         hit.center=new(0,1.9f,0);
-        Set(door.GetComponent<WorkshopDoor>(),"openOffset",p=>p.vector3Value=new(-1.38f,0,0));
+        Set(door.GetComponent<WorkshopDoor>(),"openOffset",p=>p.vector3Value=new(-1.178f,0,0));
         Box(door,"Sliding pane",new(0,1.91f,0),new(1.29f,3.75f,.012f),glass);
         foreach(float side in new[]{-1f,1f})
         {
             Box(door,"Stile",new(.64f*side,1.91f,0),new(.06f,3.79f,.075f),steel);
-            Box(door,"Grab",new(.54f,1.27f,.09f*side),new(.044f,.53f,.045f),brass);
+            Box(door,"Grab",new(.553f,1.31f,.09f*side),new(.055f,.62f,.045f),brass);
             foreach(float y in new[]{1.04f,1.5f})
                 Box(door,"Handle foot",new(.59f,y,.057f*side),new(.13f,.043f,.074f),brass);
         }
@@ -573,12 +603,23 @@ public sealed class CoastalWorkshopBuilder
         Box(frame,"Weather seal",new(Center,3.74f,3.14f),new(10,.13f,.08f),steel);
         foreach(float x in new[]{Left+.11f,Right-.11f})
             Box(frame,"Reveal",new(x,2,3.1f),new(.25f,4,.6f),steel,true);
-        Box(frame,"Switch post",new(Right-.135f,1.5f,2.52f),new(.28f,3,.65f),steel,true);
-        opening.Find("Opening controls/Curtain pull housing").position=new(5.78f,1.33f,2.42f);
+        Box(frame,"Curtain valance",new(Center,3.94f,2.57f),new(9.78f,.267f,.41f),steel);
+        foreach(float side in new[]{-1f,1f})
+            Box(frame,"Curtain pocket",new(Center+side*4.86f,1.98f,2.706f),new(.42f,3.95f,.30f),steel,true);
+        // Return the walls behind the side pockets to keep exterior light off the inside faces.
+        foreach(float side in new[]{-1f,1f})
+        {
+            float outer=side<0?West:East;
+            float inner=Center+side*4.99f;
+            Box(frame,"Window backing",new((outer+inner)*.5f,2,3.27f),new(Mathf.Abs(outer-inner),4.13f,.13f),steel);
+        }
+        Box(frame,"Sliding track",new(4,3.86f,2.832f),new(2.64f,.12f,.135f),steel);
+        opening.Find("Opening controls/Curtain pull housing").SetPositionAndRotation(
+            new(East-.03f,1.33f,2.39f),Quaternion.Euler(0,-90,0));
         var track=opening.Find("Curtain track");
         track.localScale=new(1,1.45f,1.615f);
         track.localRotation=Quaternion.Euler(0,90,0);
-        track.localPosition=new(Center+.48f,0,7.53f);
+        track.localPosition=new(Center+.48f,0,7.25f);
         Set(controls,"curtains",p=>{
             for(int j=0;j<2;j++)
             {
@@ -632,7 +673,7 @@ public sealed class CoastalWorkshopBuilder
     void Factory()
     {
         var works=Group("Factory",outside);
-        Box(works,"Overhang",new(Center,4.2f,3.09f),new(10,.4f,.62f),panel);
+        Box(works,"Overhang",new(Center,4.223f,3.125f),new(10.03f,.42f,.57f),panel);
         foreach(float side in new[]{-1f,1f})
             Box(works,"Plinth",new(Center+side*215,1.2f,3.1f),new(420,6.4f,.6f),panel,true);
         // Positive local Y must point inland (-Z).
@@ -672,9 +713,10 @@ public sealed class CoastalWorkshopBuilder
             Box(works,"Access hatch",new(x,1.34f,3.52f),new(1.24f,2.49f,.12f),steel);
             Box(works,"Door insert",new(x,1.31f,3.6f),new(1.06f,2.18f,.06f),enamel);
             Box(works,"Handle",new(x-.37f,1.12f,3.67f),new(.19f,.05f,.07f),brass);
-            Box(works,"Marker",new(x,2.69f,3.55f),new(.61f,.06f,.11f),glow);
-            Label(works,side<0?"C 06":"C 08",new(x,1.8f,3.643f),.145f,180);
-            Pool(works,new(x,2.56f,3.91f),new(1,.51f,.21f),2,3.2f);
+            Box(works,"Hatch luminaire",new(x,2.78f,3.61f),new(.72f,.139f,.442f),steel);
+            Box(works,"Marker",new(x,2.682f,3.741f),new(.61f,.064f,.14f),glow);
+            Label(works,side<0?"left":"right",new(x,1.8f,3.643f),.145f,180);
+            Pool(works,new(x,2.61f,3.803f),new(1,.51f,.21f),2,3.2f);
             for(int j=0;j<3;j++)
             {
                 float px=x+side*(1.3f+j*.29f);
@@ -683,6 +725,7 @@ public sealed class CoastalWorkshopBuilder
                     Pipe(works,new(px,.12f+1.89f*h,3.61f),new(px,.25f+1.89f*h,3.61f),.247f,panel);
             }
             float ladder=x+side*3.1f;
+            ServiceRiser(works,slope,ladder,side);
             for(int k=0;k<2;k++)
             {
                 float px=ladder+k*.54f;
@@ -719,11 +762,12 @@ public sealed class CoastalWorkshopBuilder
         }
         foreach(float x in new[]{Left+1,Center,Right-1})
         {
-            Box(works,"Bulkhead",new(x,4.1f,3.49f),new(.54f,.24f,.2f),steel);
-            Box(works,"Lens",new(x,4.09f,3.6f),new(.4f,.14f,.04f),glow);
+            Box(works,"Bulkhead",new(x,4.1f,3.625f),new(.54f,.24f,.47f),steel);
+            Box(works,"Lens",new(x,3.977f,3.776f),new(.4f,.034f,.134f),glow);
             var light=Group("Landing light",works).gameObject.AddComponent<Light>();
             light.transform.position=new(x,3.91f,3.8f);
-            light.range=4.8f; light.color=new Color(1,.55f,.22f); light.intensity=2.7f;
+            light.color=new Color(1,.55f,.22f);
+            Beam(light,new Vector3(0,-1,.48f),86,2.7f,4.8f);
         }
     }
 
@@ -749,7 +793,14 @@ public sealed class CoastalWorkshopBuilder
 
     void Beach()
     {
-        Box(outside,"Dusk",Vector3.zero,Vector3.one*1200,Finish("Sky","FFFFFF",0));
+        var density=CloudField();
+        var sky=Finish("Sky","FFFFFF",0);
+        foreach(var mat in new[]{sky,panel,facade,paint,stone})
+        {
+            mat.SetTexture("_CloudVolume",density);
+            EditorUtility.SetDirty(mat);
+        }
+        Box(outside,"Dusk",Vector3.zero,Vector3.one*1200,sky);
         var sea=Finish("Surf","FFFFFF",1);
         // Concentrate the water mesh at the surf line and spread it towards the horizon.
         const int nx=244,nz=108;
@@ -844,12 +895,65 @@ public sealed class CoastalWorkshopBuilder
         renderer.shadowCastingMode=ShadowCastingMode.Off;
     }
 
+    static void Beam(Light light, Vector3 direction, float angle, float intensity, float range)
+    {
+        light.type=LightType.Spot;
+        light.transform.rotation=Quaternion.LookRotation(direction,Vector3.forward);
+        light.spotAngle=angle;
+        light.innerSpotAngle=angle*.48f;
+        light.intensity=intensity;
+        light.range=range;
+    }
+
+    void StationLight(Transform station, string field, string controlName, Vector3 onWall, float yaw,
+        float y, float depth, float width)
+    {
+        var template=opening.Find("Opening controls/Main light switch housing");
+        var housing=Object.Instantiate(template,onWall,Quaternion.Euler(0,yaw,0),template.parent);
+        housing.name=controlName+" housing";
+        var button=housing.Find("Main light switch");
+        button.name=controlName;
+        var circuit=opening.GetComponent<WorkshopOpening>();
+        Set(circuit,field+".control",p=>p.objectReferenceValue=button.GetComponent<Collider>());
+        Set(circuit,field+".indicator",p=>p.objectReferenceValue=housing.Find("On indicator").gameObject);
+        foreach(float side in new[]{-1f,1f})
+        {
+            float x=side*(width*.5f-.06f);
+            Box(station,"Lamp arm",new(x,y+.051f,(depth-.18f)*.5f),new(.042f,.048f,-depth-.18f),steel);
+        }
+        Box(station,"Lamp hood",new(0,y+.045f,depth),new(width+.06f,.065f,.16f),steel);
+        var lens=Box(station,"Strip",new(0,y,depth),new(width,.028f,.098f),glow);
+        var diffusers=Group("Lit surfaces",station);
+        lens.SetParent(diffusers,true);
+        var trace=station.Find("Dual trace scope/Trace");
+        if(trace) trace.SetParent(diffusers,true);
+        Set(circuit,field+".fixtureGlow",p=>p.objectReferenceValue=diffusers.gameObject);
+        var lights=new Light[2];
+        for(int i=0;i<2;i++)
+        {
+            var light=Group("Shelf downlight",station).gameObject.AddComponent<Light>();
+            lights[i]=light;
+            light.transform.localPosition=new((i-.5f)*width*.41f,y-.062f,depth);
+            light.color=new Color(1,.74f,.46f);
+            Beam(light,station.TransformDirection(new Vector3(0,-1,.47f)),122,2.24f,2.74f);
+        }
+        SetLights(circuit,field,lights);
+    }
+
+    static void SetLights(WorkshopOpening circuit,string field,params Light[] lights)
+    {
+        Set(circuit,field+".lights",p=>{
+            p.arraySize=lights.Length;
+            for(int i=0;i<lights.Length;i++) p.GetArrayElementAtIndex(i).objectReferenceValue=lights[i];
+        });
+    }
+
     void Lighting()
     {
         RenderSettings.fog=false;
         RenderSettings.ambientMode=AmbientMode.Flat;
         RenderSettings.ambientLight=new Color(.37f,.33f,.38f);
-        RenderSettings.reflectionIntensity=.25f;
+
         var sun=RenderSettings.sun;
         sun.transform.rotation=Quaternion.LookRotation(new(.413f,-.083f,-.907f));
         sun.color=new Color(1,.69f,.43f);
@@ -859,11 +963,34 @@ public sealed class CoastalWorkshopBuilder
         daylight.position=new(.2f,2.6f,2.5f);
         daylight.GetComponent<Light>().color=new Color(1,.63f,.38f);
         Set(opening.GetComponent<WorkshopOpening>(),"daylightIntensity",p=>p.floatValue=4.8f);
+        var circuit=opening.GetComponent<WorkshopOpening>();
         var main=opening.Find("Main ceiling light").GetComponent<Light>();
-        main.transform.position=new(.7f,3.47f,-1.6f);
-        main.type=LightType.Point;
-        main.range=10; main.intensity=7.6f;
-        main.color=new Color(1,.84f,.64f);
+        var lights=new List<Light>();
+        foreach(float x in new[]{Center-3.16f,Center+3.16f})
+        foreach(float z in new[]{-3.7f,.1f})
+        {
+            var lamp=lights.Count==0?main:Group("Ceiling downlight",opening).gameObject.AddComponent<Light>();
+            lamp.transform.position=new(x,3.635f,z);
+            lamp.color=new Color(1,.86f,.69f);
+            Beam(lamp,Vector3.down,128,7.35f,7);
+            lights.Add(lamp);
+        }
+        var spareLight=Group("Parts shelf downlight",opening).gameObject.AddComponent<Light>();
+        spareLight.transform.position=new(West+.52f,2.025f,1.68f);
+        spareLight.color=new Color(1,.82f,.62f);
+        Beam(spareLight,Vector3.down,107,.68f,1.9f);
+        lights.Add(spareLight);
+        SetLights(circuit,"mainLight",lights.ToArray());
+        var counter=opening.Find("Service counter lamp").GetComponent<Light>();
+        Box(room,"Intake canopy",new(West+.345f,2.96f,BayZ),new(.73f,.085f,1.93f),steel);
+        var lens=Box(room,"Intake light",new(West+.6f,2.9f,BayZ),new(.1f,.04f,1.82f),glow);
+        Set(circuit,"windowLight.fixtureGlow",p=>p.objectReferenceValue=lens.gameObject);
+        counter.transform.position=new(West+.6f,2.845f,BayZ);
+        Beam(counter,new Vector3(-.14f,-1,0),109,3.1f,3.5f);
+        var under=tower.Find("Storage/Under-shelf fixture").GetComponent<Light>();
+        Beam(under,new Vector3(0,-1,-.28f),112,.84f,1.85f);
+        sun.enabled=true;
+        RenderSettings.reflectionIntensity=.09f;
         var camera=Object.FindAnyObjectByType<PlayerController>().GetComponentInChildren<Camera>();
         camera.farClipPlane=1250;
         PrefabUtility.RecordPrefabInstancePropertyModifications(camera);

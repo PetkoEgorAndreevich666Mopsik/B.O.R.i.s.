@@ -24,6 +24,33 @@ namespace BORis
         public float Hour => hour;
         public float Storm { get; private set; }
 
+        [System.Serializable]
+        public struct State
+        {
+            public bool started;
+            public float hour, elapsed, storm;
+            public int front;
+        }
+
+        bool started;
+        float sinceSave;
+        public State Current => new State { started=started, hour=hour, elapsed=elapsed, storm=Storm, front=front };
+
+        internal State Restore(State state)
+        {
+            if (state.started && state.hour >= 8 && state.hour < 24 && state.elapsed >= 0
+                && state.elapsed < weatherInterval && state.storm >= 0 && state.storm <= 1
+                && state.front >= 0 && state.front < Fronts.Length)
+            {
+                started = true;
+                hour = state.hour;
+                elapsed = state.elapsed;
+                front = state.front;
+                Storm = state.storm;
+            }
+            return Current;
+        }
+
         void Start()
         {
             sun=RenderSettings.sun;
@@ -40,6 +67,8 @@ namespace BORis
         void Update()
         {
             if (!session.IsProgressReady || !session.Opening.HasStartedShift || Time.timeScale==0) return;
+            bool checkpoint = !started;
+            started = true;
             hour=Mathf.Min(23.98f,hour+Time.deltaTime/secondsPerHour);
             elapsed+=Time.deltaTime;
             if(elapsed>=weatherInterval) NextFront();
@@ -52,6 +81,7 @@ namespace BORis
             {
                 hold=-100; // require release before another day can start
                 hour=8;
+                checkpoint = true;
                 NextFront();
             }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -59,11 +89,30 @@ namespace BORis
             {
                 NextFront();
                 Storm=Fronts[front];
+                checkpoint = true;
             }
             if(free && keys.f7Key.wasPressedThisFrame)
+            {
                 hour=hour<12?13:hour<17?18.5f:hour<20?22:8;
+                checkpoint = true;
+            }
 #endif
+            sinceSave += Time.deltaTime;
+            checkpoint |= sinceSave >= 45;
+            session.UpdateWeather(Current,checkpoint);
+            if (checkpoint) sinceSave = 0;
             Apply();
+        }
+
+        void LateUpdate()
+        {
+            // The curtain motor also runs before the shift starts.
+            if (session == null || !session.IsProgressReady) return;
+            float aperture = session.Opening.CurtainProgress;
+            float natural = Mathf.Clamp01(1 - Mathf.InverseLerp(18.5f,20.6f,hour)) * (1 - .63f*Storm);
+            daylight.intensity = aperture * (.12f + 4.65f*natural);
+            float bounce = Mathf.Max(session.Opening.MainLightOn ? 1f : 0f, aperture * natural);
+            RenderSettings.ambientLight = Color.Lerp(new Color(.104f,.115f,.144f), originalAmbient, bounce);
         }
 
         void NextFront()
@@ -90,7 +139,7 @@ namespace BORis
             sun.intensity=(1.48f+day*.45f)*(1-night)*(1-.9f*Storm);
             sun.color=Color.Lerp(new Color(1,.64f,.35f),new Color(1,.94f,.82f),day);
             daylight.color=Color.Lerp(sun.color,new Color(.28f,.42f,.66f),Mathf.Max(Storm,night));
-            RenderSettings.ambientLight=originalAmbient*(1+day*.24f-night*.27f);
+
             var emission=rain.emission;
             emission.rateOverTime=1150*Mathf.InverseLerp(.4f,1,Storm);
             surf.pitch=.94f+Storm*.22f;

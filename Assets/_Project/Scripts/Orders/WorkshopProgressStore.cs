@@ -57,6 +57,8 @@ namespace BORis
         public bool introductionCoverParked;
         public int introductionCleanZones;
         public IntroductionRepair introductionRepair;
+        // Absent in older saves and in the original workshop.
+        public CoastalWeather.State coast;
 
         public bool IsValid => (version == 1 || version == 2) && balance >= 0 && completedOrders >= 0 && activeReward >= 0
             && !(hasSolderingStation && solderingStationOrdered)

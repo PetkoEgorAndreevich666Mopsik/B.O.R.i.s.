@@ -25,6 +25,23 @@ namespace BORis
         [SerializeField] bool solderingRepairsReady;
         int nextOrder;
         WorkshopProgressStore progressStore;
+        CoastalWeather weather;
+        CoastalWeather.State coast;
+
+        internal void UpdateWeather(CoastalWeather.State state, bool checkpoint)
+        {
+            coast = state;
+            if (checkpoint) SaveWeather();
+        }
+
+        // Capture the last tick even if the weather object has already been unloaded.
+        void OnDisable() => SaveWeather();
+
+        void SaveWeather()
+        {
+            if (!standaloneIntroduction || !IsProgressReady || !coast.started) return;
+            if (!progressStore.TrySave(Snapshot(), out string error)) SaveStatus = error;
+        }
         string lastDeliveredInstance;
         OrderDefinition visitorOrder;
         RobotRepair visitorRobot;
@@ -82,6 +99,7 @@ namespace BORis
 
         void Start()
         {
+            if (standaloneIntroduction) weather = FindAnyObjectByType<CoastalWeather>();
             UsesIntroductionProfile = standaloneIntroduction || loadIntroduction;
             loadIntroduction = false;
             string path = standaloneIntroduction
@@ -148,7 +166,8 @@ namespace BORis
                 if (introductionKit != null) introductionKit.SetActive(introduction);
                 if (UsesIntroductionProfile)
                 {
-                    bool firstArrival = introduction && restoredOrder == null;
+                    if (weather != null && data != null) coast = weather.Restore(data.coast);
+                    bool firstArrival = introduction && restoredOrder == null && !coast.started;
                     if (opening != null) opening.Prepare(firstArrival);
                     Transform start = firstArrival && opening != null ? opening.CorridorStart : introductionStart;
                     if (start != null) FindFirstObjectByType<PlayerController>()?.PlaceAt(start);
@@ -175,7 +194,8 @@ namespace BORis
             activeOrder = ActiveOrder != null ? ActiveOrder.OrderId : "", activeInstance = ActiveOrderId,
             activeReward = ActiveOrderReward, lastDeliveredInstance = lastDeliveredInstance,
             introductionAtWorkbench = savedAtWorkbench, introductionCoverParked = savedCoverParked,
-            introductionCleanZones = savedCleanZones, introductionRepair = savedRepair
+            introductionCleanZones = savedCleanZones, introductionRepair = savedRepair,
+            coast = this.coast
         };
 
         void LateUpdate()
