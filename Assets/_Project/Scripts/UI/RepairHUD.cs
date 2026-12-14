@@ -13,6 +13,7 @@ namespace BORis
         [SerializeField] UnityEngine.UI.Text symptom;
         [SerializeField] UnityEngine.UI.Text controls;
         [SerializeField] GameObject questPanel;
+        [SerializeField] RepairChecklistView checklist;
         [SerializeField] ContextHintView context;
         [SerializeField] GameObject toolsPanel;
         [SerializeField] UnityEngine.UI.Image[] toolSlots;
@@ -100,19 +101,20 @@ namespace BORis
             if (toolsGroup != null) toolsGroup.alpha = robot != null && (robot.IsTesting || robot.IsOnDriveStand) ? .4f : 1f;
 
             if (symptom != null) symptom.gameObject.SetActive(false);
-            if (questPanel != null) questPanel.SetActive(cleaning && !introduction);
+            if (questPanel != null) questPanel.SetActive(checklist == null && cleaning && !introduction);
             if (robot != null && robot.TestResult == RobotTestResult.Faulty && previousTest != RobotTestResult.Faulty)
                 noticeUntil = Time.unscaledTime + 2.8f;
             previousTest = robot != null ? robot.TestResult : RobotTestResult.NotTested;
             if (repairNotice != null)
             {
-                repairNotice.gameObject.SetActive(robot != null && (robot.IsTesting
+                repairNotice.gameObject.SetActive(robot != null && (checklist == null && robot.IsTesting
                     || Time.unscaledTime < noticeUntil && robot.TestResult == RobotTestResult.Faulty));
                 repairNotice.text = robot != null && robot.IsTesting ? "Проверка…" : "Рука не прошла тест";
                 repairNotice.color = ready ? new Color(.65f, .89f, .8f) : Color.white;
             }
             float cleanliness = CleaningAmount(robot);
             Transform nextTarget = NextHintTarget(interaction);
+            if (checklist != null) checklist.Present(interaction, nextTarget, speaking);
             bool manipulating = interaction.HeldPart != null || interaction.HeldLimb != null
                 || interaction.Screwdriver != null && interaction.Screwdriver.IsTurning
                 || interaction.Soldering != null && interaction.Soldering.IsActive
@@ -258,6 +260,7 @@ namespace BORis
                 }
                 if (context != null)
                 {
+                    if (checklist != null && !working && !feedback && !speaking) contextText = "";
                     if (speaking) context.Present(robot.BorisSubtitle, interaction.View, immediate: true);
                     else if (interaction.IsViewMoving || showDiagnosis) context.Hide();
                     else context.Present(contextText, interaction.View, solderTarget ?? cleaningTarget,
@@ -408,6 +411,7 @@ namespace BORis
         {
             if (repairNotice != null) repairNotice.gameObject.SetActive(false);
             if (questPanel != null) questPanel.SetActive(false);
+            if (checklist != null) checklist.gameObject.SetActive(false);
             if (controls != null) controls.gameObject.SetActive(false);
             if (toolsPanel != null) toolsPanel.SetActive(false);
             if (cameraHints != null) cameraHints.gameObject.SetActive(false);
