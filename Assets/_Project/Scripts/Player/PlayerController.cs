@@ -44,6 +44,22 @@ namespace BORis
             body.Move(velocity * Time.deltaTime);
         }
 
+        // Keep the witness camera in place while turning the player under it.
+        // The normal return animation then settles on the speaker.
+        internal Quaternion FaceOnReturn(Vector3 eye, Vector3 target)
+        {
+            Vector3 direction = target - transform.TransformPoint(eye);
+            Vector3 flat = Vector3.ProjectOnPlane(direction, Vector3.up);
+            if (flat.sqrMagnitude > .001f)
+            {
+                var previous = new Pose(view.transform.position, view.transform.rotation);
+                transform.rotation = Quaternion.LookRotation(flat);
+                view.transform.SetPositionAndRotation(previous.position, previous.rotation);
+                pitch = Mathf.Clamp(-Mathf.Atan2(direction.y, flat.magnitude) * Mathf.Rad2Deg, -80f, 80f);
+            }
+            return Quaternion.Euler(pitch, 0f, 0f);
+        }
+
         public void ReturnView(Vector3 position, Quaternion rotation, bool smooth, float? fieldOfView = null)
         {
             if (cameraReturn != null) StopCoroutine(cameraReturn);

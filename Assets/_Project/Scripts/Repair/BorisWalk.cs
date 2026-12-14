@@ -16,6 +16,7 @@ namespace BORis
         const float Side = .19f;
         static readonly Quaternion Across = Quaternion.Euler(0, -90f, 0);
         static readonly Quaternion CounterFacing = Quaternion.Euler(0, 90f, 0);
+        static readonly Quaternion WorkshopFacing = Quaternion.Euler(0, -57f, 0);
         static readonly Quaternion RightRest = Quaternion.Euler(0, 0, -70f);
         static readonly Quaternion LeftRest = Quaternion.Euler(0, 0, -10f);
         readonly Transform[] legs = new Transform[2], feet = new Transform[2];
@@ -36,7 +37,7 @@ namespace BORis
         public bool AtCounter { get; private set; }
         public bool WaitingForPlayer { get; private set; }
 
-        public void Initialize(RobotRepair robot, Transform kit, Transform[] limbs)
+        internal void Initialize(RobotRepair robot, Transform kit, Transform[] limbs)
         {
             ramp = kit.GetComponentInChildren<BorisRamp>(true);
             pivot = robot.InspectionPivot;
@@ -50,9 +51,9 @@ namespace BORis
             }
         }
 
-        public bool TryStart(out string reason)
+        internal bool TryStart(out string reason)
         {
-            if (!GetComponent<RobotRepair>().CanWalk(out reason)) return false;
+            reason = "";
             if (!ramp || !pivot || !left || !right || !legs[0] || !legs[1] || !feet[0] || !feet[1])
                 reason = "Проверьте опоры и трап верстака";
             else if (!PrepareFloor())
@@ -62,7 +63,7 @@ namespace BORis
             }
             if (reason.Length > 0) return false;
             player = FindAnyObjectByType<PlayerController>()?.transform;
-            rest = new Pose(pivot.position, pivot.rotation);
+            rest = GetComponentInParent<Workbench>().SupportedPose;
             seatedRight = right.localRotation;
             seatedLeft = left.localRotation;
             if (head) seatedHead = head.localRotation;
@@ -76,7 +77,7 @@ namespace BORis
             return true;
         }
 
-        public void ReturnToBench()
+        internal void ReturnToBench()
         {
             StopAllCoroutines();
             ReleaseFloor();
@@ -97,14 +98,14 @@ namespace BORis
             feet[i].SetLocalPositionAndRotation(Vector3.down * (LegLength - SoleHeight), Quaternion.identity);
         }
 
-        public void PlaceAtCounter()
+        internal void PlaceAtCounter()
         {
             ReleaseFloor();
             ramp.Deploy(0f);
-            pivot.SetPositionAndRotation(ramp.Counter + Vector3.up * BodyHeight, CounterFacing);
+            pivot.SetPositionAndRotation(ramp.Counter + Vector3.up * BodyHeight, WorkshopFacing);
             left.localRotation = LeftRest;
             right.localRotation = RightRest;
-            if (head) head.localRotation = Quaternion.Euler(3, -18, 0);
+            if (head) head.localRotation = Quaternion.Euler(3, 0, 0);
             for (int i = 0; i < 2; ++i)
             {
                 if (IsWalking) ResetLeg(i, Quaternion.identity);
@@ -198,6 +199,17 @@ namespace BORis
             Vector3 start = new(rest.position.x, ramp.MatHeight, rest.position.z);
             progress = 0f;
             swinging = 0;
+            // Zoom and rotation move the body during inspection. Return it to the same mat
+            // before planting its hands, even if the player left it upside down.
+            Pose inspected = new(pivot.position, pivot.rotation);
+            for (float t = 0f; t < 1f; t += Time.deltaTime / .75f)
+            {
+                float u = Ease(t, 0f, 1f);
+                Vector3 position = Vector3.Lerp(inspected.position, rest.position, u);
+                position.y += .18f * Mathf.Sin(Mathf.PI * u);
+                pivot.SetPositionAndRotation(position, Quaternion.Slerp(inspected.rotation, rest.rotation, u));
+                yield return null;
+            }
             yield return StandUp(start);
             yield return Turn(start, Across);
 
@@ -263,6 +275,10 @@ namespace BORis
             }
             agent.isStopped = true;
             yield return Turn(ramp.Counter, CounterFacing);
+            // Check the window, then turn back to the mechanic in two planted steps per turn.
+            yield return new WaitForSeconds(.32f);
+            yield return Turn(ramp.Counter, Quaternion.Euler(0, 16f, 0));
+            yield return Turn(ramp.Counter, WorkshopFacing);
             PlaceAtCounter();
         }
 
@@ -379,6 +395,8 @@ namespace BORis
                 for (float t = 0; t < 1f; t += Time.deltaTime / .31f)
                 {
                     float s = (turn + t) * .5f;
+                    left.localRotation = Quaternion.Slerp(left.localRotation, LeftRest, s);
+                    right.localRotation = Quaternion.Slerp(right.localRotation, RightRest, s);
                     pivot.SetPositionAndRotation(Vector3.Lerp(from.position, centre + Vector3.up * BodyHeight, s),
                         Quaternion.Slerp(from.rotation, facing, s));
                     PoseLeg(side, Swing(planted[side], target, t));
@@ -389,6 +407,7 @@ namespace BORis
                 PoseLeg(side, target);
                 WorkshopAudio.Play(bench ? WorkshopSound.StepBench : WorkshopSound.StepFloor, .28f, target.position);
             }
+            pivot.SetPositionAndRotation(centre + Vector3.up * BodyHeight, facing);
             progress = 0;
         }
 

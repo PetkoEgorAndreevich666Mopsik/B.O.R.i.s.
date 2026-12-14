@@ -28,6 +28,8 @@ namespace BORis
             {
                 bool overUI = interaction.IsPointerOverUI;
                 bool tool = interaction.BrushSelected || interaction.SolderingSelected
+                    || interaction.Robot != null && interaction.Robot.Leaving
+                    || interaction.Welder != null && interaction.Welder.IsActive
                     || interaction.Screwdriver != null && interaction.Screwdriver.IsTurning;
                 if (overUI || !tool && !interaction.IsViewMoving)
                     Mode = !overUI && CanAct() ? WorkbenchPointerMode.Hand : WorkbenchPointerMode.Dot;
@@ -49,7 +51,9 @@ namespace BORis
         {
             var robot = interaction.Robot;
             if (robot == null || robot.IsTesting) return false;
-            if (interaction.HeldPart != null) return true;
+            if (interaction.HeldPart != null || interaction.HeldLimb != null || interaction.PointedBoris) return true;
+            if (interaction.PointedMount != null)
+                return robot.CanTalk && robot.HasSpoken && !interaction.PointedMount.Welded;
             if (interaction.PointedStand != null && interaction.PointedStand.Part != null)
                 return !interaction.PointedStand.IsTesting;
             if (interaction.PointedScrew != null)

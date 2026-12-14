@@ -93,7 +93,7 @@ namespace BORis
             if (!IsIntroduction || Walk == null || !HasSpoken) reason = "Сначала поговорите с Борисом";
             else if (Leaving) reason = "Проверка хода уже началась";
             else if (speaking != null) reason = "Дождитесь ответа Бориса";
-            else if (!CanRunTest(out reason)) return false;
+            else if (!CheckAssembly(true, out reason)) return false;
             else if (NextMount != null) reason = NextMount.Label + (NextMount.Seated ? " · завершите шов" : " · опора пуста");
             return reason.Length == 0;
         }

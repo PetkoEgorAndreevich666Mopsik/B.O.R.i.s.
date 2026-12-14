@@ -51,8 +51,20 @@ namespace BORis
             pick.size = new Vector3(.16f, .59f, .159f);
             Park();
 
-            Seam = Child(transform, "Weld " + label, arm ? new(-.13f, .035f, -.143f) : new(0, .085f, -.364f));
-            Seam.localRotation = Quaternion.Euler(arm ? 30 : 44, 0, 0);
+            // These fixed brackets stay on the shell when the legs swing under it.
+            // Keep the entire front bead above the toes in the tilted inspection pose.
+            Seam = Child(transform, "Weld " + label, arm ? new(-.124f, .035f, -.143f) : new(0, .165f, -.35f));
+            Seam.localRotation = Quaternion.Euler(arm ? 24 : 27, 0, 0);
+            if (arm)
+            {
+                Piece(Seam, "Shoulder bracket", new(.087f, 0, .072f), new(.19f, .081f, .138f), Steel);
+                Piece(Seam, "Shoulder saddle", new(.13f, 0, .11f), new(.173f, .112f, .12f), Accent);
+            }
+            else
+            {
+                Piece(Seam, "Hip bracket", new(0, -.046f, .083f), new(.168f, .12f, .15f), Steel);
+                Piece(Seam, "Hip saddle", new(0, -.087f, .084f), new(.152f, .079f, .154f), Accent);
+            }
             var socket = Seam.gameObject.AddComponent<BoxCollider>();
             socket.size = new Vector3(.23f, .104f, .036f);
             Piece(Seam, "Flange", new(0, 0, .031f), new(.226f, .092f, .06f), Steel);
@@ -122,7 +134,10 @@ namespace BORis
                 Piece(Part, "Rib", new(0, -.37f - i * .032f, 0), new(.155f, .016f, .15f), Steel);
             Transform foot = Child(Part, "Foot", new(0, -.5f, 0));
             Piece(foot, "Shoe", new(0, -.036f, -.034f), new(.157f, .079f, .192f), Accent);
-            Piece(foot, "Sole", new(0, -.086f, -.038f), new(.16f, .028f, .208f), Steel);
+            Piece(foot, "Sole", new(0, -.084f, -.038f), new(.16f, .024f, .208f), Steel);
+            for (int i = 0; i < 4; i++)
+                Piece(foot, "Tread", new(0, -.098f, -.111f + i * .048f), new(.128f, .004f, .024f),
+                    new Color(.07f, .09f, .12f));
             Piece(foot, "Toe cap", new(0, -.022f, -.103f), new(.149f, .063f, .07f), Enamel);
         }
 
@@ -145,7 +160,6 @@ namespace BORis
             pick.enabled = false;
             Part.SetParent(transform, false);
             Part.SetLocalPositionAndRotation(Vector3.zero, installedRotation);
-            Seam.SetParent(Part, true);
             ShowSocket(true);
         }
 

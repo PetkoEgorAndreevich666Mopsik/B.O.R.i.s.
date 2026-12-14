@@ -306,11 +306,28 @@ public sealed class CoastalWorkshopTests
         Assert.That(bench.IsOccupied, Is.True);
         var lamp = GameObject.Find("Work light").GetComponent<Renderer>();
         Assert.That(lamp.forceRenderingOff, Is.True, "Pendant blocks the repair camera");
-        // The fixed repair camera keeps the displayed robot centered.
-        Vector3 focus=view.WorldToViewportPoint(session.ActiveRobot.InspectionPivot.position + bench.transform.up*.2f);
+        // The fixed camera frames the actual inspection pivot. The old orbit camera
+        // targeted a point 20 cm above it. Keep the rack and the test button in frame too.
+        Vector3 focus=view.WorldToViewportPoint(session.ActiveRobot.InspectionPivot.position);
         Assert.That(focus.z, Is.Positive);
         Assert.That(focus.x, Is.InRange(.45f,.55f));
         Assert.That(focus.y, Is.InRange(.45f,.55f));
+        var mounts = session.ActiveRobot.GetComponentsInChildren<BorisMount>();
+        Assert.That(mounts.Length, Is.EqualTo(3));
+        foreach (var mount in mounts)
+        {
+            AssertVisible(mount.Handle, mount.Label);
+            AssertVisible(mount.Point(0), mount.Label);
+            AssertVisible(mount.Point(1), mount.Label);
+        }
+        AssertVisible(bench.TestButton.bounds.center, "Walk test");
+        void AssertVisible(Vector3 world, string label)
+        {
+            var point = view.WorldToViewportPoint(world);
+            Assert.That(point.z, Is.Positive, label);
+            Assert.That(point.x, Is.InRange(.02f, .98f), label);
+            Assert.That(point.y, Is.InRange(.02f, .98f), label);
+        }
         CaptureReferences(repair:true);
         bench.Exit();
         Assert.That(lamp.forceRenderingOff, Is.False);

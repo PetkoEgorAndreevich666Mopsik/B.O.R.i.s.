@@ -26,7 +26,7 @@ namespace BORis
         }
 
         public void Present(string message, Camera view = null, Transform nextTarget = null,
-            float amount = -1f, bool immediate = false)
+            float amount = -1f, bool immediate = false, bool bottom = false, float gap = 110f)
         {
             visible = !string.IsNullOrEmpty(message);
             if (!visible) { Hide(); return; }
@@ -51,6 +51,7 @@ namespace BORis
             progress.fillAmount = Mathf.Clamp01(amount);
             Vector2 size = panel.sizeDelta;
             Rect bounds = canvas.rect;
+            Vector2 anchor = new(.5f, bottom ? 0f : .5f);
             Vector2 position = new(-size.x * .5f, bounds.yMin + 148f + size.y);
             if (target != null && view != null)
             {
@@ -58,18 +59,26 @@ namespace BORis
                 if (screen.z <= 0f) { Hide(); return; }
                 RectTransformUtility.ScreenPointToLocalPointInRectangle(canvas, screen, null, out Vector2 point);
                 if (Time.unscaledTime - targetSince < .12f)
-                    placeRight = point.x + 110f + size.x < bounds.xMax - 16f;
-                Vector2 beside = new(placeRight ? point.x + 110f : point.x - size.x - 110f, point.y + 20f);
+                    placeRight = point.x + gap + size.x < bounds.xMax - 16f;
+                Vector2 beside = new(placeRight ? point.x + gap : point.x - size.x - gap, point.y + 20f);
                 beside.y = Mathf.Clamp(beside.y, bounds.yMin + size.y + 140f, bounds.yMax - 16f);
                 Rect candidate = new(beside.x, beside.y - size.y, size.x, size.y);
                 if (candidate.xMin >= bounds.xMin + 16f && candidate.xMax <= bounds.xMax - 16f
-                    && !OverlapsQuest(candidate)) position = beside;
+                    && !OverlapsQuest(candidate))
+                {
+                    position = beside;
+                    anchor = Rect.PointToNormalized(bounds, point);
+                }
             }
+            else if (bottom)
+                position.y = bounds.yMin + 42f + size.y;
             else if (view == null)
                 position = new Vector2(-size.x * .5f, -42f);
             position.x = Mathf.Clamp(position.x, bounds.xMin + 16f, bounds.xMax - size.x - 16f);
             position.y = Mathf.Clamp(position.y, bounds.yMin + size.y + 16f, bounds.yMax - 16f);
-            panel.anchoredPosition = position;
+            // Preserve the gap to the working point (or screen edge) if the canvas resizes.
+            panel.anchorMin = panel.anchorMax = anchor;
+            panel.anchoredPosition = position - Rect.NormalizedToPoint(bounds, anchor);
             visible = immediate || target == null || Time.unscaledTime - targetSince >= .12f;
         }
 

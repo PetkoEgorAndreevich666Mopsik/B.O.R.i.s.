@@ -52,6 +52,8 @@ namespace BORis
         public string InspectionName => framingPart != null && robot != null ? robot.PartLabel(framingPart) : "Робот";
 
         public bool IsOccupied => view != null;
+        internal Pose SupportedPose => IsOccupied ? robotRestPose
+            : new Pose(robot.InspectionPivot.position, robot.InspectionPivot.rotation);
         // Zoom moves the inspected object rather than the camera. Keep the whole
         // interaction surface reachable at the widest inspection distance.
         public float CameraOffset => view == null ? 0f : Mathf.Max(Vector3.Distance(view.position, overviewPosition),
@@ -216,6 +218,10 @@ namespace BORis
             IsFocused = false;
             liftedPart = null;
             Focus(null);
+            // Frame the supported body once, before the player starts rotating it.
+            // Later changes to the assembly must not steer the camera during a stroke.
+            if (robot.IsIntroduction && hasRobotDisplayPosition)
+                overviewRotation = Quaternion.LookRotation(robotDisplayPosition - overviewPosition, transform.up);
             return true;
         }
 
@@ -306,6 +312,8 @@ namespace BORis
                 minimumDistance = Mathf.Min(initialDistance,
                     Mathf.Max(bounds.extents.magnitude + inspectionCamera.nearClipPlane + .05f, initialDistance * .25f));
                 SynchronizeRobotPhysics();
+                KeepRobotAboveWorkbench();
+                SynchronizeRobotPhysics();
             }
             IsFocused = true;
         }
@@ -354,7 +362,7 @@ namespace BORis
 
         public void AlignInspection()
         {
-            if (!IsFocused || inspectionRoot == null) return;
+            if (!IsFocused || inspectionRoot == null || LeavingBench) return;
             inspectionDistance = initialDistance;
             inspectionRoot.SetPositionAndRotation(inspectionStartPosition, inspectionDisplayRotation);
             if (liftedPart == null) robotDisplayRotation = inspectionDisplayRotation;
@@ -426,8 +434,10 @@ namespace BORis
             foreach (Renderer renderer in robot.GetComponentsInChildren<Renderer>())
             {
                 if (!renderer.enabled || renderer.forceRenderingOff || !renderer.gameObject.activeInHierarchy) continue;
+                // The prefab also owns the stationary service platform and screw tray.
+                // Only the pivot hierarchy and installed parts move with the inspection.
                 RepairPart part = renderer.GetComponentInParent<RepairPart>();
-                if (part != null && !part.IsInstalled) continue;
+                if (part != null ? !part.IsInstalled : !renderer.transform.IsChildOf(inspectionRoot)) continue;
                 if (hasBounds) robotBounds.Encapsulate(renderer.bounds);
                 else
                 {
@@ -467,8 +477,15 @@ namespace BORis
             workYaw = Mathf.Clamp(workYaw + orbitDelta.x * .27f, -65f, 65f);
             workPitch = Mathf.Clamp(workPitch - orbitDelta.y * .24f, 12f, 50f);
             var focus = robot.InspectionPivot.position - Vector3.up * .12f;
-            var offset = Quaternion.Euler(workPitch - 10f, workYaw, 0) * Vector3.back;
-            view.position = Vector3.SmoothDamp(view.position, focus + offset * 3.1f, ref cameraVelocity, .24f);
+            // Pan to the side as he enters the narrow aisle along the tool wall.
+            float aisle = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.4f, 2.6f, robotRestPose.position.z - focus.z));
+            var offset = Quaternion.Euler(workPitch - 10f, Mathf.Clamp(workYaw - 49f * aisle, -68f, 65f), 0) * Vector3.back;
+            Vector3 next = Vector3.SmoothDamp(view.position, focus + offset * 3.1f, ref cameraVelocity, .24f);
+            Vector3 boom = next - focus;
+            if (Physics.SphereCast(focus, .16f, boom.normalized, out var obstruction, boom.magnitude,
+                ~(1 << view.root.gameObject.layer), QueryTriggerInteraction.Ignore))
+                next = focus + boom.normalized * obstruction.distance;
+            view.position = next;
             view.rotation = Quaternion.Slerp(view.rotation, Quaternion.LookRotation(focus - view.position),
                 1f - Mathf.Exp(-11f * Time.unscaledDeltaTime));
             inspectionCamera.fieldOfView = Mathf.Lerp(inspectionCamera.fieldOfView, 48f,
@@ -487,6 +504,8 @@ namespace BORis
                 if (collider.Key != null) collider.Key.enabled = collider.Value;
             occluderColliders.Clear();
             var player = view.GetComponentInParent<PlayerController>();
+            if (player != null && !immediate && LeavingBench && robot.Walk.AtCounter)
+                previousRotation = player.FaceOnReturn(previousPosition, robot.InspectionPivot.position);
             if (player != null) player.ReturnView(previousPosition, previousRotation, !immediate, previousFieldOfView);
             else
             {

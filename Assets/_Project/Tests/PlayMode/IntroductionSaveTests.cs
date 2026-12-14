@@ -35,7 +35,7 @@ public sealed class IntroductionSaveTests
     {
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
         Object.FindAnyObjectByType<MainMenu>().ContinueIntroduction();
-        yield return new WaitUntil(() => SceneManager.GetActiveScene().name == "WorkshopPrototype",
+        yield return new WaitUntil(() => SceneManager.GetActiveScene().name == "CoastalWorkshop",
             TimeSpan.FromSeconds(20), () => Assert.Fail("Workshop did not load"));
         yield return null;
         session = Object.FindAnyObjectByType<WorkshopSession>();
@@ -57,7 +57,7 @@ public sealed class IntroductionSaveTests
     IEnumerator LoadOpenRobot(IntroductionRepair repair = default)
     {
         instance = Guid.NewGuid().ToString("N");
-        var store = new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
         Assert.That(store.TryReset(new WorkshopProgress
         {
             version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",

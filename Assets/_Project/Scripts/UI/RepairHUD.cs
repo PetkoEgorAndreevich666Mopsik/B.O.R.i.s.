@@ -128,7 +128,8 @@ namespace BORis
                 && (showHelp || !manipulating && Time.unscaledTime - progressAt >= 4f);
             if (hintHighlight != null)
             {
-                if (guide) hintHighlight.Show(nextTarget, interaction.View);
+                if (interaction.HeldLimb != null) hintHighlight.Show(interaction.HeldLimb.Seam, interaction.View, 8f);
+                else if (guide) hintHighlight.Show(nextTarget, interaction.View);
                 else hintHighlight.Hide();
             }
             if (assemblyState != null)
@@ -161,9 +162,8 @@ namespace BORis
                 if (feedback && !working && (interaction.Feedback.StartsWith("Сначала") || interaction.Feedback.Contains("недоступ")
                     || interaction.Feedback.StartsWith("Освободите"))) contextText = interaction.Feedback;
                 if (!working && interaction.PointedTestButton && robot != null)
-                    contextText = introduction && robot.TestResult == RobotTestResult.Passed
-                        ? robot.CanWalk(out string walkReason) ? "ЛКМ · Проверка хода" : walkReason
-                        : robot.CanRunTest(out string testReason) ? "ЛКМ · Проверить руку" : testReason;
+                    contextText = !robot.CanRunTest(out string testReason) ? testReason
+                        : introduction && robot.TestResult == RobotTestResult.Passed ? "ЛКМ · Проверка хода" : "ЛКМ · Проверить руку";
                 if (!working && interaction.PointedStand != null) contextText = interaction.PointedStand.Status;
                 Transform cleaningTarget = null;
                 if (!introduction && !working && contextText.Length == 0)
@@ -229,7 +229,8 @@ namespace BORis
                         ? SolderHint(interaction.Soldering, joint)
                         : reason;
                 }
-                if (introduction && interaction.Welder != null && interaction.Welder.IsActive)
+                bool welding = introduction && interaction.Welder != null && interaction.Welder.IsActive;
+                if (welding)
                 {
                     var welder = interaction.Welder;
                     solderTarget = welder.Target.Seam;
@@ -263,7 +264,7 @@ namespace BORis
                         solderProgress >= 0f ? solderProgress
                             : interaction.BrushSelected && interaction.Brush.IsActive && interaction.Brush.Target != null
                                 ? interaction.Brush.Target.Cleanliness : -1f,
-                        working || feedback);
+                        working || feedback, gap: welding ? 190f : 110f);
                 }
                 else hint.text = speaking ? robot.BorisSubtitle : contextText;
             }
@@ -396,10 +397,10 @@ namespace BORis
             return interaction.PointedObject;
         }
 
-        public void ShowShop(string message)
+        public void ShowShop(string message, bool bottom = false)
         {
             Hide();
-            if (context != null) context.Present(message);
+            if (context != null) context.Present(message, bottom: bottom);
             else if (hint != null) hint.text = message;
         }
 

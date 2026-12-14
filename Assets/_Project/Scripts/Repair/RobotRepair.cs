@@ -334,7 +334,8 @@ namespace BORis
             return true;
         }
 
-        public bool CanRunTest(out string reason) => CheckAssembly(true, out reason);
+        public bool CanRunTest(out string reason) => IsIntroduction && TestResult == RobotTestResult.Passed
+            ? CanWalk(out reason) : CheckAssembly(true, out reason);
 
         public bool CanTransport(out string reason) => CheckAssembly(false, out reason);
 

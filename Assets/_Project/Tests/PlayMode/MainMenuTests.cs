@@ -684,16 +684,16 @@ public sealed class MainMenuFlowTests
     }
 
     [UnityTest]
-    public IEnumerator BorisMouseRepairFromNewGameToFirstConversation()
+    public IEnumerator BorisMouseRepairFromNewGameToOpenReception()
     {
         yield return AcceptAndContinueBoris();
         var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
-        yield return RepairThroughSpeech(store, true);
+        yield return RepairThroughSpeech(store, false);
     }
 
 #if UNITY_EDITOR
     [UnityTest]
-    public IEnumerator CoastalRepairThroughFirstConversation()
+    public IEnumerator CoastalRepairThroughFirstSteps()
     {
         yield return ResumeRepair(true);
         var session = Object.FindAnyObjectByType<WorkshopSession>();
@@ -921,6 +921,14 @@ public sealed class MainMenuFlowTests
                 input.SendMessage("OnApplicationFocus", false);
                 yield return Move(from);
                 Assert.That(mount.Handle, Is.EqualTo(from));
+                yield return Pick();
+                InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.Escape));
+                yield return null;
+                yield return null;
+                InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+                yield return Move(from);
+                Assert.That(input.IsAtWorkbench && input.HeldLimb == null, Is.True);
+                Assert.That(mount.Handle, Is.EqualTo(from));
             }
             yield return Pick();
             yield return Move(mount.Seam.position, !toggle);
@@ -933,12 +941,20 @@ public sealed class MainMenuFlowTests
             Assert.That(robot.CanTurn(robot.Cover.Screws[0], out _), Is.False);
             yield return Move(mount.Point(.01f), true);
             Assert.That(input.Welder != null && input.Welder.Contact, Is.True, $"{mount.Label} blocked by {input.PointedObject}");
+            var hiss = input.Welder.GetComponent<AudioSource>();
+            Assert.That(hiss.clip.name, Is.EqualTo("WeldLoop"));
+            Assert.That(hiss.loop && hiss.isPlaying, Is.True);
             yield return Move(mount.Point(.43f), !toggle);
             Assert.That(mount.Progress, Is.InRange(.3f, .6f));
-            if (i == 0) Capture("08-welding");
+            if (i == 0)
+            {
+                yield return new WaitForSecondsRealtime(.18f);
+                Capture("08-welding");
+            }
             float partial = mount.Progress;
             yield return Move(robot.TalkAnchor.position, !toggle);
             Assert.That(input.Welder.Contact, Is.False);
+            Assert.That(hiss.isPlaying, Is.False, "Breaking contact must silence the torch");
             yield return Move(mount.Point(.99f), !toggle);
             Assert.That(mount.Progress, Is.EqualTo(partial));
             yield return Move(mount.Point(.99f), toggle);
@@ -950,9 +966,16 @@ public sealed class MainMenuFlowTests
             yield return Move(mount.Point(.02f), !toggle);
             yield return Move(mount.Point(.02f));
             Assert.That(mount.Welded, Is.True, $"{mount.Label} {mount.Progress}");
+            Assert.That(hiss.isPlaying || input.Welder.IsActive, Is.False);
             Assert.That(robot.WeldedLimbs, Is.EqualTo((1 << (i + 1)) - 1));
+            var store = new WorkshopProgressStore(session.SavePath, 2);
+            Assert.That(store.TryLoad(out var checkpoint, out string error), Is.True, error);
+            Assert.That(checkpoint.introductionRepair.seatedLimbs, Is.EqualTo(robot.SeatedLimbs));
+            Assert.That(checkpoint.introductionRepair.weldedLimbs, Is.EqualTo(robot.WeldedLimbs));
+            Assert.That(checkpoint.activeInstance, Is.EqualTo(session.ActiveOrderId));
         }
         Assert.That(robot.CanWalk(out string ready), Is.True, ready);
+        yield return new WaitForSecondsRealtime(.4f);
         Capture("09-ready");
         var test = bench.TestButton.bounds.center;
         yield return Move(test);
@@ -978,7 +1001,7 @@ public sealed class MainMenuFlowTests
         }
         else
         {
-            yield return new WaitForSecondsRealtime(1.85f);
+            yield return new WaitForSecondsRealtime(2.6f);
             Capture("10-lift");
         }
         yield return new WaitUntil(() => robot.InspectionPivot.position.x > ramp.Upper.x + .55f,
@@ -986,11 +1009,25 @@ public sealed class MainMenuFlowTests
         Capture("11-descent");
         if (coastal)
         {
-            input.ExitWorkbench();
+            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.Escape));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
             yield return new WaitForSecondsRealtime(.55f);
+            Assert.That(input.IsAtWorkbench, Is.False);
+            var body = player.GetComponent<CharacterController>();
+            body.enabled = false;
+            player.transform.position = ramp.Landing + new Vector3(.9f, .05f, -2.35f);
+            body.enabled = true;
             LookAt(player, robot.InspectionPivot.position);
             yield return null;
             Capture("12-room");
+        }
+        else
+        {
+            yield return new WaitUntil(() => robot.InspectionPivot.position.x < ramp.Upper.x - .3f,
+                TimeSpan.FromSeconds(16), () => Assert.Fail("No floor movement"));
+            Capture("12-floor");
         }
         yield return new WaitUntil(() => !session.IsBorisWalking, TimeSpan.FromSeconds(24),
             () => Assert.Fail($"Stuck at {robot.InspectionPivot.position}, waiting={robot.Walk.WaitingForPlayer}, player={player.transform.position}"));
@@ -999,9 +1036,13 @@ public sealed class MainMenuFlowTests
         Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("A-001"));
         Assert.That(session.Balance + session.CompletedOrders, Is.Zero);
         Assert.That(session.Window.CanCallVisitor, Is.True);
+        Assert.That(session.Window.StatusText, Is.EqualTo("ПРИЁМ ОТКРЫТ"));
         Assert.That(session.TryOpenReception(robot, out _), Is.False);
         yield return new WaitForSecondsRealtime(.65f);
-        LookAt(player, robot.InspectionPivot.position);
+        if (coastal) LookAt(player, robot.InspectionPivot.position);
+        else Assert.That(Vector3.Angle(view.transform.forward, robot.InspectionPivot.position - view.transform.position), Is.LessThan(3f));
+        Assert.That(Vector3.Dot(-robot.InspectionPivot.forward, (player.transform.position - robot.InspectionPivot.position).normalized),
+            Is.GreaterThan(.7f), "Boris must turn away from the belt to face the workshop");
         yield return null;
         Capture("13-counter");
         yield return ResumeRepair(coastal);

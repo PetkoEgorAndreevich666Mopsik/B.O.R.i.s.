@@ -388,7 +388,7 @@ namespace BORis
                 if (session != null && session.IsBorisWalking && repairHUD != null)
                     repairHUD.ShowShop(session.ActiveRobot.Walk.WaitingForPlayer
                         ? "Освободите проход Борису · отойдите в сторону"
-                        : IsAtWorkbench ? "Проверка хода · ПКМ — обзор · Esc — встать" : "Борис идёт открывать приём");
+                        : IsAtWorkbench ? "Проверка хода · ПКМ — обзор · Esc — встать" : "Борис идёт открывать приём", bottom: true);
                 else if (IsAtWorkbench && repairHUD != null) repairHUD.Show(this);
                 else
                 {
@@ -402,10 +402,10 @@ namespace BORis
                     string message = IsAtOrderDesk || IsAtEquipmentShop ? ""
                         : carryPrompt.Length > 0 ? carryPrompt : openingPrompt.Length > 0 ? "ЛКМ · " + openingPrompt
                         : session != null && session.IntroductionCheckpointPending ? session.SaveStatus : Feedback;
-                    if (session != null && session.Companion != null && session.Companion.BorisSubtitle.Length > 0
-                        && !IsAtOrderDesk && !IsAtEquipmentShop && carryPrompt.Length == 0)
-                        message = session.Companion.BorisSubtitle;
-                    if (repairHUD != null) repairHUD.ShowShop(message);
+                    bool companionSpeaking = session != null && session.Companion != null && session.Companion.BorisSubtitle.Length > 0
+                        && !IsAtOrderDesk && !IsAtEquipmentShop && carryPrompt.Length == 0;
+                    if (companionSpeaking) message = session.Companion.BorisSubtitle;
+                    if (repairHUD != null) repairHUD.ShowShop(message, companionSpeaking);
                     else hint.text = message;
                 }
             }
