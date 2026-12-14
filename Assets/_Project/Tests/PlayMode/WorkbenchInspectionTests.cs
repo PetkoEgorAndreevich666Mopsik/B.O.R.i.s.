@@ -145,7 +145,10 @@ public sealed class WorkbenchInspectionTests
         yield return new WaitForSeconds(1f);
         Assert.That(Vector3.Distance(cameraPosition, player.View.transform.position), Is.LessThan(.001f));
         Assert.That(Quaternion.Angle(cameraRotation, player.View.transform.rotation), Is.LessThan(.1f));
-        Assert.That(Vector3.Distance(rootPosition, root.position), Is.LessThan(.001f));
+        Vector3 positionCorrection = root.position - rootPosition;
+        Assert.That(Vector3.Cross(positionCorrection, workbench.transform.up).magnitude, Is.LessThan(.001f),
+            "Clearance correction may only lift the robot away from the workbench.");
+        Assert.That(Vector3.Dot(positionCorrection, workbench.transform.up), Is.GreaterThanOrEqualTo(0f));
         Assert.That(Quaternion.Angle(initial, root.rotation), Is.GreaterThan(10f));
         Assert.That(Vector3.Distance(trayPosition, robot.Cover.TrayAnchor.position), Is.LessThan(.001f));
         Assert.That(Vector3.Distance(sparePosition, spare.transform.position), Is.LessThan(.001f));
@@ -206,6 +209,40 @@ public sealed class WorkbenchInspectionTests
             "Zooming out must not put the robot beyond tool reach.");
         yield return Press(Key.Escape);
         Assert.That(Vector3.Distance(robotRestPosition, robot.InspectionPivot.position), Is.LessThan(.001f));
+    }
+
+    [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator RotationAndZoomNeverPushRobotThroughWorkbench()
+    {
+        yield return new WaitForSeconds(1.5f);
+        Collider surface = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        Vector3 up = workbench.transform.up.normalized;
+        float SurfaceTop() => Vector3.Dot(surface.bounds.center, up)
+            + Mathf.Abs(up.x) * surface.bounds.extents.x
+            + Mathf.Abs(up.y) * surface.bounds.extents.y
+            + Mathf.Abs(up.z) * surface.bounds.extents.z;
+        float RobotBottom()
+        {
+            Renderer[] renderers = robot.GetComponentsInChildren<Renderer>()
+                .Where(renderer => renderer.enabled && !renderer.forceRenderingOff
+                    && (renderer.GetComponentInParent<RepairPart>() is not RepairPart part || part.IsInstalled))
+                .ToArray();
+            Bounds bounds = renderers[0].bounds;
+            foreach (Renderer renderer in renderers.Skip(1)) bounds.Encapsulate(renderer.bounds);
+            return Vector3.Dot(bounds.center, up)
+                - Mathf.Abs(up.x) * bounds.extents.x
+                - Mathf.Abs(up.y) * bounds.extents.y
+                - Mathf.Abs(up.z) * bounds.extents.z;
+        }
+
+        Vector2[] turns = { new(0f, 240f), new(240f, 0f), new(170f, -210f), new(-240f, 120f) };
+        foreach (Vector2 turn in turns)
+        {
+            workbench.UpdateView(turn, -1f);
+            Physics.SyncTransforms();
+            Assert.That(RobotBottom(), Is.GreaterThanOrEqualTo(SurfaceTop() + .024f),
+                $"Robot crossed the workbench after rotation {turn}.");
+        }
     }
 
     [UnityTest, Category("WorkbenchRepair")]

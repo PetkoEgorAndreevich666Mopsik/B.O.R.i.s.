@@ -306,7 +306,7 @@ public sealed class CoastalWorkshopTests
         Assert.That(bench.IsOccupied, Is.True);
         var lamp = GameObject.Find("Work light").GetComponent<Renderer>();
         Assert.That(lamp.forceRenderingOff, Is.True, "Pendant blocks the repair camera");
-        // Workbench.WorkAreaCameraPose aims 20 cm above the robot pivot.
+        // The fixed repair camera keeps the displayed robot centered.
         Vector3 focus=view.WorldToViewportPoint(session.ActiveRobot.InspectionPivot.position + bench.transform.up*.2f);
         Assert.That(focus.z, Is.Positive);
         Assert.That(focus.x, Is.InRange(.45f,.55f));

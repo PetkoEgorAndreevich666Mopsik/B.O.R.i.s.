@@ -369,7 +369,7 @@ namespace BORis
                         : "Верстак пуст. Поговорите с роботом у окна приёма и заберите его в ремонт");
                 else if (PointedWorkbench != null && (enterWorkbench
                     || (transport == null || pointedRobot == null) && interact.WasPressedThisFrame())
-                    && PointedWorkbench.Enter(player.View, session != null && session.IsIntroductionPending))
+                    && PointedWorkbench.Enter(player.View))
                 {
                     carryCandidate = null;
                     waitForPrimaryRelease = true;
@@ -478,6 +478,16 @@ namespace BORis
             if (activeTool != null && activeTool.IsActive)
             {
                 ClearObservation();
+                // RMB always belongs to object rotation. Finish the current tool
+                // stroke first so a toggle-hold brush or soldering gesture cannot
+                // consume the same mouse movement and make rotation feel broken.
+                if (!overUI && orbit.IsPressed())
+                {
+                    activeTool.End();
+                    IsViewMoving = activeWorkbench.UpdateView(orbitDelta.ReadValue<Vector2>(), 0f);
+                    if (selectedTool != null) selectedTool.FollowPointer(pointer);
+                    return;
+                }
                 if (overUI || (SettingsMenu.ToggleHoldEnabled ? primary.WasPressedThisFrame() : !primary.IsPressed())) activeTool.End();
                 else if (activeTool == screwdriver) screwdriver.Hold(Time.deltaTime);
                 else

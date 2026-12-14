@@ -310,6 +310,31 @@ public sealed class PhysicalInputTests
         Assert.That(bench.IsFocused, Is.True);
     }
 
+    [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator RightMouseStopsBrushStrokeAndRotatesObjectWithoutMovingCamera()
+    {
+        yield return new WaitForSeconds(.7f);
+        yield return Press(Key.Digit1);
+        DirtPatch patch = robot.GetComponentsInChildren<DirtPatch>().Single(p => p.name == "OuterDirt");
+        Vector2 point = Screen(patch.transform.TransformPoint(new Vector3(-.3f, 0f, 0f)));
+        yield return Pointer(point, 1);
+        Assert.That(interaction.Brush.IsActive, Is.True);
+        Assert.That(interaction.BrushSelected, Is.True);
+
+        Vector3 cameraPosition = player.View.transform.position;
+        Quaternion cameraRotation = player.View.transform.rotation;
+        Quaternion objectRotation = robot.InspectionPivot.rotation;
+        Vector2 delta = new(55f, 22f);
+        yield return Pointer(point + delta, 2, delta);
+        yield return Pointer(point + delta, 0);
+
+        Assert.That(interaction.Brush.IsActive, Is.False, "RMB must end the current cleaning stroke before rotation.");
+        Assert.That(interaction.BrushSelected, Is.True, "The brush remains selected after inspecting another side.");
+        Assert.That(Quaternion.Angle(objectRotation, robot.InspectionPivot.rotation), Is.GreaterThan(5f));
+        Assert.That(Vector3.Distance(cameraPosition, player.View.transform.position), Is.LessThan(.001f));
+        Assert.That(Quaternion.Angle(cameraRotation, player.View.transform.rotation), Is.LessThan(.1f));
+    }
+
     [UnityTearDown]
     public IEnumerator TearDown()
     {

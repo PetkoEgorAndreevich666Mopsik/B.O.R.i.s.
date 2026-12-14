@@ -60,6 +60,7 @@ namespace BORis
                 showHelp = showDiagnosis = false;
                 suggestedTarget = null;
                 progressAt = Time.unscaledTime;
+                cameraHintUntil = Time.unscaledTime + 6f;
                 if (cleaningProgress != null) cleaningProgress.fillAmount = CleaningAmount(robot);
             }
 
@@ -279,8 +280,10 @@ namespace BORis
                     }
             if (cameraHints != null)
             {
-                cameraHints.gameObject.SetActive(introduction && Time.unscaledTime < cameraHintUntil);
-                if (introduction) cameraHints.text = "Ведите с ПКМ · Колесо — зум · R — сброс";
+                cameraHints.gameObject.SetActive(robot != null && Time.unscaledTime < cameraHintUntil);
+                cameraHints.text = interaction.HeldPart != null
+                    ? "ПКМ — вращать деталь · Колесо — зум · R — сброс"
+                    : "ПКМ — вращать объект · Колесо — зум · R — сброс";
             }
         }
 

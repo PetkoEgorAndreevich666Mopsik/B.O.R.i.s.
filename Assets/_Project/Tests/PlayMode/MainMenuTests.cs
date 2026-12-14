@@ -351,14 +351,15 @@ public sealed class MainMenuFlowTests
         Pose supported = new(robot.InspectionPivot.position, robot.InspectionPivot.rotation);
         bench.UpdateView(new Vector2(160f, -12f), 1f);
         yield return new WaitForSecondsRealtime(1.3f);
-        Assert.That(Vector3.Distance(player.View.transform.position, initial.position), Is.GreaterThan(.5f));
-        Assert.That(robot.InspectionPivot.position, Is.EqualTo(supported.position));
-        Assert.That(robot.InspectionPivot.rotation, Is.EqualTo(supported.rotation));
+        Assert.That(Vector3.Distance(player.View.transform.position, initial.position), Is.LessThan(.002f));
+        Assert.That(Quaternion.Angle(player.View.transform.rotation, initial.rotation), Is.LessThan(.1f));
+        Assert.That(Quaternion.Angle(robot.InspectionPivot.rotation, supported.rotation), Is.GreaterThan(10f));
         InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.R));
         yield return null;
         InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
         yield return new WaitForSecondsRealtime(1.3f);
         Assert.That(Vector3.Distance(player.View.transform.position, initial.position), Is.LessThan(.02f));
+        Assert.That(Quaternion.Angle(robot.InspectionPivot.rotation, supported.rotation), Is.LessThan(.1f));
 
         var inner = robot.DirtPatches.Single(p => p.RequiresOpenCover);
         Assert.That(robot.CanClean(inner, out _), Is.False);
@@ -729,12 +730,15 @@ public sealed class MainMenuFlowTests
         yield return new WaitForSecondsRealtime(1.5f);
         Assert.That(bench.IsOccupied, Is.True);
         Vector3 start = view.transform.position;
+        Vector3 objectStart = robot.InspectionPivot.position;
         bench.UpdateView(Vector2.zero, 1f);
         yield return new WaitForSecondsRealtime(1.3f);
-        Assert.That(Vector3.Distance(start, view.transform.position), Is.InRange(.1f, .5f));
+        Assert.That(Vector3.Distance(start, view.transform.position), Is.LessThan(.002f));
+        Assert.That(Vector3.Dot(robot.InspectionPivot.position - objectStart, view.transform.forward), Is.LessThan(-.01f));
         bench.AlignInspection();
         yield return new WaitForSecondsRealtime(1.3f);
         Assert.That(Vector3.Distance(start, view.transform.position), Is.LessThan(.02f));
+        Assert.That(Vector3.Distance(objectStart, robot.InspectionPivot.position), Is.LessThan(.02f));
 
         var label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
         void Capture(string name, bool includeHud = false) => SaveFrame(view, label, name, includeHud);

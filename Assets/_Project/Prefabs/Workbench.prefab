@@ -3980,6 +3980,11 @@ MonoBehaviour:
   cameraAnchor: {fileID: 8564423846161642852}
   inspectionFieldOfView: 58
   repairTilt: 60
+  rotationSensitivity: 0.35
+  zoomStep: 0.12
+  maximumPointerDelta: 240
+  inspectionSurface: {fileID: 2162008673644080650}
+  surfaceClearance: 0.025
   inspectionOccluders:
   - {fileID: 0}
   - {fileID: 0}

@@ -106,17 +106,19 @@ public sealed class RepairUsabilityTests
     }
 
     [UnityTest, Category("RepairUsability")]
-    public IEnumerator IntroductionOrbitFramesVisualCenterAndDoesNotJumpWhenCoverComesOff()
+    public IEnumerator FixedInspectionFramesVisualCenterAndDoesNotJumpWhenCoverComesOff()
     {
         var renderers = robot.InspectionPivot.GetComponentsInChildren<Renderer>().Where(r => r.enabled).ToArray();
         Bounds bounds = renderers[0].bounds;
         foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
-        Assert.That(bench.Enter(player.View, true), Is.True);
+        Assert.That(bench.Enter(player.View), Is.True);
         for (float time = 0f; time < 1.5f; time += Time.unscaledDeltaTime)
         {
             bench.UpdateView(Vector2.zero, 0f);
             yield return null;
         }
+        bounds = renderers[0].bounds;
+        foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
         var point = player.View.WorldToViewportPoint(bounds.center);
         Assert.That(point.y, Is.EqualTo(.5f).Within(.12f));
         Vector3 position = player.View.transform.position;
