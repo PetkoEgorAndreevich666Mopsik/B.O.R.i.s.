@@ -61,6 +61,7 @@ namespace BORis
         Vector3 placementOffset;
         Quaternion placementRotation;
         string feedback;
+        bool priorityFeedback;
         float feedbackUntil;
         RepairPart inspectionTarget;
         SolderJoint jointInspectionTarget;
@@ -161,6 +162,7 @@ namespace BORis
         {
             CanInteract = false;
             openingPrompt = "";
+            bool promptIsAction = true;
             var arrival = session != null ? session.Arrival : null;
             if (ShowingCoast || arrival != null && arrival.BlocksInput)
             {
@@ -298,16 +300,30 @@ namespace BORis
                 bool carrying = transport != null && transport.IsCarrying;
                 ServiceWindow window = session != null ? session.Window : null;
                 bool carryingParcel = window != null && window.IsCarryingParcel;
-                bool companion = !carrying && !carryingParcel && session != null && session.Companion != null
+                var drawer = !carrying && !carryingParcel && hit.collider != null
+                    ? hit.collider.GetComponentInParent<SpareDriveDrawer>() : null;
+                bool companion = !carrying && !carryingParcel && pointedParcel == null && session != null && session.Companion != null
                     && session.Companion.FacingCounterGuest(player.View, reach, hit.collider != null ? hit.distance : reach);
                 bool readingOffer = window != null && window.CardAvailable && (pointedSendButton || window.IsVisitor(pointedRobot)
                     || pointedWindow == window && arrivalControl == null && PointedEquipmentShop == null && pointedParcel == null);
-                if (companion) openingPrompt = "Поговорить с Борисом";
+                if (pointedParcel != null) openingPrompt = session.SpareDriveOrdered
+                    ? "Распаковать ПР-2 · в ящик A-02" : "Поднять коробку со станцией";
+                else if (companion) openingPrompt = "Поговорить с Борисом";
+                else if (drawer != null)
+                {
+                    PointedWorkbench = null;
+                    promptIsAction = drawer.CanInteract(hit.collider);
+                    openingPrompt = drawer.ActionFor(hit.collider);
+                }
                 else if (readingOffer) openingPrompt = "Открыть карточку";
                 else if (pointedSendButton && window != null && !session.IsProgressReady)
                     openingPrompt = "Повторить загрузку";
                 else if (pointedSendButton && window != null && window.CanCallVisitor)
                     openingPrompt = session.IsIntroductionPending ? "Вызвать Бориса" : "Вызвать клиента";
+                else if (pointedRobot != null && arrival != null && !session.IsIntroductionPending
+                    && pointedRobot == session.ActiveRobot && PointedWorkbench != null && PointedWorkbench.HasRobot
+                    && SettingsMenu.ToggleHoldEnabled && RepairHUD.ShowControlHints)
+                    openingPrompt = session.IsRepairComplete ? "Поднять корпус" : "Продолжить ремонт";
                 else if (pointedRobot != null && session != null && pointedRobot == session.ActiveRobot
                     && (PointedWorkbench == null || !PointedWorkbench.HasRobot) && window != null && !window.IsBusy && RepairHUD.ShowControlHints)
                     openingPrompt = SettingsMenu.ToggleHoldEnabled ? "Поднять корпус" : "Поднять корпус · удерживайте";
@@ -320,16 +336,22 @@ namespace BORis
                 }
                 CanInteract = !carrying && !carryingParcel && (pointedDoor != null || pointedVentilationSwitch != null
                     || openingControl != null || arrivalControl != null || companion || readingOffer
+                    || drawer != null && promptIsAction
                     || PointedEquipmentShop != null || PointedOrderDesk != null
                     || PointedWorkbench != null && PointedWorkbench.HasRobot
                     || pointedParcel != null
                     || pointedSendButton && !pointedWindow.IsBusy
                     || pointedRobot != null && (window == null || !window.IsBusy)
                         && (transport != null && pointedRobot == transport.Robot || window != null && window.IsVisitor(pointedRobot)));
-                if (!carrying && !carryingParcel && interact.WasPressedThisFrame() && (companion || readingOffer || arrivalControl != null))
+                if (!carrying && !carryingParcel && interact.WasPressedThisFrame() && (companion || readingOffer || arrivalControl != null || drawer != null))
                 {
                     carryCandidate = null;
                     if (companion) session.Companion.ChatAtCounter(player.View, session);
+                    else if (drawer != null)
+                    {
+                        bool moved = drawer.Interact(hit.collider, out string message);
+                        Say(message, !moved);
+                    }
                     else if (readingOffer)
                     {
                         if (window.Talk(out string reason))
@@ -354,11 +376,17 @@ namespace BORis
                         window.CancelParcel();
                         Say("Коробка возвращена на ленту");
                     }
-                    else if (!interact.IsPressed())
+                    else if (SettingsMenu.ToggleHoldEnabled ? interact.WasPressedThisFrame() : !interact.IsPressed())
                     {
                         window.TryPlaceParcel(placementRay, reach, mask, out string reason);
                         Say(reason);
                     }
+                    carryCandidate = null;
+                }
+                else if (pointedParcel != null && !carrying && interact.WasPressedThisFrame() && session.SpareDriveOrdered)
+                {
+                    bool unpacked = window.TryOpenDriveParcel(pointedParcel, out string reason);
+                    Say(reason, !unpacked);
                     carryCandidate = null;
                 }
                 else if (pointedParcel != null && !carrying && interact.WasPressedThisFrame() && window.TryTakeParcel(pointedParcel))
@@ -407,7 +435,8 @@ namespace BORis
                         || interact.IsPressed() && Time.unscaledTime - carryPressedAt >= .3f))
                     {
                         carryAttempted = true;
-                        if (session.IsIntroductionPending && PointedWorkbench != null && PointedWorkbench.HasRobot)
+                        if (PointedWorkbench != null && PointedWorkbench.HasRobot && (session.IsIntroductionPending
+                            || toggle && arrival != null && !session.IsRepairComplete))
                             enterWorkbench = true;
                         else if (pointedRobot != carryCandidate) Say("Для подхвата удерживайте ЛКМ на корпусе робота");
                         else
@@ -496,15 +525,18 @@ namespace BORis
                             ? SettingsMenu.ToggleHoldEnabled ? "ЛКМ · Поставить робота" : "Отпустите ЛКМ · Поставить робота"
                             : session.IsIntroductionPending ? "Наведитесь на отмеченную опору · Esc отменяет перенос"
                             : "Наведитесь на место посадки · Esc отменяет перенос"
-                        : "";
-                    if (carryPrompt.Length > 0 && !RepairHUD.ShowControlHints)
+                        : session != null && session.Window != null && session.Window.IsCarryingParcel
+                            ? session.Window.ParcelStatus : "";
+                    if (carryPrompt.Length > 0 && !RepairHUD.ShowControlHints && transport != null && transport.IsCarrying)
                         carryPrompt = transport.IsAimingAtSupport ? "Поставить робота" : "Наведитесь на опору";
                     string message = IsAtOrderDesk || IsAtEquipmentShop ? ""
-                        : pointedSendButton && !string.IsNullOrEmpty(Feedback) ? Feedback
-                        : carryPrompt.Length > 0 ? carryPrompt : openingPrompt.Length > 0 ? (RepairHUD.ShowControlHints ? "ЛКМ · " : "") + openingPrompt
-                        : session != null && session.IntroductionCheckpointPending ? session.SaveStatus : Feedback;
+                        : (pointedSendButton || priorityFeedback) && !string.IsNullOrEmpty(Feedback) ? Feedback
+                        : session != null && session.CheckpointWarning.Length > 0 ? session.CheckpointWarning
+                        : carryPrompt.Length > 0 ? carryPrompt : openingPrompt.Length > 0 ? (RepairHUD.ShowControlHints && promptIsAction ? "ЛКМ · " : "") + openingPrompt
+                        : Feedback;
                     string line = "";
-                    if (!IsAtOrderDesk && !IsAtEquipmentShop && carryPrompt.Length == 0 && session != null)
+                    if (!IsAtOrderDesk && !IsAtEquipmentShop && carryPrompt.Length == 0 && session != null
+                        && !(priorityFeedback && !string.IsNullOrEmpty(Feedback)) && session.CheckpointWarning.Length == 0)
                     {
                         if (session.Companion != null) line = session.Companion.BorisSubtitle;
                         if (line.Length == 0 && arrival != null) line = arrival.SpokenNotice;
@@ -687,6 +719,13 @@ namespace BORis
             else if (PointedBoris)
             {
                 if (robot.TryTalk()) Say("");
+            }
+            else if (robot.IsMira && PointedDirt == robot.ShoulderDirt && !BrushSelected)
+            {
+                SelectTool(null);
+                if (robot.PressSticker()) Say("Уголок снова держится");
+                else if (!robot.RunTest(out string reason)) Say(reason);
+                else Say("");
             }
             else if (PointedTestButton)
             {
@@ -1101,8 +1140,9 @@ namespace BORis
             Say("Снятые детали возвращены на стол");
         }
 
-        void Say(string message)
+        void Say(string message, bool priority = false)
         {
+            priorityFeedback = priority;
             feedback = message;
             feedbackUntil = Time.unscaledTime + 3f;
         }

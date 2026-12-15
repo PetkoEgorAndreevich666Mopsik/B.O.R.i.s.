@@ -13,6 +13,7 @@ namespace BORis
             public bool packedByHand, photoTaken, leaseTaken, keyTaken, caseCarried, unlocked, casePlaced, buzzPending;
         }
 
+        internal const string MiraLetter = "«Вы вернулись! Когда можно заехать?\nПод крышкой песок. Только бы не задеть\nнаклейку на плече…\n\nБорису привет!»";
         enum Page { None, Mail, Letter, Tablet }
         State state;
         WorkshopSession session;
@@ -368,7 +369,7 @@ namespace BORis
             bool letter = page == Page.Letter;
             heading.text = mail ? "Письмо от Миры" : letter ? "Мира   /   склад" : "Сеть C-07";
             details.text = mail ? "Борис не отвечает.\nВыдача вручную."
-                : letter ? "«Вы вернулись! Когда можно заехать?\nПод крышкой песок. Только бы не задеть\nнаклейку на плече…\n\nБорису привет!»"
+                : letter ? MiraLetter
                 : online ? "Знакомая сеть\nПоследний вход   ·   14 июня"
                 : "Нет питания в мастерской";
             bool choice = mail || !letter && online;
@@ -398,13 +399,20 @@ namespace BORis
             Close();
         }
 
+        internal void MarkMiraLetterRead()
+        {
+            if (state.messageRead) return;
+            state.messageSeen = state.messageRead = true;
+            Save();
+        }
+
         void Close()
         {
             if (changedFrame == Time.frameCount || page == Page.None) return;
-            if (page != Page.Tablet)
+            if (page == Page.Letter) MarkMiraLetterRead();
+            else if (page == Page.Mail)
             {
                 state.messageSeen = true;
-                state.messageRead |= page == Page.Letter;
                 Save();
             }
             changedFrame = Time.frameCount;

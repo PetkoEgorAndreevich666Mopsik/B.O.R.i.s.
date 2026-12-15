@@ -125,7 +125,7 @@ public sealed class WorkshopProgressTests
         Assert.That(session.Balance, Is.EqualTo(40));
         Assert.That(GameObject.Find("SolderingStationInstalled"), Is.Null);
         Assert.That(session.CanOfferSolderingOrders, Is.False);
-        Assert.That(session.Window.ParcelStatus, Does.Contain("после сдачи"));
+        Assert.That(session.Window.ParcelStatus, Does.Contain("Закройте терминал"));
         Assert.That(session.ActiveRobot, Is.SameAs(robot));
         Assert.That(session.ActiveOrderId, Is.EqualTo(orderId));
         Assert.That(screw.Tightness, Is.EqualTo(tightness));
@@ -135,6 +135,15 @@ public sealed class WorkshopProgressTests
         yield return Press(Key.Escape);
         Assert.That(interaction.IsAtEquipmentShop, Is.False);
         Assert.That(Cursor.visible, Is.False);
+        yield return EquipmentTestFlow.InstallParcel(session);
+        Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.InRepair));
+        Assert.That(session.HasSolderingStation && session.CanOfferSolderingOrders, Is.True);
+        Assert.That(session.Balance, Is.EqualTo(40));
+        Assert.That(session.EquipmentCost, Is.EqualTo(180));
+        Assert.That(session.ActiveRobot, Is.SameAs(robot));
+        Assert.That(session.ActiveOrderId, Is.EqualTo(orderId));
+        Assert.That(screw.Tightness, Is.EqualTo(tightness));
+        Assert.That(session.Window.CanCallVisitor, Is.False);
     }
 
     [UnityTest]

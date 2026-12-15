@@ -198,6 +198,8 @@ public sealed class WorkshopSaveTests
         Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("C"));
         Assert.That(session.ActiveOrderReward, Is.EqualTo(173));
         Assert.That(session.Balance, Is.EqualTo(220));
+        Assert.That(session.EquipmentCost, Is.EqualTo(WorkshopSession.SolderingStationPrice));
+        Assert.That(session.GrossIncome, Is.EqualTo(400));
         Assert.That(session.HasSolderingStation, Is.True);
     }
 

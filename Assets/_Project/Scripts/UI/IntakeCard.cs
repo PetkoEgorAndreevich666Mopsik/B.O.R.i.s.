@@ -74,7 +74,7 @@ namespace BORis
             request.text = internalOrder ? "На вызовы не отвечает.\nСамостоятельно ходить не может." : order.Symptom;
             conditions.text = internalOrder ? "В КОМПЛЕКТЕ" : "ПРОСЬБА КЛИЕНТА";
             remark.text = internalOrder ? "Вторая рука и обе ноги." : order.PersonalRemark;
-            error.text = internalOrder ? "Вернуть Борису связь и ход,\nчтобы вместе открыть приём." : order.Requirements;
+            error.text = internalOrder ? "Вернуть Борису связь и ход,\nчтобы вместе открыть приём." : order.RequirementsFor(service.Robot.IsMira);
             error.color = Ink;
             closeLabel.text = RepairHUD.ShowControlHints ? "Esc   Закрыть" : "Закрыть";
             stamp.gameObject.SetActive(false);

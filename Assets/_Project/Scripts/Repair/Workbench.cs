@@ -69,6 +69,7 @@ namespace BORis
         public bool HasRobot => RobotOnTable && robot != null && robot.isActiveAndEnabled;
         internal bool LeavingBench => robot != null && robot.Leaving;
         public DriveTestStand DriveStand { get; private set; }
+        internal SpareDriveDrawer SpareDrawer { get; set; }
 
         void Awake()
         {
@@ -134,6 +135,7 @@ namespace BORis
         {
             RobotOnTable = true;
             robot = InstantiateAtBench(robotPrefab);
+            SpareDrawer?.SyncDrive();
             SynchronizeRobotPhysics();
             if (emptyIndicator != null) emptyIndicator.SetActive(false);
             return robot;
@@ -156,6 +158,7 @@ namespace BORis
                     child.gameObject.SetActive(false);
                 }
             }
+            SpareDrawer?.SyncDrive();
             if (destination != null)
             {
                 robot.transform.rotation = destination.rotation;
@@ -186,6 +189,7 @@ namespace BORis
             oldRobot.gameObject.SetActive(false);
             SpawnRobot();
             if (oldRobot.IsIntroduction) PrepareIntroduction(introductionKit);
+            else if (oldRobot.IsMira) robot.PrepareMira();
             Destroy(oldRobot.gameObject);
             Focus(null);
             return robot;

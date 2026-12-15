@@ -1,3 +1,5 @@
+using UnityEngine;
+
 namespace BORis
 {
     public sealed partial class RobotRepair
@@ -7,7 +9,7 @@ namespace BORis
             state = default;
             if (IsTesting || cover.IsStowing || cover.IsDragging) return false;
             foreach (var part in drives)
-                if (part.IsStowing || part.IsDragging) return false;
+                if (part != null && (part.IsStowing || part.IsDragging)) return false;
 
             var drive = InstalledDrive;
             state.drive = drive == null ? IntroductionDrive.Empty
@@ -18,6 +20,7 @@ namespace BORis
             state.jointInspected = JointFaultFound;
             foreach (var part in drives)
             {
+                if (part == null || part.Screws == null) continue;
                 if (part.WasInitiallyInstalled)
                 {
                     state.originalTest = part.StandResult;
@@ -29,8 +32,9 @@ namespace BORis
                     state.replacementInspected = part == InspectedDrive;
                 }
             }
-            state.soldered = solderJoint.IsRepaired;
+            state.soldered = solderJoint != null && solderJoint.IsRepaired;
             state.tested = TestResult == RobotTestResult.Passed;
+            if (!IsIntroduction) state.armObservation = LastArmObservation;
             state.spoken = state.tested && HasSpoken;
             state.seatedLimbs = SeatedLimbs;
             state.weldedLimbs = WeldedLimbs;
@@ -61,6 +65,9 @@ namespace BORis
             }
             foreach (var part in drives)
             {
+                // The maintenance prefab disables its unused faulty module before Awake.
+                // A delivered spare hidden in storage, however, still has a stand history.
+                if (part == null || part.Screws == null) continue;
                 part.StandResult = part.WasInitiallyInstalled ? state.originalTest : state.replacementTest;
                 if (part.WasInitiallyInstalled ? state.originalInspected : state.replacementInspected)
                     InspectedDrive = part;
@@ -79,13 +86,30 @@ namespace BORis
                 }
             }
             connector.SetConnected(!state.disconnected);
-            PowerObserved = state.powerObserved || HasDrivePower;
+            PowerObserved = IsIntroduction && (state.powerObserved || HasDrivePower);
             LastProbe = state.probe;
             JointFaultFound = state.jointInspected;
-            if (state.soldered)
+            if (state.soldered && solderJoint != null)
             {
                 solderJoint.ApplyStroke(0f, 1f);
                 JointFaultFound = true;
+            }
+            if (!IsIntroduction)
+            {
+                LastArmObservation = IsMira ? ArmObservation.NotTested : state.armObservation;
+                if (!CanRunTest(out _)) return;
+                if (state.tested && IsFunctional)
+                {
+                    TestResult = RobotTestResult.Passed;
+                    if (!IsMira)
+                    {
+                        LastArmObservation = ArmObservation.FullMovement;
+                        shoulder.localRotation = restingShoulder * Quaternion.AngleAxis(65f, Vector3.forward);
+                    }
+                }
+                else if (!IsFunctional && LastArmObservation is ArmObservation.NoMovement or ArmObservation.Stuttering)
+                    TestResult = RobotTestResult.Faulty;
+                return;
             }
             if (state.tested && CanRunTest(out _)) RestoreAwakening(state.spoken);
             if (state.seatedLimbs != 0) RestoreLimbs(state.seatedLimbs, state.weldedLimbs);

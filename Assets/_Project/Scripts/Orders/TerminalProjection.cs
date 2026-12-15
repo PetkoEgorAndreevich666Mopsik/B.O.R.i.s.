@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
 using UnityEngine.UI;
 
@@ -13,6 +14,7 @@ namespace BORis
         readonly RenderTexture texture;
         readonly RawImage image;
         Transform model, source;
+        readonly Transform turntable;
 
         public TerminalProjection(Transform parent, RawImage image)
         {
@@ -20,6 +22,11 @@ namespace BORis
             stage = new GameObject("Terminal projection stage").transform;
             stage.SetParent(parent);
             stage.position = new Vector3(5000f, 1000f, 0f);
+            turntable = new GameObject("Projection turntable").transform;
+            turntable.SetParent(stage, false);
+            var drag = new EventTrigger.Entry { eventID = EventTriggerType.Drag };
+            drag.callback.AddListener(Rotate);
+            image.gameObject.AddComponent<EventTrigger>().triggers.Add(drag);
             texture = new RenderTexture(384, 384, 16) { name = "Terminal projection", antiAliasing = 2 };
             image.texture = texture;
             camera = new GameObject("Terminal projection camera").AddComponent<Camera>();
@@ -38,8 +45,18 @@ namespace BORis
             material = new Material(Resources.Load<Shader>("TerminalProjection"));
         }
 
+        void Rotate(BaseEventData data)
+        {
+            if (data is not PointerEventData pointer || pointer.button != PointerEventData.InputButton.Left) return;
+            RectTransform rect = image.rectTransform;
+            float width = rect.rect.width * rect.lossyScale.x;
+            turntable.Rotate(Vector3.up, -270f * pointer.delta.x / Mathf.Max(1f, width), Space.World);
+        }
+
         public void Show(Transform target)
         {
+            if (target == null) { Hide(); return; }
+            image.enabled = true;
             camera.enabled = true;
             if (source == target) return;
             source = target;
@@ -48,19 +65,24 @@ namespace BORis
                 model.gameObject.SetActive(false);
                 Object.Destroy(model.gameObject);
             }
-            if (target == null) return;
-
+            turntable.localRotation = Quaternion.identity;
             model = new GameObject("Projection model").transform;
-            model.SetParent(stage, false);
+            model.SetParent(turntable, false);
             Bounds bounds = default;
             bool hasMesh = false;
+            var robot = target.GetComponent<RobotRepair>();
+            bool spare = target.TryGetComponent<RepairPart>(out _);
             foreach (MeshFilter filter in target.GetComponentsInChildren<MeshFilter>(true))
             {
                 if (filter.sharedMesh == null || !filter.TryGetComponent(out MeshRenderer renderer) || !renderer.enabled)
                     continue;
+                if (spare && filter.GetComponentInParent<ScrewFastener>(true) != null) continue;
                 Transform part = filter.transform;
-                while (part != target && part.gameObject.activeSelf) part = part.parent;
-                if (part != target) continue;
+                while (part != target && part.parent != target && part.gameObject.activeSelf) part = part.parent;
+                if (part != target && !part.gameObject.activeSelf) continue;
+                // Match the body carried on the belt. Tray items share the robot prefab.
+                if (robot != null && part != robot.InspectionPivot &&
+                    (!part.TryGetComponent(out RepairPart component) || !component.IsInstalled)) continue;
 
                 var copy = new GameObject("Projection mesh") { layer = PreviewLayer };
                 copy.transform.SetParent(model, false);
@@ -85,12 +107,13 @@ namespace BORis
                 float scale = 1f / Mathf.Max(.001f, Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z));
                 model.localPosition = (stage.position - bounds.center) * scale;
                 model.localScale = Vector3.one * scale;
-                model.RotateAround(stage.position, Vector3.up, 140f);
+                turntable.localRotation = Quaternion.Euler(0, robot != null ? -10f : 8f, 0);
             }
         }
 
         public void Hide()
         {
+            if (image != null) image.enabled = false;
             if (camera != null) camera.enabled = false;
         }
 

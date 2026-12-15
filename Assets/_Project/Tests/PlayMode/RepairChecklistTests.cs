@@ -466,7 +466,8 @@ public sealed class RepairChecklistTests
         Assert.That(robot.CheckCleaning(out reason), Is.True, reason);
         yield return Refresh();
         Assert.That(hud.CurrentGoal, Is.EqualTo("Корпус открыт"));
-        Assert.That(panel.text, Is.EqualTo(facts), "A new goal needs a new advice request.");
+        Assert.That(panel.text, Does.Contain("кораблик").And.Not.Contain("Борис 3/3"),
+            "Cleaning reveals the boat, but a new goal needs a new advice request.");
         yield return ToggleJournal(true);
         Assert.That(Label("Percentage").text, Is.EqualTo("100%"));
         yield return ToggleJournal(false);
@@ -482,8 +483,12 @@ public sealed class RepairChecklistTests
         }
         Assert.That(robot.CanRunTest(out reason), Is.True, reason);
         yield return Refresh();
-        Assert.That(hud.CurrentGoal, Is.EqualTo("Как движется рука?"));
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Осмотрите чистое плечо"));
         yield return ToggleJournal(true);
+        Assert.That(VisibleTasks().Any(task => task.Contains("Осмотреть плечо")), Is.True);
+        yield return PressJournalButton("JournalTab1");
+        Assert.That(Label("Heading").text, Does.Contain("Боб"));
+        Assert.That(Label("JournalSource").text, Is.EqualTo("В ОЧЕРЕДИ"));
     }
 
     [UnityTest, Category("RepairChecklist")]

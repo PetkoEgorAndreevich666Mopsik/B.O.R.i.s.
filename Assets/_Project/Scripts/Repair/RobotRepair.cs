@@ -44,12 +44,17 @@ namespace BORis
         public RepairPart InspectedDrive { get; private set; }
         public bool HasInspectedDrive => InspectedDrive != null;
         public bool DriveFaultFound => System.Array.Exists(drives, d => d != null && d.StandResult == DriveTestResult.Interrupted);
+        internal SpareDriveDrawer SpareDrawer { get; set; }
+        internal string MissingDriveHint => SpareDrawer != null ? SpareDrawer.MissingDriveHint : null;
 
         public string Findings
         {
             get
             {
                 string facts = LastArmObservation != ArmObservation.NotTested ? ArmObservationText : "";
+                if (IsMira && (StickerLifted || ShoulderDirt.IsClean))
+                    facts = StickerLifted ? "У кораблика отошёл уголок." : "Жёлтый кораблик держится.";
+                if (IsMira && TestResult == RobotTestResult.Passed) facts += "\nПлечо осмотрено. Песка нет.";
                 if (IsIntroduction)
                 {
                     if (!cover.IsInstalled && !(HasDrivePower && LastProbe == ArmProbe.Silent)
@@ -75,6 +80,7 @@ namespace BORis
             if (IsIntroduction) return IntroductionAdvice(level);
             if (level == 1) return "Куда смотреть: сравните движение руки и состояние цепи от платы к мотору. Для осмотра внутренних узлов откройте крышку.";
             if (level == 2) return "Что проверить: стенд питает снятый привод независимо от платы. Ровное вращение исключает заедание этого привода. Осмотрите доступную дорожку контакта.";
+            if (InstalledDrive == null && MissingDriveHint != null) return MissingDriveHint;
             if (InstalledDrive == null)
                 return "Решение: установите запасной привод и закрепите его винтами. Если на дорожке контакта есть разрыв, восстановите его паяльником при отключённом разъёме. Подключите разъём, соберите корпус и повторите тест руки.";
             if (InstalledDrive != null && InstalledDrive.Faulty)
@@ -357,7 +363,7 @@ namespace BORis
             else if (forTest && IsIntroduction && !cover.IsInstalled) return true;
             else if (!cover.IsInstalled) reason = "Сначала установите крышку";
             else if (!FullyTightened(cover)) reason = "Сначала затяните четыре винта крышки";
-            else if (forTest && IsIntroduction && !CheckCleaning(out reason)) return false;
+            else if (forTest && (IsIntroduction || IsMira) && !CheckCleaning(out reason)) return false;
             return reason.Length == 0;
         }
 
@@ -366,6 +372,11 @@ namespace BORis
             if (IsIntroduction && TestResult == RobotTestResult.Passed) return TryWalk(out reason);
             if (!CanRunTest(out reason)) return false;
             InvalidateTest();
+            if (IsMira)
+            {
+                testRoutine = StartCoroutine(InspectShoulder());
+                return true;
+            }
             WorkshopAudio.Play(WorkshopSound.TestStart, .24f);
             testRoutine = StartCoroutine(IsIntroduction && (!cover.IsInstalled || !IsFunctional) ? ProbeArm() : TestArm());
             return true;
@@ -422,8 +433,11 @@ namespace BORis
         {
             if (IsIntroduction) ResetAwakening();
             TestResult = RobotTestResult.NotTested;
-            LastArmObservation = ArmObservation.NotTested;
+            // Keep a visitor's failed measurement in the journal while trying a different assembly.
+            if (IsIntroduction || LastArmObservation == ArmObservation.FullMovement)
+                LastArmObservation = ArmObservation.NotTested;
             if (shoulder != null) shoulder.localRotation = restingShoulder;
+            if (IsMira && serviceHead != null) serviceHead.localRotation = restingHead;
         }
 
         public void CancelTest()
@@ -485,9 +499,12 @@ namespace BORis
         {
             get
             {
+                if (IsMira && IsTesting) return "Мира осматривает плечо…";
                 if (IsTesting) return "Проверка руки… дождитесь результата";
                 if (IsOnDriveStand) return ActiveDriveStand.Status;
                 if (IsIntroduction) return IntroductionHint;
+                if (IsMira && CanRunTest(out _)) return TestResult == RobotTestResult.Passed
+                    ? "Плечо осмотрено. Можно нести Миру к окну." : ShoulderHint(false);
                 if (TestResult == RobotTestResult.Passed) return "РЕМОНТ ЗАВЕРШЁН: рука исправна. Можно начать новый ремонт";
                 if (TestResult == RobotTestResult.Faulty && !DriveFaultFound && !JointFaultFound)
                     return "Тест не пройден. Снимите крышку и осмотрите узел";
@@ -497,7 +514,7 @@ namespace BORis
                         : drive != null && !drive.Faulty && (solderJoint == null || solderJoint.IsRepaired)
                         ? FullyTightened(cover) ? "Сборка завершена: нажмите кнопку с треугольником" : "Вставьте винты крышки по силуэтам и затяните их"
                         : "Освободите винты сервисной крышки, чтобы осмотреть узел";
-                if (drive == null) return "Установите подходящий привод со стола в робота";
+                if (drive == null) return MissingDriveHint ?? "Установите подходящий привод со стола в робота";
                 if (drive.Faulty && drive.StandResult == DriveTestResult.NotTested)
                     return "Проверьте снятый привод на стенде: отключите разъём и освободите оба винта";
                 if (drive.Faulty) return connector.IsConnected ? "Рукой отсоедините разъём справа от привода"

@@ -26,6 +26,9 @@ namespace BORis
         public bool RequiresCleaning => requiresCleaning;
         public bool RequiresSolderingStation => requiresSolderingStation;
         public bool IndependentDiagnosis => independentDiagnosis;
+        public string RequirementsFor(bool coastal) => coastal && orderId == "A-001"
+            ? "Очистить корпус снаружи и внутри. После сборки осмотреть плечо с корабликом."
+            : Requirements;
         public string Requirements => independentDiagnosis
             ? "Проверить работу руки, устранить причину отказа и вернуть собранного робота с успешным тестом."
             : requiresCleaning

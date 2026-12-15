@@ -58,6 +58,7 @@ namespace BORis
         Vector2 surfaceWorldSize;
         int runtimeResolution;
         int initialDirty, remainingDirty;
+        internal event System.Action<Vector3, Vector3> Brushed;
 
         public string DisplayName => displayName;
         public bool RequiresOpenCover => requiresOpenCover;
@@ -65,6 +66,15 @@ namespace BORis
         public bool IsClean => Cleanliness >= .9f;
         public Texture2D Mask => mask;
         public Texture2D ActivePattern { get; private set; }
+
+        // Configure a runtime surface while its GameObject is still inactive.
+        internal void Configure(string label, int seed, Vector2 size, int resolution)
+        {
+            displayName = label;
+            patternSeed = seed;
+            maskSize = size;
+            maskResolution = resolution;
+        }
 
         void Awake()
         {
@@ -349,7 +359,9 @@ namespace BORis
             if (!isActiveAndEnabled || !float.IsFinite(radius) || radius <= 0f) return 0;
             if (!ContainsSurfacePoint(worldFrom) || !ContainsSurfacePoint(worldTo)) return 0;
             RefreshProjection();
-            return CleanStrokeUV(WorldToMask(worldFrom), WorldToMask(worldTo), radius);
+            int cleaned = CleanStrokeUV(WorldToMask(worldFrom), WorldToMask(worldTo), radius);
+            if (cleaned > 0) Brushed?.Invoke(worldFrom, worldTo);
+            return cleaned;
         }
 
         internal void RestoreClean()

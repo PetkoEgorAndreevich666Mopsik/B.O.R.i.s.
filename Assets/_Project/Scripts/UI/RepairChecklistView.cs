@@ -42,7 +42,7 @@ namespace BORis
 
         public static string GoalFor(RobotRepair unit, OrderDefinition order, bool clean)
         {
-            if (unit.IsTesting) return "Идёт проверка руки…";
+            if (unit.IsTesting) return unit.IsMira ? "Осмотр плеча…" : "Идёт проверка руки…";
             if (unit.IsOnDriveStand) return unit.ActiveDriveStand.IsTesting
                 ? "Стенд проверяет вращение…" : "Привод на стенде";
             if (unit.HasSpoken)
@@ -60,7 +60,7 @@ namespace BORis
             }
             if (unit.TestResult == RobotTestResult.Passed) return "Заказ готов к выдаче";
             var drive = unit.InstalledDrive;
-            if (drive == null) return "Гнездо привода пусто";
+            if (drive == null) return unit.MissingDriveHint ?? "Гнездо привода пусто";
             if (!RobotRepair.FullyTightened(drive))
                 return "Привод не закреплён";
             if (unit.Cover.IsInstalled && !RobotRepair.FullyTightened(unit.Cover)) return "Крышка не закреплена";
@@ -78,6 +78,8 @@ namespace BORis
                 return unit.SolderJoint.IsRepaired ? "Контакт восстановлен" : unit.PowerStatus;
             }
             if (unit.TestResult == RobotTestResult.Faulty) return unit.ArmObservationText;
+            if (unit.IsMira && unit.Cover.IsInstalled) return unit.StickerLifted
+                ? "Уголок наклейки отошёл" : "Осмотрите чистое плечо";
             if (unit.Cover.IsInstalled) return "Как движется рука?";
             if (!unit.Connector.IsConnected) return "Питание отключено";
             return order != null && order.RequiresCleaning || !drive.WasInitiallyInstalled || unit.JointFaultFound
@@ -283,7 +285,11 @@ namespace BORis
         void DrawPage()
         {
             close.text = RepairHUD.ShowControlHints ? "Tab   Закрыть" : "Закрыть";
-            purpose.text = session == null ? "Учебный верстак" : "";
+            purpose.text = session == null ? "Учебный верстак"
+                : page == 0 && session.ActiveOrder != null && !session.IsIntroductionPending
+                    ? session.PaymentDue > 0 ? $"К выплате {session.NetReward} ед.  /  Вычет {session.PaymentDue}"
+                        : $"К выплате {session.NetReward} ед."
+                    : "";
             for (int i = 0; i < tabs.Length; ++i) tabs[i].color = i == page ? Amber : Ink;
             selection.anchoredPosition = new Vector2(48 + 243 * page, -138);
             bool boris = page == 0 && session != null && session.IsIntroductionPending;
@@ -399,7 +405,7 @@ namespace BORis
                 if (row < tasks.Length - 1 && (reassembled || !robot.Cover.IsInstalled))
                     Task("Собрать корпус", robot.Cover.IsInstalled && RobotRepair.FullyTightened(robot.Cover)
                         && drive != null && RobotRepair.FullyTightened(drive) && robot.Connector.IsConnected);
-                Task("Итоговая проверка руки", passed);
+                Task(robot.IsMira ? "Осмотреть плечо" : "Итоговая проверка руки", passed);
             }
         }
 
@@ -430,16 +436,16 @@ namespace BORis
         void ShowQueue()
         {
             bool waiting = session.IsIntroductionPending;
-            var pending = waiting && session.Orders.Count > 0 ? session.Orders[0]
-                : session.ActiveOrder == null ? session.OfferedOrder : null;
-            category.text = waiting ? "ПРИЁМ ЗАКРЫТ" : session.ActiveOrder != null ? "ЗАКАЗ В РАБОТЕ" : "ПРИЁМ ОТКРЫТ";
+            var pending = waiting && session.Orders.Count > 0 ? session.Orders[0] : session.WaitingOrder;
+            category.text = waiting ? "ПРИЁМ ЗАКРЫТ" : session.ActiveOrder != null ? "ВЕРСТАК ЗАНЯТ" : "ПРИЁМ ОТКРЫТ";
             heading.text = pending != null ? pending.ClientName : "Нет новых заявок";
             request.text = pending != null ? pending.Symptom + "\n\n" + pending.PersonalRemark : "Новые обращения появятся после выдачи заказа.";
             factsHeading.text = pending != null ? $"Заявка {pending.OrderId}   ·   {pending.Reward} ед." : "Верстак";
-            observations.text = pending != null ? pending.Requirements : "Верстак занят текущим заказом.";
+            observations.text = pending != null ? pending.RequirementsFor(session.SupportsSpareDrive) : "Верстак занят текущим заказом.";
             if (pending == null) return;
-            source.text = waiting ? "В ОЧЕРЕДИ" : session.VisitorRobot != null ? "ВЫЗОВ ПРИНЯТ" : "ДОСТУПНА";
+            source.text = waiting || session.ActiveOrder != null ? "В ОЧЕРЕДИ" : session.VisitorRobot != null ? "ВЫЗОВ ПРИНЯТ" : "ДОСТУПНА";
             advice.text = waiting ? "Борис откроет приём, когда сможет вернуться к стойке."
+                : session.ActiveOrder != null ? "Посетитель ждёт выдачи текущего заказа."
                 : session.VisitorRobot != null ? "Карточка доступна у окна после остановки ленты."
                 : "Вызвать клиента можно у окна приёма.";
         }
@@ -459,7 +465,9 @@ namespace BORis
                 {
                     if (previous == null || previous.OrderId != ids[i]) continue;
                     request.text += $"{previous.OrderId}    ·    {previous.ClientName}    /    Выполнено\n";
-                    if (i == ids.Length - 1) observations.text = previous.ClientName + "\n\n" + previous.Farewell;
+                    if (i == ids.Length - 1)
+                        observations.text = previous.ClientName + "\n\n" + (previous.OrderId == "A-001" && session.MiraServiced
+                            ? RobotRepair.MiraThanks(session.MiraStickerKept) : previous.Farewell);
                     break;
                 }
             }

@@ -208,7 +208,8 @@ namespace BORis
                 if (!working && interaction.PointedTestButton && robot != null)
                 {
                     if (robot.CanRunTest(out string testReason))
-                        contextText = introduction && robot.TestResult == RobotTestResult.Passed ? "ЛКМ · Проверка хода"
+                        contextText = robot.IsMira ? "ЛКМ · Осмотреть плечо"
+                            : introduction && robot.TestResult == RobotTestResult.Passed ? "ЛКМ · Проверка хода"
                             : introduction && !robot.Cover.IsInstalled ? "ЛКМ · Проба руки" : "ЛКМ · Проверить руку";
                     else if (robot.IsTesting) contextText = "Идёт проверка…";
                     else if (feedback && interaction.Feedback == testReason)
@@ -218,6 +219,15 @@ namespace BORis
                 if (!working && interaction.PointedStand != null)
                     contextText = introduction && interaction.PointedStand.Part == null ? "Стенд привода" : interaction.PointedStand.Status;
                 Transform cleaningTarget = null;
+                if (robot != null && robot.IsMira)
+                {
+                    if (robot.IsTesting) contextText = "Мира осматривает плечо…";
+                    else if ((interaction.Brush?.Target ?? interaction.PointedDirt) == robot.ShoulderDirt)
+                    {
+                        cleaningTarget = robot.ShoulderDirt.transform;
+                        contextText = robot.ShoulderHint(interaction.BrushSelected);
+                    }
+                }
                 if (!introduction && !working && contextText.Length == 0)
                 {
                     Transform pointed = interaction.PointedScrew != null && showHelp ? interaction.PointedScrew.transform
@@ -297,9 +307,9 @@ namespace BORis
                 }
                 else if (introduction && !working && interaction.LimbFeedback.Length > 0)
                     contextText = interaction.LimbFeedback;
-                if (introduction && !working && interaction.Session.IntroductionCheckpointPending)
+                if (!working && interaction.Session != null && interaction.Session.CheckpointWarning.Length > 0)
                 {
-                    contextText = interaction.Session.SaveStatus;
+                    contextText = interaction.Session.CheckpointWarning;
                     cleaningTarget = null;
                 }
                 bool finishedSurface = cleaningTarget != null && cleaningTarget.TryGetComponent<DirtPatch>(out var finishedPatch)
@@ -315,6 +325,11 @@ namespace BORis
                 }
                 if (!ShowControlHints && !guide)
                 {
+                    if (robot != null && robot.IsMira && cleaningTarget == robot.ShoulderDirt.transform)
+                        contextText = robot.StickerLifted ? "Уголок отошёл · прижмите рукой"
+                            : !robot.ShoulderDirt.IsClean ? "Кораблик под пылью"
+                            : robot.TestResult != RobotTestResult.Passed && robot.CanRunTest(out _)
+                                ? "Осмотреть плечо" : "Наклейка держится";
                     if (contextText.Contains("ЛКМ") || contextText.Contains("ESC") || contextText.Contains("1 ·")
                         || contextText.Contains("1:") || contextText.Contains("1 —"))
                         contextText = solderProgress >= 0f ? $"Шов   {Mathf.RoundToInt(solderProgress * 100f)}%"
@@ -392,6 +407,18 @@ namespace BORis
 
         internal static string AdviceFor(RobotRepair robot, WorkshopSession session, int level)
         {
+            if (robot.IsMira)
+            {
+                if (robot.StickerLifted) return level == 1 ? "На плече отошёл уголок."
+                    : level == 2 ? "А если разгладить его рукой?" : "Уберите щётку и нажмите на кораблик.";
+                if (!robot.ShoulderDirt.IsClean) return level == 1 ? "Мира просила поберечь наклейку на плече."
+                    : level == 2 ? "Куда поведёшь щётку, чтобы не задеть край?"
+                    : "Сметайте пыль от центра наклейки к краям.";
+                if (robot.TestResult == RobotTestResult.Passed) return "Мира довольна. Можно нести её к окну.";
+                if (robot.CheckCleaning(out _)) return level == 1 ? "Чисто. Как там её кораблик?"
+                    : level == 2 ? "Проверим, как держится наклейка на собранном плече?"
+                    : "Соберите корпус и рукой нажмите на кораблик или треугольник.";
+            }
             if (robot.IsIntroduction)
             {
                 if (robot.HasSpoken && robot.NextMount != null)

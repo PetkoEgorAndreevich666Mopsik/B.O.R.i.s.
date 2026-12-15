@@ -39,6 +39,8 @@ namespace BORis
             if (cleaning)
                 foreach (var patch in robot.DirtPatches)
                     if (!patch.IsClean && robot.CanClean(patch, out _)) return patch.transform;
+            if (robot.IsMira && (robot.StickerLifted || robot.TestResult != RobotTestResult.Passed && robot.CanRunTest(out _)))
+                return robot.ShoulderDirt.transform;
             if (robot.TestResult == RobotTestResult.Passed && !cleaning) return robot.CanTalk ? robot.TalkAnchor : null;
 
             // Only point to a physical operation or a repeatable test, never a hidden fault.
@@ -99,6 +101,8 @@ namespace BORis
         public static string Describe(RobotRepair robot, Transform target, bool brushSelected)
         {
             if (robot == null || target == null) return "";
+            if (robot.IsMira && target == robot.ShoulderDirt.transform)
+                return robot.ShoulderHint(brushSelected);
             if (target.TryGetComponent<DirtPatch>(out var patch))
                 return brushSelected ? "Ведите щёткой по пыли" : "1 · Щётка";
             if (target.TryGetComponent<ScrewFastener>(out var screw))

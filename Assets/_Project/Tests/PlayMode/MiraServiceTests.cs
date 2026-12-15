@@ -1,0 +1,187 @@
+using System;
+using System.Collections;
+using BORis;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+public sealed class MiraServiceTests
+{
+    readonly InputTestFixture input = new();
+    const string HoldModeKey = "BORis.Input.ToggleHold";
+    int previousMode;
+    WorkshopSession session;
+    RobotRepair mira;
+    Workbench bench;
+    WorkshopProgressStore store;
+
+    IEnumerator Load()
+    {
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/CoastalWorkshop.unity");
+        yield return null;
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.IsProgressReady, Is.True, session.SaveStatus);
+        bench = Object.FindAnyObjectByType<Workbench>();
+        mira = session.ActiveRobot;
+    }
+
+    [UnitySetUp]
+    public IEnumerator ReceiveMira()
+    {
+        input.Setup();
+        InputSystem.AddDevice<Keyboard>();
+        InputSystem.AddDevice<Mouse>();
+        previousMode = PlayerPrefs.GetInt(HoldModeKey, -1);
+        store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", visitorCalled = true, hasSolderingStation = true
+        }, out string reason), Is.True, reason);
+        yield return Load();
+        Assert.That(session.VisitorRobot.IsMira, Is.True);
+        Assert.That(session.ActiveOrder, Is.Null);
+        Assert.That(session.Window.Talk(out reason), Is.True, reason);
+        Assert.That(session.Window.TryAcceptCard(out reason), Is.True, reason);
+        Assert.That(session.Transport.TryPickUp(out reason), Is.True, reason);
+        var mat = bench.transform.Find("ServiceMat").GetComponent<Collider>().bounds;
+        Assert.That(session.Transport.TryDrop(new Ray(mat.center + Vector3.up * .5f, Vector3.down), 1), Is.True);
+        mira = session.ActiveRobot;
+        Assert.That(mira.DirtPatches, Has.Length.EqualTo(4));
+        Assert.That(mira.RunTest(out reason), Is.False, "A dirty shoulder cannot pass inspection.");
+        Assert.That(reason, Does.Contain("очистку"));
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator ToggleModeClickReturnsToBenchAndPressesCornerByHand()
+    {
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var interaction = player.GetComponent<InteractionController>();
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = bench.transform.TransformPoint(0, .035f, -2.15f);
+        body.enabled = true;
+        MainMenuFlowTests.LookAt(player, mira.InspectionPivot.position);
+        yield return null;
+        var eye = player.View.transform;
+        Assert.That(Physics.Raycast(eye.position, eye.forward, out var hit, 3f,
+            ~(1 << player.gameObject.layer), QueryTriggerInteraction.Ignore), Is.True);
+        Assert.That(hit.collider.GetComponentInParent<RobotRepair>(), Is.SameAs(mira), hit.collider.name);
+        yield return WorkshopTestInput.Interact(1.4f);
+        Assert.That(interaction.IsAtWorkbench, Is.True);
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        mira.RestoreSticker(true);
+        var mouse = Mouse.current;
+        var point = player.View.WorldToScreenPoint(mira.ShoulderDirt.transform.position);
+        InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+        yield return null;
+        yield return null;
+        Assert.That(interaction.PointedDirt, Is.SameAs(mira.ShoulderDirt));
+        yield return WorkshopTestInput.Interact(.2f);
+        Assert.That(mira.StickerKept && !mira.IsTesting, Is.True);
+        var press = GameObject.Find("Workshop audio").transform.Find("StickerPress");
+        Assert.That(press.GetComponent<AudioSource>().clip.length, Is.EqualTo(.21f).Within(.01f));
+        interaction.ExitWorkbench();
+    }
+
+    [UnityTest]
+    public IEnumerator BrushCatchesCornerAndHandCanFlattenItAfterReload()
+    {
+        var shoulder = mira.ShoulderDirt.transform;
+        var brush = Object.FindAnyObjectByType<BrushTool>();
+        var view = new GameObject("Mira brush view").AddComponent<Camera>();
+        view.enabled = false;
+        view.transform.SetPositionAndRotation(shoulder.position - shoulder.forward * .6f, shoulder.rotation);
+        Vector3 start = shoulder.TransformPoint(.054f, .054f, 0);
+        Physics.SyncTransforms();
+        Assert.That(brush.Begin(mira, view, view.WorldToScreenPoint(start)), Is.True);
+        Assert.That(brush.Target, Is.SameAs(mira.ShoulderDirt));
+        brush.Drag(view.WorldToScreenPoint(start));
+        Assert.That(mira.StickerLifted, Is.False);
+        brush.Drag(view.WorldToScreenPoint(shoulder.position));
+        brush.End();
+        Object.Destroy(view.gameObject);
+        Assert.That(mira.StickerLifted, Is.True);
+        Assert.That(mira.MiraFarewell, Does.Contain("уголок"));
+        yield return null;
+        Assert.That(store.TryLoad(out var saved, out string reason), Is.True, reason);
+        Assert.That(saved.customer.stickerLifted, Is.True);
+        yield return Load();
+        Assert.That(bench.RobotOnTable && mira.StickerLifted, Is.True);
+        Assert.That(mira.PressSticker(), Is.True);
+        Assert.That(mira.PressSticker(), Is.False);
+        Assert.That(mira.StickerKept, Is.True);
+        yield return null;
+        Assert.That(store.TryLoad(out saved, out reason), Is.True, reason);
+        Assert.That(saved.customer.stickerLifted, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator CarefulCleaningInspectionAndSinglePaymentSurviveReload()
+    {
+        var patch = mira.ShoulderDirt;
+        var endpoint = patch.transform.TransformPoint(.055f, .055f, 0);
+        Assert.That(patch.CleanStroke(patch.transform.position, endpoint, .035f), Is.Positive);
+        Assert.That(mira.StickerKept, Is.True);
+        foreach (var screw in mira.Cover.Screws) mira.Turn(screw, -10000f);
+        Assert.That(mira.TryPlace(mira.Cover, false, out string reason), Is.True, reason);
+        foreach (var surface in mira.DirtPatches)
+        {
+            Assert.That(mira.CanClean(surface, out reason), Is.True, reason);
+            surface.CleanStroke(Vector2.zero, Vector2.one, 2);
+        }
+        Assert.That(mira.TryPlace(mira.Cover, true, out reason), Is.True, reason);
+        foreach (var screw in mira.Cover.Screws)
+        {
+            Assert.That(mira.TryInsertScrew(screw, out reason), Is.True, reason);
+            mira.Turn(screw, 10000f);
+        }
+        Assert.That(session.CanDeliverOrder(out reason), Is.False);
+        Assert.That(reason, Does.Contain("плечо"));
+        Quaternion rest = patch.transform.rotation;
+        Assert.That(mira.RunTest(out reason), Is.True, reason);
+        yield return new WaitUntil(() => Quaternion.Angle(patch.transform.rotation, rest) >= 10,
+            TimeSpan.FromSeconds(4), () => Assert.Fail("Shoulder never turned"));
+        Assert.That(Quaternion.Angle(patch.transform.rotation, rest), Is.InRange(10f, 21f));
+        mira.CancelTest();
+        Assert.That(Quaternion.Angle(patch.transform.rotation, rest), Is.LessThan(.1f));
+        Assert.That(session.IsRepairComplete, Is.False);
+        Assert.That(mira.RunTest(out reason), Is.True, reason);
+        yield return new WaitUntil(() => !mira.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("Inspection stalled"));
+        yield return null;
+        Assert.That(session.IsRepairComplete, Is.True);
+        yield return Load();
+        Assert.That(mira.LastArmObservation, Is.EqualTo(ArmObservation.NotTested));
+        Assert.That(mira.Findings, Does.Contain("Плечо осмотрено"));
+        Assert.That(session.IsRepairComplete && mira.StickerKept, Is.True);
+        string id = session.ActiveOrderId;
+        RobotTransportTestFlow.Deliver(session);
+        Assert.That(session.Window.TrySend(out reason), Is.True, reason);
+        Assert.That(session.Window.SpeechText, Does.Contain("кораблик"));
+        yield return new WaitUntil(() => !session.Window.IsBusy, TimeSpan.FromSeconds(12), () => Assert.Fail("Conveyor stalled"));
+        Assert.That(session.Balance, Is.EqualTo(100));
+        yield return null; // Let Unity finish destroying the departing customer before loading the workshop.
+        yield return Load();
+        Assert.That(session.TryDeliverOrder(id, out _), Is.False);
+        Assert.That(session.MiraServiced && session.MiraStickerKept, Is.True);
+        Assert.That(session.CompletedOrders, Is.EqualTo(1));
+        Assert.That(session.Balance, Is.EqualTo(100));
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("B-001"));
+    }
+
+    [UnityTearDown]
+    public IEnumerator Unload()
+    {
+        if (previousMode < 0) PlayerPrefs.DeleteKey(HoldModeKey);
+        else PlayerPrefs.SetInt(HoldModeKey, previousMode);
+        var scene = SceneManager.GetActiveScene();
+        SceneManager.SetActiveScene(SceneManager.CreateScene("Mira cleanup"));
+        yield return SceneManager.UnloadSceneAsync(scene);
+        input.TearDown();
+    }
+}

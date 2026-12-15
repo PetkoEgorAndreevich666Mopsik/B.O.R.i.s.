@@ -14,6 +14,7 @@ namespace BORis
         public IntroductionDrive drive;
         public bool disconnected, powerObserved, soldered, tested, spoken;
         public ArmProbe probe;
+        public ArmObservation armObservation;
         public bool jointInspected;
         public bool originalInspected, replacementInspected;
         public DriveTestResult originalTest, replacementTest;
@@ -28,13 +29,13 @@ namespace BORis
         internal bool Matches(IntroductionRepair other) =>
             drive == other.drive && disconnected == other.disconnected && powerObserved == other.powerObserved
             && soldered == other.soldered && tested == other.tested && spoken == other.spoken
-            && probe == other.probe && jointInspected == other.jointInspected
+            && probe == other.probe && armObservation == other.armObservation && jointInspected == other.jointInspected
             && originalInspected == other.originalInspected && replacementInspected == other.replacementInspected
             && originalTest == other.originalTest && replacementTest == other.replacementTest
             && removed == other.removed && inserted == other.inserted
             && seatedLimbs == other.seatedLimbs && weldedLimbs == other.weldedLimbs;
 
-        internal bool IsValid(bool coverParked)
+        internal bool IsValid(bool coverParked, bool customer = false)
         {
             int unsecured = removed | inserted;
             if ((removed & inserted) != 0 || (unsecured & ~(CoverMask | DriveMask)) != 0) return false;
@@ -45,6 +46,15 @@ namespace BORis
             }
             else if (drive != IntroductionDrive.Original && drive != IntroductionDrive.Replacement) return false;
             if (!disconnected && (unsecured & DriveMask) != 0) return false;
+            if (customer)
+            {
+                if (spoken || seatedLimbs != 0 || weldedLimbs != 0
+                    || armObservation < ArmObservation.NotTested || armObservation > ArmObservation.FullMovement
+                    || originalTest < DriveTestResult.NotTested || originalTest > DriveTestResult.Interrupted
+                    || replacementTest < DriveTestResult.NotTested || replacementTest > DriveTestResult.Interrupted)
+                    return false;
+                return !tested || !coverParked && !disconnected && unsecured == 0;
+            }
             if (powerObserved && drive != IntroductionDrive.Replacement || spoken && !tested) return false;
             // A previous measurement survives disconnection and swapping the drive back.
             if (probe < ArmProbe.None || probe > ArmProbe.Response || probe == ArmProbe.Response && !soldered) return false;
@@ -55,6 +65,27 @@ namespace BORis
                 || seatedLimbs != 0 && !spoken) return false;
             return !tested || drive == IntroductionDrive.Replacement && !coverParked && soldered && unsecured == 0;
         }
+    }
+
+    public enum SpareDriveLocation { None, Ordered, Drawer, Bench }
+    public enum CustomerLocation { Reception, Workbench, Return }
+
+    [Serializable]
+    public struct CustomerRepair
+    {
+        public CustomerLocation location;
+        public bool coverParked, stickerLifted;
+        public int cleanZones;
+        public IntroductionRepair assembly;
+
+        internal bool Matches(CustomerRepair other) =>
+            location == other.location && coverParked == other.coverParked && stickerLifted == other.stickerLifted
+            && cleanZones == other.cleanZones && assembly.Matches(other.assembly);
+
+        internal bool IsValid(string order) => location == CustomerLocation.Reception ? Matches(default)
+            : location is CustomerLocation.Workbench or CustomerLocation.Return
+                && !string.IsNullOrEmpty(order) && order != "boris-introduction" && cleanZones >= 0
+                && (!stickerLifted || order == "A-001") && assembly.IsValid(coverParked, true);
     }
 
     [Serializable]
@@ -82,10 +113,28 @@ namespace BORis
         public FirstArrival.State arrival;
         public bool visitorCalled;
         public string[] completedOrderIds;
+        // Missing fields in older v1/v2 files mean no shipment, no credit and a fresh robot on the belt.
+        public CustomerRepair customer;
+        public SpareDriveLocation spareDrive;
+        public int paymentDue;
+        public bool parcelAtWindow, miraServiced, miraStickerKept;
+        public long partsCost, equipmentCost;
 
         public bool IsValid => (version == 1 || version == 2) && balance >= 0 && completedOrders >= 0 && activeReward >= 0
             && !(hasSolderingStation && solderingStationOrdered)
-            && (!visitorCalled || version == 2 && string.IsNullOrEmpty(activeOrder) && !solderingStationOrdered)
+            && (!visitorCalled || version == 2 && string.IsNullOrEmpty(activeOrder))
+            && customer.IsValid(activeOrder)
+            && spareDrive >= SpareDriveLocation.None && spareDrive <= SpareDriveLocation.Bench
+            && (spareDrive == SpareDriveLocation.None || version == 2)
+            && (spareDrive != SpareDriveLocation.Ordered || !solderingStationOrdered)
+            && (spareDrive != SpareDriveLocation.Bench || activeOrder == "B-001")
+            && (activeOrder != "B-001" || version == 1 || customer.assembly.drive != IntroductionDrive.Replacement
+                || spareDrive == SpareDriveLocation.Bench)
+            && (paymentDue == 0 || paymentDue > 0 && paymentDue <= activeReward && activeOrder == "B-001"
+                && spareDrive != SpareDriveLocation.None)
+            && (!parcelAtWindow || !visitorCalled && (solderingStationOrdered || spareDrive == SpareDriveLocation.Ordered)
+                && (string.IsNullOrEmpty(activeOrder) || customer.location == CustomerLocation.Workbench))
+            && (!miraStickerKept || miraServiced) && partsCost >= 0 && equipmentCost >= 0
             && (completedOrderIds == null || completedOrderIds.Length <= 8 && completedOrderIds.Length <= completedOrders)
             && !string.IsNullOrWhiteSpace(nextOrder)
             && (version == 2 || !introductionAtWorkbench && !introductionCoverParked && introductionCleanZones == 0)

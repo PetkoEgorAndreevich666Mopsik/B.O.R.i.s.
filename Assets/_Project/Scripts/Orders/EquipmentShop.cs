@@ -1,11 +1,10 @@
-using System.Text;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace BORis
 {
-    public sealed class EquipmentShop : MonoBehaviour
+    public sealed partial class EquipmentShop : MonoBehaviour
     {
         [SerializeField] WorkshopSession session;
         [SerializeField] GameObject panel;
@@ -15,17 +14,17 @@ namespace BORis
         [SerializeField] Button closeButton;
         [SerializeField] GameObject installedStation;
         [SerializeField] GameObject stationPreview;
-        InteractionController visitor;
-        Button ordersTab, equipmentTab;
-        RectTransform frame, screen;
-        Text equipmentTabLabel, buyLabel, balanceLabel, projectionLabel;
-        TerminalProjection projection;
-        bool showingEquipment;
-        string feedback = "";
 
-        static readonly Color Cyan = new(.52f, .94f, .92f);
-        static readonly Color Amber = new(1f, .73f, .39f);
-        static readonly Color Dark = new(.095f, .17f, .23f);
+        enum Page { Reception, Mail, Inventory, Shop, Accounts }
+        Page page;
+        InteractionController visitor;
+        Workbench bench;
+        Transform driveModel;
+        TerminalProjection projection;
+        bool showDrive;
+        string feedback;
+        ServiceWindowPhase shownPhase;
+        bool callAvailable;
 
         public bool IsOpen => visitor != null && panel != null && panel.activeSelf;
         public Transform InstallationPoint => stationPreview.transform;
@@ -33,33 +32,16 @@ namespace BORis
         void Awake()
         {
             panel.SetActive(false);
-            buyButton.onClick.AddListener(Buy);
-            closeButton.onClick.AddListener(Close);
-            buyLabel = buyButton.GetComponentInChildren<Text>();
-            frame = (RectTransform)description.transform.parent;
-            screen = (RectTransform)panel.transform;
-            var header = AddLabel(frame, "Terminal heading", "Б.О.Р.И.С.  /  ТЕРМИНАЛ МАСТЕРСКОЙ", new Vector2(-135, -17), new Vector2(465, 32), 19, Cyan);
-            header.alignment = TextAnchor.MiddleLeft;
-            balanceLabel = AddLabel(frame, "Workshop balance", "", new Vector2(243, -17), new Vector2(230, 32), 18, Amber);
-            balanceLabel.alignment = TextAnchor.MiddleRight;
-            ordersTab = AddTab(frame, "OrdersTab", "Заказы", -188, false);
-            equipmentTab = AddTab(frame, "EquipmentTab", "Оборудование", 188, true);
-            equipmentTabLabel = equipmentTab.GetComponentInChildren<Text>();
-            Place(description.rectTransform, new Vector2(-142, -112), new Vector2(450, 340));
-            description.alignment = TextAnchor.UpperLeft;
-            description.resizeTextForBestFit = true;
-            description.resizeTextMinSize = 17;
-            description.resizeTextMaxSize = 23;
-            description.supportRichText = true;
-            Place(status.rectTransform, new Vector2(0, -456), new Vector2(720, 61));
-            status.color = Cyan;
-            status.alignment = TextAnchor.MiddleLeft;
-            var image = new GameObject("Terminal model projection", typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
-            image.transform.SetParent(frame, false);
-            Place(image.rectTransform, new Vector2(234, -117), new Vector2(246, 246));
-            image.raycastTarget = false;
-            projectionLabel = AddLabel(frame, "Projection label", "", new Vector2(234, -369), new Vector2(244, 54), 15, Cyan);
-            projection = new TerminalProjection(transform, image);
+            bench = installedStation.GetComponentInParent<Workbench>(true);
+            foreach (var order in session.Orders)
+                if (order != null && order.OrderId == "B-001" && order.RobotPrefab != null)
+                {
+                    var spare = System.Array.Find(order.RobotPrefab.GetComponentsInChildren<RepairPart>(true),
+                        part => part.Kind == RepairPartKind.Drive && !part.IsInstalled);
+                    if (spare != null) driveModel = spare.transform;
+                    break;
+                }
+            BuildPanel();
         }
 
         void Update()
@@ -68,130 +50,254 @@ namespace BORis
                 installedStation.SetActive(session.HasSolderingStation);
             if (stationPreview.activeSelf)
                 stationPreview.SetActive(false);
-            if (IsOpen) Refresh();
+            // Only the belt can advance while the terminal owns player input.
+            if (IsOpen && (shownPhase != session.Window.Phase || callAvailable != session.Window.CanCallVisitor))
+                Refresh();
         }
 
         public bool Open(InteractionController interaction)
         {
-            if (!isActiveAndEnabled || interaction == null || session == null || !session.isActiveAndEnabled) return false;
-            if (session.Window != null && !session.Window.TerminalReady) return false;
+            if (IsOpen || !isActiveAndEnabled || interaction == null || session == null || !session.isActiveAndEnabled
+                || session.Window == null || !session.Window.TerminalReady) return false;
             visitor = interaction;
-            feedback = "";
             panel.SetActive(true);
-            ShowTab(false);
+            Canvas.willRenderCanvases += Fit;
+            Fit();
+            OpenPage(Page.Reception);
+            WorkshopAudio.Play(WorkshopSound.UiClick, .15f);
             return true;
         }
 
-        void ShowTab(bool equipment)
+        void OpenPage(Page next, bool drive = false)
         {
-            showingEquipment = equipment;
+            page = next;
             feedback = "";
-            ordersTab.image.color = equipment ? Dark : new Color(.19f, .36f, .40f);
-            equipmentTab.image.color = equipment ? new Color(.19f, .36f, .40f) : Dark;
+            showDrive = session.SupportsSpareDrive && (drive || next == Page.Shop && session.HasSolderingStation);
+            if (next == Page.Mail && session.Arrival != null) session.Arrival.MarkMiraLetterRead();
             Refresh();
-            EventSystem.current?.SetSelectedGameObject((equipment ? equipmentTab : ordersTab).gameObject);
+            EventSystem.current?.SetSelectedGameObject(tabs[(int)page].gameObject);
         }
 
-        void Buy()
+        void CallVisitor()
         {
-            if (!IsOpen || !showingEquipment) return;
-            session.TryBuySolderingStation(out feedback);
+            // TrySend is also the physical dispatch command. A stale click may never dispatch a repair.
+            if (!IsOpen || page != Page.Reception || !session.Window.CanCallVisitor) return;
+            if (session.Window.TrySend(out feedback)) Close();
+            else Refresh();
+        }
+
+        void ChooseProduct(bool drive)
+        {
+            showDrive = drive;
+            feedback = "";
+            Refresh();
+        }
+
+        void Purchase(bool deferred)
+        {
+            if (!IsOpen || page != Page.Shop) return;
+            bool success = showDrive ? session.TryOrderSpareDrive(deferred, out feedback)
+                : session.TryBuySolderingStation(out feedback);
+            if (success) feedback = "";
             Refresh();
         }
 
         void Refresh()
         {
-            float scale = Mathf.Clamp(Mathf.Min((screen.rect.width - 32f) / frame.rect.width,
-                (screen.rect.height - 32f) / frame.rect.height), .3f, 1f);
-            frame.localScale = Vector3.one * scale;
             var window = session.Window;
-            bool owned = session.HasSolderingStation;
-            bool ordered = session.SolderingStationOrdered;
-            int missing = Mathf.Max(0, WorkshopSession.SolderingStationPrice - session.Balance);
-            balanceLabel.text = $"БАЛАНС  {session.Balance} ед.";
-            equipmentTabLabel.text = session.EquipmentOfferPending ? "Оборудование  •" : "Оборудование";
-            buyButton.gameObject.SetActive(showingEquipment);
-            if (showingEquipment)
+            shownPhase = window.Phase;
+            callAvailable = window.CanCallVisitor;
+            balance.text = $"БАЛАНС     {session.Balance} ед.";
+            Highlight(tabs, (int)page);
+            equipmentTabLabel.text = session.EquipmentOfferPending ? "Магазин  •" : "Магазин";
+            mailTabLabel.text = session.Arrival != null && !session.Arrival.Progress.messageRead ? "Почта  •" : "Почта";
+            bool shop = page == Page.Shop;
+            bool items = shop && session.SupportsSpareDrive;
+            foreach (var button in products) button.gameObject.SetActive(items);
+            if (items) Highlight(products, showDrive ? 0 : 1);
+            buyButton.gameObject.SetActive(shop);
+            deferredButton.gameObject.SetActive(shop && showDrive && session.RequiresSpareDrive);
+            callButton.gameObject.SetActive(page == Page.Reception);
+            inventoryLink.gameObject.SetActive(page == Page.Inventory && session.SupportsSpareDrive);
+            mailLink.gameObject.SetActive(page == Page.Mail && Current?.OrderId == "A-001");
+            sideNote.enabled = false;
+            status.text = "";
+            category.enabled = !items;
+            if (shop && !items) category.text = "Магазин     /     Оборудование";
+            switch (page)
             {
-                description.text = "<b>ПАЯЛЬНАЯ СТАНЦИЯ</b>\n\nВосстанавливает повреждённые контакты."
-                    + (owned ? "\n\n<b>Установлена на верстаке</b>"
-                        : ordered ? "\n\n<b>Посылка оплачена</b>"
-                        : $"\n\nСтоимость  <b>{WorkshopSession.SolderingStationPrice} ед.</b>"
-                          + (missing > 0 ? $"\nНе хватает  {missing} ед." : $"\nПосле покупки останется  <b>{session.Balance - WorkshopSession.SolderingStationPrice} ед.</b>"));
-                buyButton.interactable = session.IsProgressReady && !owned && !ordered && missing == 0;
-                buyLabel.text = owned ? "Установлена" : ordered ? "Оплачено" : missing > 0 ? $"Нужно ещё {missing} ед." : "Заказать · 180 ед.";
-                status.text = feedback.Length > 0 ? feedback : !session.IsProgressReady ? session.SaveStatus
-                    : owned ? "" : ordered ? window.ParcelStatus
-                    : "";
-                projection.Show(installedStation.transform);
-                projectionLabel.text = "";
+                case Page.Reception: Reception(); break;
+                case Page.Mail: Mail(); break;
+                case Page.Inventory: Inventory(); break;
+                case Page.Shop:
+                    if (showDrive) DriveOffer();
+                    else StationOffer();
+                    break;
+                case Page.Accounts: Accounts(); break;
+            }
+            if (!string.IsNullOrEmpty(feedback)) status.text = feedback;
+            else if (session.ParcelPending)
+            {
+                // Keep the next customer visible while a delivery owns the belt.
+                string queue = page == Page.Reception && session.ActiveOrder != null && session.WaitingOrder != null
+                    ? $"\nВ очереди   /   {session.WaitingOrder.ClientName}" : "";
+                status.text = window.ParcelStatus + queue;
+            }
+            else if (!session.IsProgressReady) status.text = session.SaveStatus;
+        }
+
+        OrderDefinition Current => session.ActiveOrder ?? session.OfferedOrder;
+
+        void Reception()
+        {
+            bool active = session.ActiveOrder != null;
+            bool occupied = bench != null && bench.HasRobot;
+            string belt = shownPhase switch
+            {
+                ServiceWindowPhase.Arriving => "прибытие",
+                ServiceWindowPhase.Departing => "выдача",
+                ServiceWindowPhase.ParcelArriving => "доставка",
+                ServiceWindowPhase.ParcelReady => "коробка",
+                _ => session.VisitorRobot != null || active && !occupied ? "занята" : "свободна"
+            };
+            string attendant = session.Companion != null ? "Борис" : "Мастер";
+            category.text = $"Приём открыт  /  {attendant}   •   Лента {belt}   •   Верстак " + (occupied ? "занят" : "свободен");
+            var order = Current;
+            callButton.interactable = callAvailable && order != null;
+            if (order == null)
+            {
+                heading.text = "Нет обращений";
+                description.text = "";
+                ShowNote("C-07");
+                return;
+            }
+            int reward = active ? session.ActiveOrderReward : order.Reward;
+            heading.text = $"{order.ClientName}     /     {reward} ед.";
+            string equipment = order.RequiresCleaning ? "Щётка и отвёртка"
+                : order.RequiresSolderingStation ? "Паяльная станция и отвёртка" : "Стенд и отвёртка";
+            description.text = order.Symptom + "\n\n" + order.PersonalRemark + "\n\n<b>" + equipment + "</b>\n"
+                + order.RequirementsFor(session.SupportsSpareDrive);
+            Preview(order.RobotPrefab.transform);
+            if (active)
+                status.text = session.WaitingOrder != null ? $"В очереди   /   {session.WaitingOrder.ClientName}. Вызов после выдачи."
+                    : "Заказ принят. Следующий вызов доступен после выдачи.";
+            else if (shownPhase == ServiceWindowPhase.Arriving) status.text = "Клиент в пути. Дождитесь остановки ленты.";
+            else if (session.VisitorRobot != null) status.text = "Клиент у окна. Откройте карточку на корпусе.";
+            else if (callAvailable) status.text = "После прибытия можно принять заказ по карточке у окна.";
+        }
+
+        void Mail()
+        {
+            category.text = "Входящие     /     Склад у причала";
+            heading.text = "Мира";
+            description.text = FirstArrival.MiraLetter;
+            if (Current?.OrderId != "A-001" &&
+                (session.MiraServiced || System.Array.IndexOf(session.CompletedOrderIds, "A-001") >= 0))
+            {
+                ShowNote("<b>Всё работает!</b>\n\nХоть сейчас на смену.\nСпасибо за помощь!"
+                    + (session.MiraStickerKept ? "\n\nP. S. Кораблик\nтоже держится!" : ""));
+                status.text = "Обслуживание завершено.";
             }
             else
             {
-                OrderDefinition order = session.ActiveOrder ?? (window.Robot != null ? window.DisplayedOrder : null);
-                var brief = new StringBuilder();
-                if (window.Phase == ServiceWindowPhase.Arriving) brief.Append("<b>ЛЕНТА В ДВИЖЕНИИ</b>\n\nДождитесь остановки.");
-                else if (order == null && session.IsIntroductionPending)
-                    brief.Append("<b>ПРИЁМ ЗАКРЫТ</b>\n\nБорис не отвечает.\nМира со склада ждёт открытия мастерской.");
-                else if (order == null) brief.Append("<b>ОКНО СВОБОДНО</b>");
-                else if (session.IsIntroductionPending)
-                {
-                    brief.Append(window.HasHeardRequest ? order.Symptom : "Карточка Бориса доступна у окна.");
-                }
-                else
-                {
-                    brief.Append($"<b>{order.ClientName.ToUpperInvariant()}  /  {order.Reward} ед.</b>\n");
-                    if (session.ActiveOrder != null || window.HasHeardRequest)
-                        brief.Append($"\n{order.Symptom}");
-                    else brief.Append("\nОткройте карточку у окна.");
-                }
-                description.text = brief.ToString();
-                status.text = !session.IsProgressReady ? session.SaveStatus : ordered ? window.ParcelStatus
-                    : "";
-                projection.Show(order != null ? order.RobotPrefab.transform : null);
-                projectionLabel.text = "";
+                Preview(FindMira());
+                status.text = session.ActiveOrder?.OrderId == "A-001" ? "Обращение в работе." : "Заявка на обслуживание.";
             }
         }
 
-        Button AddTab(RectTransform parent, string name, string caption, float x, bool equipment)
+        Transform FindMira()
         {
-            var tab = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button)).GetComponent<Button>();
-            tab.transform.SetParent(parent, false);
-            Place((RectTransform)tab.transform, new Vector2(x, -56), new Vector2(360, 40));
-            tab.targetGraphic = tab.GetComponent<Image>();
-            AddLabel((RectTransform)tab.transform, name + " label", caption, Vector2.zero, new Vector2(350, 40), 20, Color.white);
-            tab.onClick.AddListener(() => ShowTab(equipment));
-            return tab;
+            foreach (var order in session.Orders)
+                if (order != null && order.OrderId == "A-001") return order.RobotPrefab.transform;
+            return null;
         }
 
-        Text AddLabel(RectTransform parent, string name, string caption, Vector2 position, Vector2 size, int fontSize, Color color)
+        void Inventory()
         {
-            var label = new GameObject(name, typeof(RectTransform), typeof(Text)).GetComponent<Text>();
-            label.transform.SetParent(parent, false);
-            Place(label.rectTransform, position, size);
-            label.font = description.font;
-            label.text = caption;
-            label.fontSize = fontSize;
-            label.alignment = TextAnchor.MiddleCenter;
-            label.raycastTarget = false;
-            label.color = color;
-            return label;
+            category.text = "Склад     /     Исправные детали";
+            if (!session.SupportsSpareDrive)
+            {
+                heading.text = "Паяльная станция";
+                description.text = session.HasSolderingStation ? "1 шт.   /   Установлена на верстаке."
+                    : session.SolderingStationOrdered ? "В пути." : "0 шт.   /   Доступна в магазине.";
+                Preview(installedStation.transform);
+                return;
+            }
+            heading.text = "Привод ПР-2";
+            var robot = session.RequiresSpareDrive ? session.ActiveRobot : null;
+            var replacement = robot != null ? robot.InstalledDrive : null;
+            bool installed = replacement != null && !replacement.WasInitiallyInstalled;
+            var tested = robot != null ? robot.ActiveDriveStand?.Part : null;
+            string location = installed ? "В корпусе клиента" : tested != null && !tested.WasInitiallyInstalled ? "На стенде"
+                : session.SpareDriveOnBench ? "На верстаке" : "Ящик А-02   /   Справа под верстаком";
+            description.text = session.SpareDriveDelivered ? $"<b>1 шт.</b>     /     Исправен\n{location}"
+                : "Ящик А-02     /     <b>0 шт.</b>\n" + (session.SpareDriveOrdered ? "Ожидается поставка." : "Сменного привода нет.");
+            if (robot != null && robot.DriveFaultFound)
+                description.text += "\n\nИсходный привод   /   Заедает на стенде.\nВ запас не входит.";
+            Preview(driveModel);
         }
 
-        static void Place(RectTransform rect, Vector2 position, Vector2 size)
+        void DriveOffer()
         {
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, 1);
-            rect.anchoredPosition = position;
-            rect.sizeDelta = size;
+            const int cash = WorkshopSession.SpareDrivePrice, later = WorkshopSession.DeferredDrivePrice;
+            heading.text = "Привод ПР-2";
+            description.text = "Сменный модуль для плеча Боба.\nКрепление на два винта.\n\n";
+            buyButton.interactable = session.CanOrderSpareDrive(false, out string reason);
+            deferredButton.interactable = session.CanOrderSpareDrive(true, out string deferredReason);
+            buyLabel.text = $"Оплатить сейчас  ·  {cash} ед.";
+            if (session.SpareDriveDelivered) description.text += "Деталь получена. Место указано на складе.";
+            else if (session.SpareDriveOrdered) description.text += session.PaymentDue > 0
+                ? $"Заказано под ремонт. При выдаче удержим {session.PaymentDue} ед." : "Оплачено. Повторного списания не будет.";
+            else
+            {
+                if (session.RequiresSpareDrive)
+                    description.text += $"С вычетом при выдаче   /   {later} ед.\nК получению   <b>{session.ActiveOrderReward - later} ед.</b> из {session.ActiveOrderReward} ед.";
+                else description.text += "Можно купить заранее для ящика А-02.";
+                if (!buyButton.interactable) status.text = deferredButton.interactable
+                    ? "На покупку сразу средств не хватает. Можно вычесть стоимость из оплаты заказа." : reason;
+                else if (!deferredButton.interactable && session.RequiresSpareDrive) status.text = deferredReason;
+            }
+            Preview(driveModel);
+        }
+
+        void StationOffer()
+        {
+            bool owned = session.HasSolderingStation;
+            bool ordered = session.SolderingStationOrdered;
+            const int price = WorkshopSession.SolderingStationPrice;
+            int missing = Mathf.Max(0, price - session.Balance);
+            heading.text = "Паяльная станция";
+            description.text = "Для ремонта повреждённых контактов.\nУстанавливается справа на верстаке.\n\n"
+                + (owned ? "Станция уже установлена." : ordered ? "Посылка оплачена."
+                    : $"Стоимость   <b>{price} ед.</b>\n" + (missing > 0 ? $"Не хватает {missing} ед."
+                    : $"После покупки останется   <b>{session.Balance - price} ед.</b>"));
+            buyButton.interactable = session.IsProgressReady && !owned && !session.ParcelPending && missing == 0;
+            buyLabel.text = owned ? "Установлена" : ordered ? "Оплачено" : $"Заказать  ·  {price} ед.";
+            Preview(installedStation.transform);
+        }
+
+        void Accounts()
+        {
+            category.text = "Финансы     /     Мастерская";
+            heading.text = $"Оплачено заказов     {session.CompletedOrders}";
+            description.text = $"Получено за работу     <b>{session.GrossIncome} ед.</b>\n\nЗапчасти     {session.PartsCost} ед.\nОборудование     {session.EquipmentCost} ед.";
+            long profit = session.GrossIncome - session.EquipmentCost - session.PartsCost;
+            ShowNote($"ПРИБЫЛЬ\n\n<size=36><b>{profit} ед.</b></size>");
+            if (session.ActiveOrder != null)
+                description.text += $"\n\n<b>{session.ActiveOrder.ClientName}</b>   /   {session.ActiveOrderReward} ед.\n"
+                    + $"Удержание   {session.PaymentDue} ед.     •     К получению   {session.NetReward} ед.";
+            else if (session.Companion != null) status.text = "Борис   /   Внутренняя работа без оплаты.";
         }
 
         void Close()
         {
             if (visitor != null) visitor.CloseEquipmentShop();
+            Hide();
         }
 
         public void Hide()
         {
+            Canvas.willRenderCanvases -= Fit;
             visitor = null;
             projection?.Hide();
             if (panel != null) panel.SetActive(false);

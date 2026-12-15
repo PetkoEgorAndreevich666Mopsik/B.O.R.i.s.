@@ -41,7 +41,8 @@ public static class EquipmentTestFlow
         while (window.Phase != ServiceWindowPhase.ParcelReady && Time.realtimeSinceStartup < deadline)
             yield return null;
         Assert.That(window.Phase, Is.EqualTo(ServiceWindowPhase.ParcelReady));
-        Assert.That(window.Robot, Is.Null);
+        Assert.That(window.Robot, Is.SameAs(session.ActiveRobot));
+        Assert.That(session.VisitorRobot, Is.Null);
         var parcel = GameObject.Find("SolderingStationParcel").GetComponent<Collider>();
         Assert.That(window.TryTakeParcel(parcel), Is.True);
         window.CancelParcel();

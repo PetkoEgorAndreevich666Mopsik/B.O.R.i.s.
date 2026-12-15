@@ -36,6 +36,13 @@ namespace BORis
             workbench.PositionRobot(reception);
         }
 
+        internal void RestoreReturn()
+        {
+            IsAtDelivery = true;
+            previousPlace = deliveryZone.transform;
+            workbench.PositionRobot(previousPlace);
+        }
+
         public bool TryPickUp(out string reason)
         {
             reason = "";
@@ -49,11 +56,13 @@ namespace BORis
                 reason = "Дождитесь окончания отправки";
                 return false;
             }
-            if (session != null && session.IsBorisWalking)
+            if (session != null && session.Window != null && session.Window.HasParcel)
+                reason = session.Window.ParcelStatus;
+            else if (session != null && session.IsBorisWalking)
                 reason = "Борис сам идёт к стойке";
             else if (!isActiveAndEnabled || Robot == null || !Robot.isActiveAndEnabled || workbench.IsOccupied || IsCarrying)
                 reason = "Робот недоступен для переноса";
-            else if (!(session != null && session.IsIntroductionPending
+            else if (!(Robot.IsMira || session != null && session.IsIntroductionPending
                 ? Robot.CanTransport(out reason) : Robot.CanRunTest(out reason))) return false;
             if (reason.Length > 0) return false;
             previousPlace = workbench.RobotOnTable ? null : IsAtDelivery ? deliveryZone.transform : reception;

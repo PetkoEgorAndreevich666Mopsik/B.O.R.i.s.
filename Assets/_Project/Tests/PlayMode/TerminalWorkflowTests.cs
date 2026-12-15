@@ -1,0 +1,218 @@
+using System.Collections;
+using System.Reflection;
+using BORis;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+public sealed class TerminalWorkflowTests
+{
+    readonly InputTestFixture input = new();
+    WorkshopSession session;
+    InteractionController interaction;
+    Mouse mouse;
+
+    [SetUp]
+    public void SetUp()
+    {
+        input.Setup();
+        mouse = InputSystem.AddDevice<Mouse>();
+        InputSystem.AddDevice<Keyboard>();
+    }
+
+    [UnityTearDown]
+    public IEnumerator TearDown()
+    {
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        input.TearDown();
+    }
+
+    IEnumerator OpenTerminal(WorkshopProgress saved = null)
+    {
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        if (saved != null) Assert.That(store.TryReset(saved, out string reason), Is.True, reason);
+        yield return SceneManager.LoadSceneAsync("CoastalWorkshop");
+        yield return null;
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        interaction = player.GetComponent<InteractionController>();
+        var controller = player.GetComponent<CharacterController>();
+        controller.enabled = false;
+        player.transform.position = new Vector3(-2.85f, .03f, -3.51f);
+        controller.enabled = true;
+        var terminal = GameObject.Find("TerminalHousing").GetComponent<Collider>();
+        Vector3 look = terminal.bounds.center - player.View.transform.position;
+        player.transform.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(look, Vector3.up));
+        typeof(PlayerController).GetField("pitch", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(player, -Mathf.Asin(look.normalized.y) * Mathf.Rad2Deg);
+        Physics.SyncTransforms();
+        yield return null;
+        yield return null;
+        yield return WorkshopTestInput.Interact(.1f);
+        Assert.That(interaction.IsAtEquipmentShop, Is.True);
+        Assert.That(GameObject.Find("Terminal model projection").GetComponent<RawImage>().enabled, Is.True);
+        Assert.That(GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>(), Is.Not.Empty);
+    }
+
+    static Button ButtonNamed(string name) => GameObject.Find(name).GetComponent<Button>();
+    static string Read(string name) => GameObject.Find(name).GetComponent<Text>().text;
+
+    IEnumerator Pointer(Vector2 point, bool held)
+    {
+        InputSystem.QueueStateEvent(mouse, new MouseState
+        {
+            position = point, delta = point - mouse.position.ReadValue(), buttons = (ushort)(held ? 1 : 0)
+        });
+        yield return null;
+        yield return null;
+    }
+
+    IEnumerator Click(string name)
+    {
+        var button = ButtonNamed(name);
+        Assert.That(button.interactable, Is.True, name);
+        var point = RectTransformUtility.WorldToScreenPoint(null, button.transform.position);
+        yield return Pointer(point, false);
+        yield return Pointer(point, true);
+        yield return Pointer(point, false);
+    }
+
+    [UnityTest]
+    public IEnumerator LetterOpensSameRequestAndCallingDoesNotAcceptIt()
+    {
+        yield return OpenTerminal(new WorkshopProgress { version = 2, nextOrder = "A-001", hasSolderingStation = true });
+        Assert.That(Read("Terminal title"), Does.Contain("Мира").And.Contain("100"));
+        Assert.That(Read("EquipmentDescription"), Does.Contain("наклейку"));
+        yield return Click("MailTab");
+        Assert.That(Read("EquipmentDescription"), Does.Contain("Борису привет"));
+        Assert.That(session.Arrival.Progress.messageRead, Is.True);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryLoad(out var progress, out string reason), Is.True, reason);
+        Assert.That(progress.arrival.messageRead, Is.True);
+        yield return Click("OpenRequestButton");
+        Assert.That(session.Window.CanCallVisitor, Is.True);
+        Assert.That(session.VisitorRobot, Is.Null);
+        yield return Click("CallVisitorButton");
+        Assert.That(interaction.IsAtEquipmentShop, Is.False);
+        Assert.That(session.ActiveOrder, Is.Null);
+        Assert.That(session.Window.CanCallVisitor, Is.False);
+        yield return new WaitUntil(() => session.Window.CardAvailable, System.TimeSpan.FromSeconds(12),
+            () => Assert.Fail("Client never arrived"));
+        Assert.That(session.Window.DisplayedOrder.OrderId, Is.EqualTo("A-001"));
+        Assert.That(session.ActiveOrder, Is.Null);
+    }
+
+    [UnityTest]
+    public IEnumerator StockLinksToDriveAndShowsOneDeductionBeforeDelivery()
+    {
+        yield return OpenTerminal(new WorkshopProgress
+        {
+            version = 2, nextOrder = "B-001", activeOrder = "B-001", activeReward = 120,
+            activeInstance = System.Guid.NewGuid().ToString("N"), hasSolderingStation = true
+        });
+        Assert.That(ButtonNamed("CallVisitorButton").interactable, Is.False);
+        yield return Click("InventoryTab");
+        Assert.That(Read("EquipmentDescription"), Does.Contain("0 шт."));
+        yield return Click("ViewDriveButton");
+        Assert.That(Read("Terminal title"), Does.Contain("ПР-2"));
+        Assert.That(ButtonNamed("DriveProduct").image.color, Is.EqualTo(ButtonNamed("EquipmentTab").image.color));
+        Assert.That(Read("EquipmentDescription"), Does.Contain("75"));
+        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
+        var turntable = GameObject.Find("Projection turntable").transform;
+        var before = turntable.localRotation;
+        var preview = GameObject.Find("Terminal model projection");
+        Assert.That(GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>(), Is.Not.Empty);
+        Vector2 centre = RectTransformUtility.WorldToScreenPoint(null, preview.transform.position);
+        yield return Pointer(centre, true);
+        yield return Pointer(centre + Vector2.right * 35f, true);
+        yield return Pointer(centre + Vector2.right * 45f, false);
+        Assert.That(Quaternion.Angle(turntable.localRotation, before), Is.GreaterThan(1f));
+        yield return Click("DeferredDriveButton");
+        Assert.That(session.PaymentDue, Is.EqualTo(45));
+        Assert.That(session.Balance, Is.Zero);
+        Assert.That(ButtonNamed("DeferredDriveButton").interactable, Is.False);
+        Assert.That(Read("EquipmentStatus"), Is.EqualTo(session.Window.ParcelStatus));
+        yield return Click("AccountsTab");
+        Assert.That(Read("EquipmentDescription"), Does.Contain("45").And.Contain("75"));
+        yield return Click("OrdersTab");
+        Assert.That(ButtonNamed("CallVisitorButton").interactable, Is.False);
+        yield return Click("CloseEquipmentButton");
+        Assert.That(interaction.IsAtEquipmentShop, Is.False);
+        Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("B-001"));
+    }
+
+    [UnityTest]
+    public IEnumerator LegacyCompletionShowsThanksWithoutGuessingStickerCondition()
+    {
+        yield return OpenTerminal(new WorkshopProgress
+        {
+            version = 2, nextOrder = "B-001", completedOrders = 1, completedOrderIds = new[] { "A-001" },
+            hasSolderingStation = true, balance = 100
+        });
+        yield return Click("MailTab");
+        Assert.That(Read("Account summary"), Does.Contain("Спасибо").And.Not.Contain("Кораблик"));
+        Assert.That(session.MiraServiced, Is.False);
+        Assert.That(GameObject.Find("OpenRequestButton"), Is.Null);
+    }
+
+    [UnityTest]
+    public IEnumerator PrepaidStockBeforeCallingBlocksVisitorsUntilOneParcelIsUnpacked()
+    {
+        yield return OpenTerminal(new WorkshopProgress
+        {
+            version = 2, nextOrder = "B-001", completedOrders = 1, completedOrderIds = new[] { "A-001" },
+            hasSolderingStation = true, balance = 100, miraServiced = true, miraStickerKept = true
+        });
+        yield return Click("MailTab");
+        Assert.That(Read("Account summary"), Does.Contain("Кораблик"));
+        Assert.That(GameObject.Find("OpenRequestButton"), Is.Null, "A thank-you must not call the next visitor.");
+        yield return Click("InventoryTab");
+        yield return Click("ViewDriveButton");
+        Assert.That(GameObject.Find("DeferredDriveButton"), Is.Null);
+        yield return Click("BuyStationButton");
+        Assert.That(session.SpareDriveOrdered, Is.True);
+        Assert.That(session.Balance, Is.EqualTo(65));
+        Assert.That(session.TryPrepareVisitor(out _), Is.False);
+        Assert.That(session.Window.TrySend(out _), Is.False);
+        yield return Click("CloseEquipmentButton");
+        yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
+            () => Assert.Fail("The prepaid parcel did not arrive"));
+
+        yield return OpenTerminal();
+        Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.ParcelReady));
+        Assert.That(ButtonNamed("CallVisitorButton").interactable, Is.False);
+        Assert.That(session.TryPrepareVisitor(out _), Is.False);
+        Assert.That(session.Window.TrySend(out _), Is.False);
+        Assert.That(session.VisitorRobot, Is.Null);
+        Assert.That(session.Balance, Is.EqualTo(65));
+        yield return Click("CloseEquipmentButton");
+        var box = GameObject.Find("SpareDriveParcel").GetComponent<Collider>();
+        Assert.That(session.Window.TryOpenDriveParcel(box, out string reason), Is.True, reason);
+        Assert.That(session.Window.TryOpenDriveParcel(box, out _), Is.False);
+        yield return OpenTerminal();
+        Assert.That(session.Balance, Is.EqualTo(65));
+        Assert.That(session.PartsCost, Is.EqualTo(35));
+        Assert.That(session.PaymentDue, Is.Zero);
+        Assert.That(session.ParcelPending || session.ParcelAtWindow || session.SpareDriveOnBench, Is.False);
+        Assert.That(GameObject.Find("SpareDriveParcel"), Is.Null);
+        yield return Click("InventoryTab");
+        Assert.That(Read("EquipmentDescription"), Does.Contain("1 шт.").And.Contain("02"));
+        yield return Click("ViewDriveButton");
+        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
+        yield return Click("OrdersTab");
+        yield return Click("CallVisitorButton");
+        yield return new WaitUntil(() => session.Window.CardAvailable, System.TimeSpan.FromSeconds(12),
+            () => Assert.Fail("Bob never arrived"));
+        Assert.That(session.Window.Talk(out reason), Is.True, reason);
+        Assert.That(session.Window.TryAcceptCard(out reason), Is.True, reason);
+        Assert.That(session.RequiresSpareDrive && session.SpareDriveDelivered, Is.True);
+        Assert.That(session.TryOrderSpareDrive(true, out _), Is.False);
+        Assert.That(session.NetReward, Is.EqualTo(120));
+        Assert.That(session.Balance, Is.EqualTo(65));
+    }
+}
