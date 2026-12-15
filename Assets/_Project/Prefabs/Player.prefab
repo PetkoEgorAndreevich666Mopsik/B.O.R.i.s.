@@ -3306,7 +3306,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: BORis.Runtime::BORis.ContextHintView
   label: {fileID: 5864398555939915370}
   progress: {fileID: 5463985112196948567}
-  avoid: {fileID: 3753198362950605563}
 --- !u!1 &5978226441382166093
 GameObject:
   m_ObjectHideFlags: 0

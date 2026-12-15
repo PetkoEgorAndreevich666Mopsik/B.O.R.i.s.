@@ -14,6 +14,21 @@ namespace BORis
                 : drive.WasInitiallyInstalled ? IntroductionDrive.Original : IntroductionDrive.Replacement;
             state.disconnected = !connector.IsConnected;
             state.powerObserved = PowerObserved;
+            state.probe = LastProbe;
+            state.jointInspected = JointFaultFound;
+            foreach (var part in drives)
+            {
+                if (part.WasInitiallyInstalled)
+                {
+                    state.originalTest = part.StandResult;
+                    state.originalInspected = part == InspectedDrive;
+                }
+                else
+                {
+                    state.replacementTest = part.StandResult;
+                    state.replacementInspected = part == InspectedDrive;
+                }
+            }
             state.soldered = solderJoint.IsRepaired;
             state.tested = TestResult == RobotTestResult.Passed;
             state.spoken = state.tested && HasSpoken;
@@ -46,6 +61,9 @@ namespace BORis
             }
             foreach (var part in drives)
             {
+                part.StandResult = part.WasInitiallyInstalled ? state.originalTest : state.replacementTest;
+                if (part.WasInitiallyInstalled ? state.originalInspected : state.replacementInspected)
+                    InspectedDrive = part;
                 bool installed = state.drive == (part.WasInitiallyInstalled
                     ? IntroductionDrive.Original : IntroductionDrive.Replacement);
                 if (part.IsInstalled != installed) part.Place(installed, false);
@@ -62,6 +80,8 @@ namespace BORis
             }
             connector.SetConnected(!state.disconnected);
             PowerObserved = state.powerObserved || HasDrivePower;
+            LastProbe = state.probe;
+            JointFaultFound = state.jointInspected;
             if (state.soldered)
             {
                 solderJoint.ApplyStroke(0f, 1f);

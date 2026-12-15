@@ -32,21 +32,65 @@ namespace BORis
         Transform feedbackTarget;
         RobotRepair previousRobot;
         UnityEngine.UI.Text diagnosisHelpLabel;
+        RobotRepair.AdviceStage adviceContext;
+        int displayedProbes;
         int diagnosisHelpLevel;
         bool showDiagnosis;
         bool introducedCamera, taughtScrew;
         float cameraHintUntil;
-        Transform suggestedTarget;
-        float progressAt, previousCleaning;
         public bool IsHelpOpen => showHelp;
+        public bool IsJournalOpen { get; private set; }
+        public string CurrentGoal { get; private set; } = "";
+        internal bool BlocksWorkbench => IsJournalOpen ||
+            checklist != null && UnityEngine.InputSystem.Keyboard.current?.tabKey.wasPressedThisFrame == true;
 
         void Awake()
         {
-            if (diagnosisButton != null) diagnosisButton.onClick.AddListener(ToggleDiagnosis);
-            if (diagnosisHelpButton != null) diagnosisHelpButton.onClick.AddListener(RevealDiagnosisHelp);
-            if (diagnosisHelpButton != null) diagnosisHelpLabel = diagnosisHelpButton.GetComponentInChildren<UnityEngine.UI.Text>();
+            if (checklist != null) checklist.Configure();
+            if (diagnosisButton != null)
+            {
+                diagnosisButton.onClick.AddListener(ToggleDiagnosis);
+                var label = diagnosisButton.GetComponentInChildren<UnityEngine.UI.Text>(true);
+                if (label != null) label.text = "H  ·  Наблюдения и совет";
+            }
+            if (diagnosisHelpButton != null)
+            {
+                diagnosisHelpButton.onClick.AddListener(RevealDiagnosisHelp);
+                diagnosisHelpLabel = diagnosisHelpButton.GetComponentInChildren<UnityEngine.UI.Text>(true);
+            }
             if (closeDiagnosisButton != null) closeDiagnosisButton.onClick.AddListener(CloseDiagnosisPanel);
             if (toolsPanel != null) toolsGroup = toolsPanel.GetComponent<CanvasGroup>();
+            if (cameraHints != null)
+            {
+                cameraHints.rectTransform.anchoredPosition = new Vector2(-18f, 8f);
+                cameraHints.rectTransform.sizeDelta = new Vector2(370f, 40f);
+            }
+            StyleDiagnosis();
+        }
+
+        void StyleDiagnosis()
+        {
+            if (diagnosisPanel == null || diagnosisText == null) return;
+            var panel = (RectTransform)diagnosisPanel.transform;
+            panel.anchoredPosition = new Vector2(-24f, -66f);
+            if (panel.TryGetComponent<UnityEngine.UI.Image>(out var paper))
+                paper.color = new Color(.04f, .12f, .13f, .97f);
+            diagnosisText.color = new Color(1f, .96f, .84f);
+            diagnosisText.fontSize = 17;
+            diagnosisText.fontStyle = FontStyle.Bold;
+            diagnosisText.supportRichText = true;
+            if (closeDiagnosisButton != null)
+            {
+                var close = closeDiagnosisButton.GetComponentInChildren<UnityEngine.UI.Text>(true);
+                if (close != null) close.color = diagnosisText.color;
+            }
+            if (diagnosisHelpButton == null || diagnosisHelpLabel == null) return;
+            var button = (RectTransform)diagnosisHelpButton.transform;
+            button.sizeDelta = new Vector2(164f, 32f);
+            if (diagnosisHelpButton.image != null) diagnosisHelpButton.image.color = new Color(1f, .72f, .32f);
+            diagnosisHelpLabel.color = new Color(.04f, .09f, .09f);
+            diagnosisHelpLabel.fontSize = 16;
+            diagnosisHelpLabel.fontStyle = FontStyle.Bold;
         }
 
         public void Show(InteractionController interaction)
@@ -58,40 +102,64 @@ namespace BORis
                 previousTest = RobotTestResult.NotTested;
                 noticeUntil = 0f;
                 diagnosisHelpLevel = 0;
-                showHelp = showDiagnosis = false;
-                suggestedTarget = null;
-                progressAt = Time.unscaledTime;
-                cameraHintUntil = Time.unscaledTime + 6f;
+                showHelp = showDiagnosis = IsJournalOpen = false;
+                displayedProbes = robot != null ? robot.CompletedProbes : 0;
+                cameraHintUntil = 0;
+                if (toolsPanel != null)
+                {
+                    // Keep the entire screw tray visible, including its front row.
+                    var dock = (RectTransform)toolsPanel.transform;
+                    bool atLeft = robot != null && robot.IsIntroduction;
+                    dock.anchorMin = dock.anchorMax = new Vector2(atLeft ? 0f : .5f, 0f);
+                    dock.anchoredPosition = new Vector2(atLeft ? dock.rect.width * .5f : 0f, 24f);
+                }
                 if (cleaningProgress != null) cleaningProgress.fillAmount = CleaningAmount(robot);
             }
 
             if (controls != null) controls.gameObject.SetActive(false);
             bool speaking = robot != null && robot.IsIntroduction && !string.IsNullOrEmpty(robot.BorisSubtitle);
-            if (toolsPanel != null) toolsPanel.SetActive(!speaking);
+            bool working = interaction.BusyAtBench;
+            if (working || speaking || robot == null) IsJournalOpen = false;
+            else if (checklist != null && UnityEngine.InputSystem.Keyboard.current?.tabKey.wasPressedThisFrame == true)
+            {
+                IsJournalOpen = !IsJournalOpen;
+                showHelp = showDiagnosis = false;
+                WorkshopAudio.Play(WorkshopSound.UiClick, .12f);
+            }
             if (UnityEngine.InputSystem.Keyboard.current?.f1Key.wasPressedThisFrame == true)
-            { showHelp = !showHelp; showDiagnosis = false; WorkshopAudio.Play(WorkshopSound.Hint, .12f); }
+            { showHelp = !showHelp; showDiagnosis = IsJournalOpen = false; WorkshopAudio.Play(WorkshopSound.Hint, .12f); }
             if (UnityEngine.InputSystem.Keyboard.current?.hKey.wasPressedThisFrame == true) ToggleDiagnosis();
+            if (toolsPanel != null) toolsPanel.SetActive(!speaking && !IsJournalOpen);
             if (helpPanel != null) helpPanel.SetActive(false);
-            if (diagnosisButton != null) diagnosisButton.gameObject.SetActive(false);
+            bool introduction = interaction.Session != null && interaction.Session.IsIntroductionPending && robot != null;
+            if (diagnosisButton != null) diagnosisButton.gameObject.SetActive(introduction && !speaking && !robot.IsTesting);
             if (collapseButton != null) collapseButton.gameObject.SetActive(false);
             OrderDefinition order = interaction.ActiveOrder;
             if (diagnosisPanel != null) diagnosisPanel.SetActive(showDiagnosis);
             if (diagnosisText != null && showDiagnosis)
             {
+                // A solution requested for an earlier step must not expose a new fault.
+                if (introduction && diagnosisHelpLevel > 0 && adviceContext != robot.CurrentAdviceStage)
+                    diagnosisHelpLevel = 0;
                 diagnosisText.text = (robot != null ? robot.Findings : "Нет робота")
-                    + (diagnosisHelpLevel > 0 && robot != null ? "\n\n" + robot.DiagnosisHelp(diagnosisHelpLevel) : "");
+                    + (diagnosisHelpLevel > 0 && robot != null
+                        ? $"\n\n<color=#FFBF63>Совет {diagnosisHelpLevel}/3</color>  {robot.DiagnosisHelp(diagnosisHelpLevel)}" : "");
                 float height = Mathf.Max(40f, diagnosisText.preferredHeight);
                 diagnosisText.rectTransform.sizeDelta = new Vector2(312f, height);
                 if (diagnosisPanel != null) ((RectTransform)diagnosisPanel.transform).sizeDelta = new Vector2(344f, height + 76f);
             }
             if (diagnosisHelpButton != null)
             {
-                diagnosisHelpButton.interactable = diagnosisHelpLevel < 3;
-                if (diagnosisHelpLabel != null) diagnosisHelpLabel.text = "Подсказка";
+                if (diagnosisHelpLabel != null) diagnosisHelpLabel.text = diagnosisHelpLevel switch
+                {
+                    0 => "Что видно?",
+                    1 => "Как проверить?",
+                    2 => "Решение",
+                    _ => "Вернуться"
+                };
             }
             bool cleaning = order != null && order.RequiresCleaning;
             bool clean = !cleaning || robot != null && robot.CheckCleaning(out _);
-            bool introduction = interaction.Session != null && interaction.Session.IsIntroductionPending && robot != null;
             if (introduction && !introducedCamera)
             {
                 introducedCamera = true;
@@ -102,35 +170,37 @@ namespace BORis
 
             if (symptom != null) symptom.gameObject.SetActive(false);
             if (questPanel != null) questPanel.SetActive(checklist == null && cleaning && !introduction);
-            if (robot != null && robot.TestResult == RobotTestResult.Faulty && previousTest != RobotTestResult.Faulty)
+            if (robot != null && (robot.TestResult == RobotTestResult.Faulty && previousTest != RobotTestResult.Faulty
+                || displayedProbes != robot.CompletedProbes))
                 noticeUntil = Time.unscaledTime + 2.8f;
+            displayedProbes = robot != null ? robot.CompletedProbes : 0;
+            if (robot != null && robot.IsTesting) noticeUntil = 0;
             previousTest = robot != null ? robot.TestResult : RobotTestResult.NotTested;
             if (repairNotice != null)
             {
-                repairNotice.gameObject.SetActive(robot != null && (checklist == null && robot.IsTesting
-                    || Time.unscaledTime < noticeUntil && robot.TestResult == RobotTestResult.Faulty));
-                repairNotice.text = robot != null && robot.IsTesting ? "Проверка…" : "Рука не прошла тест";
+                repairNotice.gameObject.SetActive(checklist == null && !showDiagnosis && robot != null && (robot.IsTesting
+                    || Time.unscaledTime < noticeUntil && (introduction || robot.TestResult == RobotTestResult.Faulty)));
+                repairNotice.text = robot != null && robot.IsTesting ? "Проверка…"
+                    : introduction ? "Проба · " + robot.ProbeReading : "Рука не прошла тест";
                 repairNotice.color = ready ? new Color(.65f, .89f, .8f) : Color.white;
             }
             float cleanliness = CleaningAmount(robot);
-            Transform nextTarget = NextHintTarget(interaction);
-            if (checklist != null) checklist.Present(interaction, nextTarget, speaking);
-            bool manipulating = interaction.HeldPart != null || interaction.HeldLimb != null
-                || interaction.Screwdriver != null && interaction.Screwdriver.IsTurning
-                || interaction.Soldering != null && interaction.Soldering.IsActive
-                || interaction.Welder != null && interaction.Welder.IsActive
-                || interaction.Brush != null && interaction.Brush.IsActive
-                    && interaction.Brush.Target != null && !interaction.Brush.Target.IsClean;
-            if (nextTarget != suggestedTarget || Mathf.Abs(cleanliness - previousCleaning) > .001f
-                || interaction.IsViewMoving || manipulating)
-                progressAt = Time.unscaledTime;
-            suggestedTarget = nextTarget;
-            previousCleaning = cleanliness;
-            bool guide = !speaking && !showDiagnosis && !interaction.IsViewMoving
-                && (showHelp || !manipulating && Time.unscaledTime - progressAt >= 4f);
+            CurrentGoal = robot != null
+                ? RepairChecklistView.GoalFor(robot, order, clean, !IsJournalOpen && !showDiagnosis && Time.unscaledTime < noticeUntil)
+                : "";
+            if (checklist != null)
+            {
+                if (speaking || robot == null) checklist.Hide();
+                else checklist.Present(robot, order, CurrentGoal, IsJournalOpen, clean, cleanliness);
+            }
+            bool guide = showHelp && !speaking && !showDiagnosis && !IsJournalOpen && !interaction.IsViewMoving;
+            Transform nextTarget = guide ? NextHintTarget(interaction) : null;
             if (hintHighlight != null)
             {
                 if (interaction.HeldLimb != null) hintHighlight.Show(interaction.HeldLimb.Seam, interaction.View, 8f);
+                else if (introduction && showDiagnosis && diagnosisHelpLevel == 3
+                    && adviceContext is RobotRepair.AdviceStage.Power or RobotRepair.AdviceStage.Signal)
+                    hintHighlight.Show(robot.SolderJoint.transform, interaction.View, 8f);
                 else if (guide) hintHighlight.Show(nextTarget, interaction.View);
                 else hintHighlight.Hide();
             }
@@ -156,21 +226,17 @@ namespace BORis
                     feedbackTarget = target;
                 }
                 bool feedback = interaction.Feedback.Length > 0 && feedbackTarget == target;
-                bool working = robot != null && robot.IsTesting || interaction.HeldPart != null
-                    || interaction.HeldLimb != null || interaction.Welder != null && interaction.Welder.IsActive
-                    || interaction.Screwdriver != null && interaction.Screwdriver.IsTurning
-                    || interaction.Brush != null && interaction.Brush.IsActive
-                    || interaction.Soldering != null && interaction.Soldering.IsActive;
                 if (feedback && !working && (interaction.Feedback.StartsWith("Сначала") || interaction.Feedback.Contains("недоступ")
                     || interaction.Feedback.StartsWith("Освободите"))) contextText = interaction.Feedback;
                 if (!working && interaction.PointedTestButton && robot != null)
                     contextText = !robot.CanRunTest(out string testReason) ? testReason
-                        : introduction && robot.TestResult == RobotTestResult.Passed ? "ЛКМ · Проверка хода" : "ЛКМ · Проверить руку";
+                        : introduction && robot.TestResult == RobotTestResult.Passed ? "ЛКМ · Проверка хода"
+                        : introduction && !robot.Cover.IsInstalled ? "ЛКМ · Проба руки" : "ЛКМ · Проверить руку";
                 if (!working && interaction.PointedStand != null) contextText = interaction.PointedStand.Status;
                 Transform cleaningTarget = null;
                 if (!introduction && !working && contextText.Length == 0)
                 {
-                    Transform pointed = interaction.PointedScrew != null ? interaction.PointedScrew.transform
+                    Transform pointed = interaction.PointedScrew != null && showHelp ? interaction.PointedScrew.transform
                         : interaction.PointedConnector != null ? interaction.PointedConnector.transform
                         : interaction.PointedPart != null && interaction.PointedPart.IsReleased ? interaction.PointedPart.transform : null;
                     contextText = RepairHintTarget.Describe(robot, pointed, interaction.BrushSelected);
@@ -202,7 +268,7 @@ namespace BORis
                         cleaningTarget = robot.Cover.transform;
                         contextText = "ЛКМ · Снять крышку на опору";
                     }
-                    if (!working && contextText.Length == 0 && !clean)
+                    if (!working && contextText.Length == 0 && !clean && (interaction.BrushSelected || guide))
                     {
                         bool exteriorClean = !System.Array.Exists(robot.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean);
                         contextText = exteriorClean ? robot.Cover.IsInstalled
@@ -222,7 +288,13 @@ namespace BORis
                 Transform solderTarget = null;
                 var joint = interaction.Soldering != null && interaction.Soldering.IsActive
                     ? interaction.Soldering.Target : interaction.PointedJoint;
-                if (joint != null && !joint.IsRepaired && !interaction.BrushSelected && interaction.SolderingAvailable
+                if (joint != null && introduction && !robot.JointFaultFound && !interaction.BrushSelected && !working)
+                {
+                    cleaningTarget = joint.transform;
+                    contextText = !robot.Connector.IsConnected && !SettingsMenu.ToggleHoldEnabled
+                        ? "ЛКМ · Осмотреть, удерживать и вести для пайки" : "ЛКМ · Осмотреть дорожку";
+                }
+                else if (joint != null && !joint.IsRepaired && !interaction.BrushSelected && interaction.SolderingAvailable
                     && (!introduction || !interaction.Session.IntroductionCheckpointPending))
                 {
                     solderTarget = joint.transform;
@@ -260,14 +332,13 @@ namespace BORis
                 }
                 if (context != null)
                 {
-                    if (checklist != null && !working && !feedback && !speaking) contextText = "";
-                    if (speaking) context.Present(robot.BorisSubtitle, interaction.View, immediate: true);
-                    else if (interaction.IsViewMoving || showDiagnosis) context.Hide();
-                    else context.Present(contextText, interaction.View, solderTarget ?? cleaningTarget,
+                    if (speaking) context.Present(robot.BorisSubtitle, immediate: true, bottom: true);
+                    else if (interaction.IsViewMoving || showDiagnosis || IsJournalOpen) context.Hide();
+                    else context.Present(contextText, solderTarget ?? cleaningTarget,
                         solderProgress >= 0f ? solderProgress
                             : interaction.BrushSelected && interaction.Brush.IsActive && interaction.Brush.Target != null
                                 ? interaction.Brush.Target.Cleanliness : -1f,
-                        working || feedback, gap: welding ? 190f : 110f);
+                        working || feedback, atBench: true);
                 }
                 else hint.text = speaking ? robot.BorisSubtitle : contextText;
             }
@@ -284,7 +355,8 @@ namespace BORis
                     }
             if (cameraHints != null)
             {
-                cameraHints.gameObject.SetActive(robot != null && Time.unscaledTime < cameraHintUntil);
+                cameraHints.gameObject.SetActive(robot != null && !IsJournalOpen && !showDiagnosis && !working
+                    && Time.unscaledTime < cameraHintUntil);
                 cameraHints.text = interaction.HeldPart != null
                     ? "ПКМ — вращать деталь · Колесо — зум · R — сброс"
                     : "ПКМ — вращать объект · Колесо — зум · R — сброс";
@@ -320,8 +392,8 @@ namespace BORis
             if (robot.CanTalk && robot.HasSpoken)
             {
                 if (input.PointedBoris) { target = robot.TalkAnchor; return "ЛКМ · Повторить реплику"; }
-                var mount = input.PointedMount ?? robot.NextMount;
-                if (mount == null) { target = NextHintTarget(input); return robot.AssemblyPrompt; }
+                var mount = input.PointedMount;
+                if (mount == null) return "";
                 target = mount.Seated ? mount.Seam : mount.Part;
                 if (mount.Welded) return mount.Label + " · шов готов";
                 if (!mount.Seated) return SettingsMenu.ToggleHoldEnabled
@@ -333,7 +405,7 @@ namespace BORis
             if (robot.CanTalk)
             {
                 target = robot.TalkAnchor;
-                return input.PointedBoris && !robot.HasSpoken ? "ЛКМ · Поговорить" : robot.IntroductionHint;
+                return input.PointedBoris && !robot.HasSpoken ? "ЛКМ · Поговорить" : "";
             }
             var screw = input.Screwdriver?.Target ?? input.PointedScrew;
             if (screw != null)
@@ -355,11 +427,9 @@ namespace BORis
             if (input.PointedPart is RepairPart drive && drive.Kind == RepairPartKind.Drive && !drive.IsInstalled)
             {
                 target = drive.transform;
-                if (drive.Faulty) return "Старый привод · неисправен";
-                return robot.CanPlace(drive, true, out string reason) ? "Запасной привод · перетащите в гнездо" : reason;
+                return robot.CanPlace(drive, true, out string reason) ? drive.DriveIdentity + " · перетащите в гнездо" : reason;
             }
-            target = NextHintTarget(input);
-            return robot.IntroductionHint;
+            return "";
         }
 
         public static float CleaningAmount(RobotRepair robot)
@@ -378,12 +448,20 @@ namespace BORis
             return RepairHintTarget.Resolve(interaction.Robot, interaction.ActiveOrder, interaction.HeldPart,
                 interaction.DriveStand, bench != null ? bench.TestButton.transform : null);
         }
-        void ToggleDiagnosis() { showDiagnosis = !showDiagnosis; showHelp = false; }
-        void RevealDiagnosisHelp() => diagnosisHelpLevel = Mathf.Min(3, diagnosisHelpLevel + 1);
+        void ToggleDiagnosis() { showDiagnosis = !showDiagnosis; showHelp = IsJournalOpen = false; }
+        void RevealDiagnosisHelp()
+        {
+            if (previousRobot == null) return;
+            if (diagnosisHelpLevel >= 3) { CloseDiagnosisPanel(); return; }
+            if (previousRobot.IsIntroduction) adviceContext = previousRobot.CurrentAdviceStage;
+            diagnosisHelpLevel++;
+            WorkshopAudio.Play(WorkshopSound.Hint, .12f);
+        }
         void CloseDiagnosisPanel() => showDiagnosis = false;
         public bool CloseOverlay()
         {
-            if (!showDiagnosis && !showHelp) return false;
+            if (!showDiagnosis && !showHelp && !IsJournalOpen) return false;
+            IsJournalOpen = false;
             showDiagnosis = false;
             showHelp = false;
             if (hintHighlight != null) hintHighlight.Hide();
@@ -409,9 +487,10 @@ namespace BORis
 
         public void Hide()
         {
+            IsJournalOpen = false;
+            if (checklist != null) checklist.Hide();
             if (repairNotice != null) repairNotice.gameObject.SetActive(false);
             if (questPanel != null) questPanel.SetActive(false);
-            if (checklist != null) checklist.gameObject.SetActive(false);
             if (controls != null) controls.gameObject.SetActive(false);
             if (toolsPanel != null) toolsPanel.SetActive(false);
             if (cameraHints != null) cameraHints.gameObject.SetActive(false);

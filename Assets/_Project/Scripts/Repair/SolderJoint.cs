@@ -16,6 +16,8 @@ namespace BORis
         public float Progress => repaired != null && repaired.Length > 0 ? (float)repairedCount / repaired.Length : 0f;
         public bool IsRepaired => repaired != null && repaired.Length > 0 && repairedCount == repaired.Length;
         internal int SegmentCount => segments.Length;
+        internal Renderer Segment(int index) => segments[index];
+        internal bool IsSegmentRepaired(int index) => repaired[index];
         public float PositionOnSeam(Vector3 point) => transform.InverseTransformPoint(point).x / length + .5f;
         public Vector3 PointOnSeam(float position) => transform.TransformPoint(new Vector3((position - .5f) * length, 0f, -.006f));
 
@@ -43,6 +45,7 @@ namespace BORis
 
         void LateUpdate()
         {
+            if (robot != null && robot.IsIntroduction) return;
             bool visible = robot != null && robot.Cover != null && !robot.Cover.IsInstalled && !IsRepaired;
             for (int i = 0; i < segments.Length; i++)
             {

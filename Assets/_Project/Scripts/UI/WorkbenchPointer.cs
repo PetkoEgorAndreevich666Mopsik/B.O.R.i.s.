@@ -61,7 +61,8 @@ namespace BORis
                     : robot.CanTurn(interaction.PointedScrew, out _);
             if (interaction.PointedConnector != null) return robot.CanToggleConnection(interaction.PointedConnector, out _);
             if (interaction.PointedJoint != null)
-                return interaction.SolderingAvailable && robot.CanSolder(interaction.PointedJoint, interaction.Session, out _);
+                return robot.IsIntroduction && !robot.Cover.IsInstalled
+                    || interaction.SolderingAvailable && robot.CanSolder(interaction.PointedJoint, interaction.Session, out _);
             if (interaction.PointedTestButton) return robot.CanRunTest(out _);
             return interaction.PointedPart != null && robot.CanMove(interaction.PointedPart, out _);
         }

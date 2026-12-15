@@ -91,6 +91,10 @@ namespace BORis
         public bool BrushSelected => brush != null && selectedTool == brush;
         public DirtPatch PointedDirt { get; private set; }
         public RobotRepair Robot => robot;
+        internal bool ReadingJournal => repairHUD != null && repairHUD.IsJournalOpen;
+        internal bool BusyAtBench => robot != null && robot.IsTesting || HeldPart != null || HeldLimb != null
+            || Welder != null && Welder.IsActive || screwdriver != null && screwdriver.IsTurning
+            || brush != null && brush.IsActive || soldering != null && soldering.IsActive;
         public RepairPart HeldPart { get; private set; }
         public bool IsPlacingPart => placementDragging;
         public float StowProgress => 0f;
@@ -188,6 +192,7 @@ namespace BORis
                         if (soldering != null) soldering.End();
                         if (selectedTool != null) selectedTool.End();
                     }
+                    else if (!closedOverlay && robot != null && robot.IsProbing) robot.CancelTest();
                     else if (!closedOverlay)
                     {
                         if (DriveStand != null && DriveStand.Part != null) DriveStand.Cancel();
@@ -201,6 +206,8 @@ namespace BORis
                         || Keyboard.current?.dKey.wasPressedThisFrame == true) ExitWorkbench();
                     else activeWorkbench.FollowFirstSteps(orbit.IsPressed() ? orbitDelta.ReadValue<Vector2>() : Vector2.zero);
                 }
+                else if (repairHUD != null && repairHUD.BlocksWorkbench && !BusyAtBench)
+                    ClearObservation();
                 else TickBench();
             }
             else
@@ -534,11 +541,11 @@ namespace BORis
                 PointedTool = hit.collider.GetComponentInParent<RepairTool>();
                 PointedStand = hit.collider.GetComponentInParent<DriveTestStand>();
             }
-            bool canObserve = hasHit && !IsViewMoving && !primary.IsPressed();
+            bool canObserve = hasHit && !IsViewMoving && !primary.IsPressed() && !BrushSelected;
             if (canObserve && (selectedTool == null || ScrewdriverSelected) && PointedScrew != null && PointedScrew.IsRemoved
                 && robot != null && robot.CanInsertScrew(PointedScrew, out _))
                 PointedScrew.SetHovered(true);
-            ObserveDrive(canObserve ? PointedPart : null, canObserve ? PointedJoint : null);
+            ObserveDrive(canObserve ? PointedPart : null, canObserve && !robot.IsIntroduction ? PointedJoint : null);
             if (rotating || overUI || !hasHit) return;
             if (!primary.WasPressedThisFrame()) return;
             if (PointedMount != null && !BrushSelected)
@@ -587,6 +594,12 @@ namespace BORis
                 ToggleBrush();
             else if (!BrushSelected && PointedJoint != null && SolderingAvailable)
             {
+                if (robot.IsIntroduction && !robot.JointFaultFound)
+                {
+                    robot.InspectJoint(PointedJoint);
+                    // A single inspection click must not latch a hot tool to the cursor.
+                    if (SettingsMenu.ToggleHoldEnabled) return;
+                }
                 if (robot.CanSolder(PointedJoint, session, out string reason)) soldering.Begin(PointedJoint, player.View, pointer);
                 else Say(reason);
             }
@@ -1001,7 +1014,7 @@ namespace BORis
             }
         }
 
-        public bool IsPointerOverUI => PointerOverUI();
+        public bool IsPointerOverUI => ReadingJournal || PointerOverUI();
 
         bool PointerOverUI()
         {
@@ -1016,6 +1029,8 @@ namespace BORis
 
         public void ExitWorkbench()
         {
+            // The debug panel can disable input before the next HUD update.
+            if (activeWorkbench != null && repairHUD != null) repairHUD.ShowShop("");
             CancelLimb();
             LimbFeedback = "";
             waitForPrimaryRelease = false;

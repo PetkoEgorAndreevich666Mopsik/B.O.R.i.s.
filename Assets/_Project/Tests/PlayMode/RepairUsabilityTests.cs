@@ -146,7 +146,7 @@ public sealed class RepairUsabilityTests
     }
 
     [UnityTest, Category("RepairUsability")]
-    public IEnumerator StalledRepairHighlightsNextActionWithoutRequiringF1()
+    public IEnumerator StalledRepairWaitsForExplicitHelp()
     {
         var interaction = player.GetComponent<InteractionController>();
         const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -162,7 +162,7 @@ public sealed class RepairUsabilityTests
             hud.Show(interaction);
             yield return null;
         }
-        Assert.That(highlight.Target, Is.Not.Null);
+        Assert.That(highlight.Target, Is.Null, "Thinking time must never reveal a repair target.");
         Assert.That(hud.IsHelpOpen, Is.False);
         robot.DirtPatches[0].CleanStroke(Vector2.zero, Vector2.one, 10f);
         hud.Show(interaction);

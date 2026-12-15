@@ -803,9 +803,26 @@ public sealed class MainMenuFlowTests
         yield return Fasten(spare, true);
         Capture("02-drive");
         yield return ClickAt(Plug());
-        Assert.That(robot.PowerStatus, Is.EqualTo("Питание есть · связи с рукой нет"));
-        Assert.That(label.text, Does.Contain(robot.PowerStatus));
+        Assert.That(robot.PowerStatus, Is.EqualTo("Питание есть"));
+        Assert.That(player.GetComponent<RepairHUD>().CurrentGoal, Does.Contain(robot.PowerStatus));
+        Capture("02a-connection", true);
         Assert.That(robot.CanSolder(seam, session, out _), Is.False);
+        IEnumerator Probe(ArmProbe expected, string frame)
+        {
+            yield return ClickAt(bench.TestButton.bounds.center);
+            Assert.That(robot.IsProbing, Is.True, $"Blocked by {input.PointedObject}");
+            yield return new WaitForSecondsRealtime(expected == ArmProbe.Response ? .78f : .42f);
+            Capture(frame, true);
+            if (expected == ArmProbe.Response)
+            {
+                yield return new WaitForSecondsRealtime(.31f);
+                Capture("03c-wrist", true);
+            }
+            yield return new WaitUntil(() => !robot.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("Probe timed out"));
+            Assert.That(robot.LastProbe, Is.EqualTo(expected));
+            Assert.That(robot.CanTalk, Is.False);
+        }
+        yield return Probe(ArmProbe.Silent, "02b-silent");
         yield return ClickAt(Plug());
         Assert.That(robot.HasDrivePower, Is.False);
         bench.UpdateView(new Vector2(30f, 24f), 1f);
@@ -823,6 +840,7 @@ public sealed class MainMenuFlowTests
         yield return new WaitForSecondsRealtime(1.4f);
         yield return ClickAt(Plug());
         Assert.That(robot.HasDrivePower && robot.IsFunctional, Is.True);
+        yield return Probe(ArmProbe.Response, "03b-response");
         yield return Install(robot.Cover);
         yield return Fasten(robot.Cover, true);
         Capture("04-closed");
@@ -842,6 +860,140 @@ public sealed class MainMenuFlowTests
         Assert.That(robot.BorisSubtitle, Is.Empty);
         Assert.That(session.IsRepairComplete, Is.False);
         yield return FinishBoris(coastal);
+    }
+
+    [UnityTest]
+    public IEnumerator BorisPowerSilenceAndThreeSeparateRequests()
+    {
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
+            activeInstance = Guid.NewGuid().ToString("N"), hasSolderingStation = true,
+            introductionAtWorkbench = true, introductionCoverParked = true, introductionCleanZones = 7,
+            introductionRepair = new IntroductionRepair { drive = IntroductionDrive.Replacement }
+        }, out string reason), Is.True, reason);
+        yield return ResumeRepair(false);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var input = player.GetComponent<InteractionController>();
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
+        body.enabled = true;
+        LookAt(player, mat.bounds.center - Vector3.forward * .2f);
+        yield return null;
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(1.3f);
+        Assert.That(input.IsAtWorkbench, Is.True);
+        var robot = input.Robot;
+        var bench = robot.GetComponentInParent<Workbench>();
+        Text Label(string name) => Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == name);
+        var hint = Label("Hint");
+        var facts = Label("DiagnosisText");
+        IEnumerator KeyPress(Key key)
+        {
+            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(key));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+            yield return null;
+            yield return null;
+        }
+        IEnumerator Point(Vector3 world)
+        {
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = player.View.WorldToScreenPoint(world) });
+            yield return null;
+            yield return null;
+        }
+        yield return Point(robot.SolderJoint.PointOnSeam(.5f));
+        yield return KeyPress(Key.Digit1);
+        Assert.That(input.BrushSelected, Is.True);
+        yield return Point(robot.InstalledDrive.transform.position);
+        Assert.That(input.PointedPart, Is.SameAs(robot.InstalledDrive));
+        yield return new WaitForSecondsRealtime(.65f);
+        Assert.That(robot.InspectedDrive, Is.Null, "Passing a brush over the motor is not a visual inspection.");
+        yield return Point(robot.SolderJoint.PointOnSeam(.5f));
+        yield return KeyPress(Key.Digit1);
+        yield return new WaitForSecondsRealtime(4.3f);
+        Assert.That(robot.JointFaultFound, Is.False);
+        Assert.That(robot.SolderJoint.Progress, Is.Zero);
+        Assert.That(robot.Findings, Is.EqualTo("Питание есть"));
+        Assert.That(hint.text, Does.Not.Contain("пайк").And.Not.Contain("разрыв"));
+        Assert.That(player.GetComponentInChildren<RepairHintView>().Target, Is.Null);
+        yield return Point(bench.TestButton.bounds.center);
+        yield return PressMouse();
+        Assert.That(robot.IsProbing, Is.True);
+        yield return KeyPress(Key.Escape);
+        Assert.That(input.IsAtWorkbench && !robot.IsTesting, Is.True);
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.None));
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(1.6f);
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.Silent));
+        SaveFrame(player.View, hint, "reading", true);
+        var hud = player.GetComponent<RepairHUD>();
+        Assert.That(hud.CurrentGoal, Does.Contain("рука не отвечает"));
+        yield return KeyPress(Key.Tab);
+        Assert.That(hud.IsJournalOpen, Is.True);
+        Assert.That(hud.CurrentGoal, Does.Contain("Выясните"));
+        Assert.That(Label("JournalObservations").text, Does.Contain("рука не отвечает").And.Not.Contain("разрыв"));
+        SaveFrame(player.View, hint, "journal", true);
+        yield return Point(robot.Connector.transform.Find("Plug").position);
+        yield return PressMouse();
+        Assert.That(robot.Connector.IsConnected, Is.True, "A click through the journal must not unplug the drive");
+        yield return KeyPress(Key.Escape);
+        Assert.That(input.IsAtWorkbench && !hud.IsJournalOpen, Is.True);
+        yield return KeyPress(Key.Tab);
+        yield return KeyPress(Key.F1);
+        Assert.That(hud.IsJournalOpen, Is.False);
+        Assert.That(player.GetComponentInChildren<RepairHintView>().Target, Is.Null);
+        yield return KeyPress(Key.Tab);
+        yield return KeyPress(Key.H);
+        Assert.That(hud.IsJournalOpen, Is.False);
+        Assert.That(facts.gameObject.activeInHierarchy, Is.True);
+        Assert.That(facts.text, Does.Contain("рука не отвечает").And.Not.Contain("разрыв"));
+        for (int i = 1; i <= 3; i++)
+        {
+            Click(ButtonNamed("DiagnosisHelpButton"));
+            yield return null;
+            yield return null;
+            if (i < 3) Assert.That(facts.text, Does.Not.Contain("под приводом").IgnoreCase.And.Not.Contain("паяльник"));
+            else Assert.That(facts.text, Does.Contain("паяльник"));
+            var highlight = player.GetComponentInChildren<RepairHintView>();
+            Assert.That(highlight.Target, Is.EqualTo(i == 3 ? robot.SolderJoint.transform : null));
+            if (i == 3)
+                Assert.That(RectTransformUtility.RectangleContainsScreenPoint(highlight.rectTransform,
+                    player.View.WorldToScreenPoint(robot.SolderJoint.PointOnSeam(.5f))), Is.True,
+                    "The overlay must frame the actual break at the Game view resolution.");
+            SaveFrame(player.View, hint, "advice-" + i, true, i == 3 ? highlight : null);
+        }
+        Assert.That(robot.JointFaultFound, Is.False);
+        Assert.That(robot.SolderJoint.Progress, Is.Zero);
+        yield return KeyPress(Key.Escape);
+        Assert.That(input.IsAtWorkbench && !facts.gameObject.activeInHierarchy, Is.True);
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        yield return Point(robot.Connector.transform.Find("Plug").position);
+        yield return PressMouse();
+        Assert.That(robot.Connector.IsConnected, Is.False);
+        yield return Point(robot.SolderJoint.PointOnSeam(.5f));
+        yield return PressMouse();
+        Assert.That(robot.JointFaultFound, Is.True);
+        Assert.That(input.Soldering.IsActive, Is.False);
+        yield return Point(robot.SolderJoint.PointOnSeam(.02f));
+        Assert.That(robot.SolderJoint.Progress, Is.Zero);
+        yield return PressMouse();
+        Assert.That(input.Soldering.IsActive, Is.True);
+        yield return Point(robot.SolderJoint.PointOnSeam(.48f));
+        yield return KeyPress(Key.Escape);
+        Assert.That(input.Soldering.IsActive, Is.False);
+        Assert.That(robot.SolderJoint.Progress, Is.InRange(.3f, .65f));
+        yield return Point(robot.SolderJoint.PointOnSeam(.99f));
+        yield return PressMouse();
+        yield return Point(robot.SolderJoint.PointOnSeam(.41f));
+        Assert.That(robot.SolderJoint.IsRepaired, Is.True);
+        yield return KeyPress(Key.H);
+        Assert.That(facts.text, Does.Not.Contain("паяльник"));
+        SaveFrame(player.View, hint, "repaired", true);
     }
 
     [UnityTest]
@@ -1055,7 +1207,7 @@ public sealed class MainMenuFlowTests
         Assert.That(session.VisitorRobot.IsIntroduction, Is.False);
     }
 
-    static void SaveFrame(Camera view, Text label, string name, bool includeHud = false)
+    static void SaveFrame(Camera view, Text label, string name, bool includeHud = false, RepairHintView marker = null)
     {
         string directory = Environment.GetEnvironmentVariable("BORIS_EVIDENCE");
         if (string.IsNullOrEmpty(directory)) return;
@@ -1078,6 +1230,10 @@ public sealed class MainMenuFlowTests
                 Canvas.ForceUpdateCanvases();
             }
             view.Render();
+            if (marker != null)
+                Assert.That(RectTransformUtility.RectangleContainsScreenPoint(marker.rectTransform,
+                    view.WorldToScreenPoint(marker.Target.position), view), Is.True,
+                    "The marker must also frame the contact at 1280×720.");
             RenderTexture.active = buffer;
             texture.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
             File.WriteAllBytes(Path.Combine(directory, name + ".png"), texture.EncodeToPNG());

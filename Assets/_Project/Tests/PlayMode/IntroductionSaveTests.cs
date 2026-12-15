@@ -27,6 +27,11 @@ public sealed class IntroductionSaveTests
         Assert.That(saved.IsValid, Is.False, "An empty socket cannot have a connected plug.");
         saved.introductionRepair.disconnected = true;
         Assert.That(saved.IsValid, Is.True);
+        saved.introductionRepair.probe = ArmProbe.Response;
+        Assert.That(saved.IsValid, Is.False);
+        saved.introductionRepair.probe = (ArmProbe)999;
+        Assert.That(saved.IsValid, Is.False);
+        saved.introductionRepair.probe = ArmProbe.None;
         saved.introductionRepair.spoken = true;
         Assert.That(saved.IsValid, Is.False, "A conversation requires a passed arm test.");
     }
@@ -65,6 +70,116 @@ public sealed class IntroductionSaveTests
             introductionCoverParked = true, introductionCleanZones = 7, introductionRepair = repair
         }, out string reason), Is.True, reason);
         yield return Continue();
+    }
+
+    [UnityTest]
+    public IEnumerator StandReadingsAndAnEarlyRepairSurviveSwappingBackToTheOriginalDrive()
+    {
+        yield return LoadOpenRobot();
+        var bench = robot.GetComponentInParent<Workbench>();
+        Assert.That(bench.Enter(Object.FindAnyObjectByType<PlayerController>().View), Is.True);
+        var original = robot.InstalledDrive;
+        var spare = robot.GetComponentsInChildren<RepairPart>().Single(p => p.Kind == RepairPartKind.Drive && !p.WasInitiallyInstalled);
+        Assert.That(robot.InspectDrive(original), Is.True);
+        Assert.That(robot.ToggleConnection(robot.Connector, out string reason), Is.True, reason);
+        Assert.That(robot.SolderStroke(robot.SolderJoint, session, 0, 1), Is.GreaterThan(0));
+        foreach (var screw in original.Screws) robot.Turn(screw, -10000f);
+        Assert.That(robot.TryPlace(original, false, out reason), Is.True, reason);
+        foreach (var part in new[] { original, spare })
+        {
+            Assert.That(bench.DriveStand.TryLoad(robot, part, out reason), Is.True, reason);
+            Assert.That(bench.DriveStand.RunTest(out reason), Is.True, reason);
+            yield return new WaitUntil(() => !robot.IsOnDriveStand, TimeSpan.FromSeconds(6), () => Assert.Fail("Stand busy"));
+        }
+        Assert.That(robot.TryPlace(original, true, out reason), Is.True, reason);
+        Tighten(original);
+        Assert.That(robot.ToggleConnection(robot.Connector, out reason), Is.True, reason);
+        Assert.That(robot.RunTest(out reason), Is.True, reason);
+        yield return new WaitUntil(() => !robot.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("No reading"));
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.NoPower));
+        bench.Exit();
+        yield return null;
+        yield return Continue();
+        Assert.That(robot.InspectedDrive, Is.SameAs(robot.InstalledDrive));
+        Assert.That(robot.Findings, Does.Contain("вал заедает").And.Contain("вал вращается равномерно"));
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.NoPower));
+        Assert.That(robot.SolderJoint.IsRepaired, Is.True);
+        Assert.That(robot.ScrewTray.Count, Is.EqualTo(4));
+    }
+
+    [UnityTest]
+    public IEnumerator OpenProbePersistsOnlyFinishedObservationsAndNeverWakesBoris()
+    {
+        yield return LoadOpenRobot(new IntroductionRepair { drive = IntroductionDrive.Replacement });
+        Transform Shoulder() => robot.GetComponentsInChildren<Transform>().Single(t => t.name == "ShoulderPivot");
+        var rest = Shoulder().localRotation;
+        Assert.That(robot.Findings, Is.EqualTo("Питание есть"));
+        Assert.That(robot.CanTransport(out _), Is.False);
+        Assert.That(robot.RunTest(out string reason), Is.True, reason);
+        Assert.That(robot.ToggleConnection(robot.Connector, out _), Is.False);
+        robot.CancelTest();
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.None));
+        Assert.That(robot.RunTest(out reason), Is.True, reason);
+        yield return new WaitForSecondsRealtime(.75f);
+        Assert.That(Quaternion.Angle(rest, Shoulder().localRotation), Is.LessThan(.1f));
+        yield return new WaitUntil(() => !robot.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("No reading"));
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.Silent));
+        Assert.That(robot.DiagnosisHelp(1), Does.Not.Contain("дорожк"));
+        Assert.That(robot.DiagnosisHelp(2), Does.Contain("путь сигнала").And.Not.Contain("паяльник"));
+        Assert.That(robot.DiagnosisHelp(3), Does.Contain("паяльник"));
+        Assert.That(robot.JointFaultFound, Is.False);
+        Assert.That(robot.SolderJoint.Progress, Is.Zero);
+        Assert.That(robot.InspectJoint(robot.SolderJoint), Is.True);
+        Assert.That(robot.ToggleConnection(robot.Connector, out reason), Is.True, reason);
+        Assert.That(robot.CanRunTest(out reason), Is.False);
+        Assert.That(reason, Does.Contain("разъём"));
+        yield return null;
+        yield return Continue();
+        Assert.That(robot.Findings, Does.Contain("рука не отвечает").And.Contain("виден разрыв"));
+        Assert.That(robot.HasDrivePower, Is.False);
+        var spare = robot.InstalledDrive;
+        foreach (var screw in spare.Screws) robot.Turn(screw, -10000f);
+        Assert.That(robot.TryPlace(spare, false, out reason), Is.True, reason);
+        Assert.That(robot.TryPlace(spare, true, out reason), Is.True, reason);
+        Tighten(spare);
+        Assert.That(robot.ScrewTray.Count, Is.EqualTo(4));
+        Assert.That(robot.SolderStroke(robot.SolderJoint, session, 0, 1), Is.GreaterThan(0));
+        Assert.That(robot.ToggleConnection(robot.Connector, out reason), Is.True, reason);
+        var shoulder = Shoulder();
+        var arm = shoulder.Find("Arm/ArmModel/BlenderMesh").GetComponent<MeshFilter>();
+        Mesh original = arm.sharedMesh;
+        Assert.That(robot.RunTest(out reason), Is.True, reason);
+        yield return new WaitForSecondsRealtime(.80f);
+        Assert.That(Quaternion.Angle(rest, Shoulder().localRotation), Is.GreaterThan(25f));
+        Vector3 stroke = Quaternion.Inverse(rest) * Shoulder().localRotation * Vector3.right;
+        Assert.That(stroke.y, Is.LessThan(-.4f), "The short probe should sweep away from the soldering station.");
+        var wrist = shoulder.Find("ProbeWrist");
+        Assert.That(wrist != null && wrist.gameObject.activeInHierarchy, Is.True);
+        Assert.That(Quaternion.Angle(Quaternion.identity, wrist.localRotation), Is.LessThan(.1f),
+            "The hand must wait until the shoulder has finished moving.");
+        var hand = wrist.GetComponent<MeshFilter>().sharedMesh;
+        ulong Count(Mesh mesh) => Enumerable.Range(0, mesh.subMeshCount)
+            .Aggregate(0UL, (n, i) => n + mesh.GetIndexCount(i));
+        Assert.That(Count(hand), Is.GreaterThan(0UL).And.LessThan(Count(original)));
+        Assert.That(Count(hand) + Count(arm.sharedMesh), Is.EqualTo(Count(original)));
+        yield return new WaitForSecondsRealtime(.33f);
+        Assert.That(Quaternion.Angle(rest, shoulder.localRotation), Is.EqualTo(36f).Within(1f));
+        Assert.That(Quaternion.Angle(Quaternion.identity, wrist.localRotation), Is.GreaterThan(25f));
+        robot.CancelTest();
+        Assert.That(wrist.gameObject.activeSelf, Is.False);
+        Assert.That(arm.sharedMesh, Is.SameAs(original));
+        Assert.That(Quaternion.Angle(rest, Shoulder().localRotation), Is.LessThan(.1f));
+        Assert.That(robot.CompletedProbes, Is.Zero);
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.Silent));
+        Assert.That(robot.RunTest(out reason), Is.True, reason);
+        yield return new WaitUntil(() => !robot.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("No response"));
+        Assert.That(arm.sharedMesh, Is.SameAs(original));
+        Assert.That(wrist.gameObject.activeSelf, Is.False);
+        yield return null;
+        yield return Continue();
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.Response));
+        Assert.That(robot.TestResult, Is.EqualTo(RobotTestResult.NotTested));
+        Assert.That(robot.CanTalk || robot.HasSpoken || session.IsRepairComplete, Is.False);
     }
 
     [UnityTest]

@@ -37,6 +37,9 @@ namespace BORis
             if (legacyButton != null)
                 legacyButton.gameObject.SetActive(legacy.TryLoad(out WorkshopProgress progress, out _)
                     && progress != null && !string.IsNullOrEmpty(progress.activeOrder));
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (newGameButton != null) gameObject.AddComponent<CleanerBench>().Bind(newGameButton);
+#endif
         }
 
         void Update()

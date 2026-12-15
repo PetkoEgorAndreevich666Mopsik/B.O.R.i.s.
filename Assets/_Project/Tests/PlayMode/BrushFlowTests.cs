@@ -93,6 +93,36 @@ public sealed class BrushFlowTests
     }
 
     [UnityTest]
+    public IEnumerator JournalSuspendsToolsAndClosesWhenBenchInputIsDisabled()
+    {
+        var pointer = player.GetComponentInChildren<WorkbenchPointer>();
+        var hud = player.GetComponent<RepairHUD>();
+        var journal = player.GetComponentInChildren<RepairChecklistView>(true);
+        Vector2 point = player.View.WorldToScreenPoint(robot.Cover.Screws[0].transform.position);
+        yield return Pointer(point, false);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Hand));
+        yield return Pointer(point, true);
+        Assert.That(interaction.Screwdriver.IsTurning, Is.True);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Hidden));
+        yield return Press(Key.Tab);
+        Assert.That(hud.IsJournalOpen, Is.False);
+        yield return Pointer(point, false);
+        if (interaction.Screwdriver.IsTurning) yield return Press(Key.Escape);
+        yield return Press(Key.Digit1);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Hidden));
+        yield return Press(Key.Tab);
+        Assert.That(journal.IsOpen, Is.True);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Dot));
+        yield return Press(Key.Escape);
+        Assert.That(interaction.IsAtWorkbench && interaction.BrushSelected, Is.True);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Hidden));
+        yield return Press(Key.Tab);
+        Assert.That(journal.IsOpen, Is.True);
+        interaction.enabled = false;
+        Assert.That(journal.IsOpen || hud.IsJournalOpen || interaction.IsAtWorkbench, Is.False);
+    }
+
+    [UnityTest]
     public IEnumerator RealMouseSelectsBrushAndLocallyCleans_StationaryHoldDoesNothing()
     {
         float bristleHalfWidth = brush.transform.Find("Bristles").localScale.x * .5f;

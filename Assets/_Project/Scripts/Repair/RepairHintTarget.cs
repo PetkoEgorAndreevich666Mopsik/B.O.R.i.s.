@@ -22,6 +22,8 @@ namespace BORis
 
             if (held != null)
             {
+                if (robot.IsIntroduction)
+                    return robot.CanPlace(held, true, out _) ? held.InstallationAnchor : held.TrayAnchor;
                 if (cleaning)
                     foreach (var patch in held.GetComponentsInChildren<DirtPatch>())
                         if (!patch.IsClean && robot.CanClean(patch, out _)) return patch.transform;
@@ -39,9 +41,22 @@ namespace BORis
                     if (!patch.IsClean && robot.CanClean(patch, out _)) return patch.transform;
             if (robot.TestResult == RobotTestResult.Passed && !cleaning) return robot.CanTalk ? robot.TalkAnchor : null;
 
+            // Only point to a physical operation or a repeatable test, never a hidden fault.
+            if (robot.IsIntroduction && !cover.IsInstalled)
+            {
+                if (drive == null) return null;
+                if (drive.WasInitiallyInstalled && !robot.Connector.IsConnected)
+                    return ScrewTarget(robot, drive, false) ?? drive.transform;
+                if (!RobotRepair.FullyTightened(drive)) return ScrewTarget(robot, drive, true);
+                if (robot.LastProbe == ArmProbe.Response && robot.HasDrivePower) return cover.transform;
+                if (robot.LastProbe == ArmProbe.Silent && !robot.SolderJoint.IsRepaired) return null;
+                return robot.Connector.IsConnected ? testButton : robot.Connector.transform;
+            }
+
             if (cover.IsInstalled)
             {
-                bool assembling = robot.IsFunctional && !cleaning && robot.Connector.IsConnected;
+                bool assembling = (robot.IsIntroduction ? !robot.NeedsOpenInspection : robot.IsFunctional)
+                    && !cleaning && robot.Connector.IsConnected;
                 bool initialTest = diagnosis && robot.LastArmObservation == ArmObservation.NotTested
                     && robot.CanRunTest(out _);
                 if (initialTest) return testButton;
@@ -63,13 +78,7 @@ namespace BORis
                 return null;
             }
 
-            if (robot.IsIntroduction && !drive.Faulty)
-            {
-                var screw = ScrewTarget(robot, drive, true);
-                if (screw != null) return screw;
-                if (jointBroken && !robot.PowerObserved) return robot.Connector.transform;
-            }
-            if (jointBroken && (!robot.IsIntroduction || !drive.Faulty))
+            if (jointBroken)
             {
                 if (diagnosis && !robot.JointFaultFound) return robot.SolderJoint.transform;
                 return robot.Connector.IsConnected ? robot.Connector.transform : robot.SolderJoint.transform;

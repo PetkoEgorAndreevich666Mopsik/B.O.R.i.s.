@@ -13,6 +13,10 @@ namespace BORis
     {
         public IntroductionDrive drive;
         public bool disconnected, powerObserved, soldered, tested, spoken;
+        public ArmProbe probe;
+        public bool jointInspected;
+        public bool originalInspected, replacementInspected;
+        public DriveTestResult originalTest, replacementTest;
         // Bits 0–3 are the cover, 4–5 the installed drive. Detached parts have no screws.
         public int removed, inserted;
         // Bits 0–2 are the second arm, left leg and right leg, in that order.
@@ -24,6 +28,9 @@ namespace BORis
         internal bool Matches(IntroductionRepair other) =>
             drive == other.drive && disconnected == other.disconnected && powerObserved == other.powerObserved
             && soldered == other.soldered && tested == other.tested && spoken == other.spoken
+            && probe == other.probe && jointInspected == other.jointInspected
+            && originalInspected == other.originalInspected && replacementInspected == other.replacementInspected
+            && originalTest == other.originalTest && replacementTest == other.replacementTest
             && removed == other.removed && inserted == other.inserted
             && seatedLimbs == other.seatedLimbs && weldedLimbs == other.weldedLimbs;
 
@@ -39,6 +46,11 @@ namespace BORis
             else if (drive != IntroductionDrive.Original && drive != IntroductionDrive.Replacement) return false;
             if (!disconnected && (unsecured & DriveMask) != 0) return false;
             if (powerObserved && drive != IntroductionDrive.Replacement || spoken && !tested) return false;
+            // A previous measurement survives disconnection and swapping the drive back.
+            if (probe < ArmProbe.None || probe > ArmProbe.Response || probe == ArmProbe.Response && !soldered) return false;
+            if (originalTest != DriveTestResult.NotTested && originalTest != DriveTestResult.Interrupted
+                || replacementTest != DriveTestResult.NotTested && replacementTest != DriveTestResult.Smooth) return false;
+            if (originalInspected && replacementInspected) return false;
             if ((seatedLimbs & ~AllLimbs) != 0 || (weldedLimbs & ~seatedLimbs) != 0
                 || seatedLimbs != 0 && !spoken) return false;
             return !tested || drive == IntroductionDrive.Replacement && !coverParked && soldered && unsecured == 0;

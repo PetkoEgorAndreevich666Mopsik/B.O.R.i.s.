@@ -1,0 +1,118 @@
+using System.Collections;
+using UnityEngine;
+
+namespace BORis
+{
+    public enum ArmProbe { None, NoPower, Silent, Response }
+
+    public sealed partial class RobotRepair
+    {
+        public ArmProbe LastProbe { get; private set; }
+        public bool IsProbing { get; private set; }
+        public int CompletedProbes { get; private set; }
+        internal bool NeedsOpenInspection => InstalledDrive == null || InstalledDrive.WasInitiallyInstalled
+            || LastProbe == ArmProbe.Silent && !solderJoint.IsRepaired;
+        public string ProbeReading => LastProbe switch
+        {
+            ArmProbe.NoPower => "на приводе нет питания",
+            ArmProbe.Silent => "питание есть, рука не отвечает",
+            ArmProbe.Response => "рука откликнулась",
+            _ => ""
+        };
+
+        void LateUpdate()
+        {
+            if (IsIntroduction) UpdateSignalPath();
+        }
+
+        // This brief movement is a measurement. Only a closed, clean assembly can wake Boris.
+        IEnumerator ProbeArm()
+        {
+            IsProbing = true;
+            ArmProbe result = !HasDrivePower ? ArmProbe.NoPower : IsFunctional ? ArmProbe.Response : ArmProbe.Silent;
+            bool responds = result == ArmProbe.Response;
+            PulseSignal(responds);
+            bool lifting = false, rolling = false;
+            if (responds) PrepareProbeWrist();
+            float duration = responds ? 1.90f : 1.35f;
+            for (float t = 0f; t < duration; t += Time.unscaledDeltaTime)
+            {
+                if (responds && t >= .32f)
+                {
+                    if (!lifting) WorkshopAudio.Play(WorkshopSound.BorisServo, .2f, shoulder.position);
+                    lifting = true;
+                    float angle = 36f * (Ease(t, .32f, .88f) - Ease(t, 1.34f, duration));
+                    // Sweep across the empty mat, clear of the soldering station.
+                    // The longer stroke toward the head belongs to the wake-up test.
+                    shoulder.localRotation = restingShoulder * Quaternion.AngleAxis(-angle, Vector3.forward);
+                    if (probeWrist != null && t >= .93f)
+                    {
+                        if (!rolling) WorkshopAudio.Play(WorkshopSound.BorisServo, .09f,
+                            probeWrist.TransformPoint(.57f, 0, 0));
+                        rolling = true;
+                        float roll = 38f * (Ease(t, .93f, 1.14f) - Ease(t, 1.22f, 1.46f));
+                        probeWrist.localRotation = Quaternion.AngleAxis(roll, Vector3.right);
+                    }
+                }
+                yield return null;
+            }
+            ResetProbeWrist();
+            shoulder.localRotation = restingShoulder;
+            LastProbe = result;
+            CompletedProbes++;
+            IsProbing = false;
+            testRoutine = null;
+            if (!responds) WorkshopAudio.Play(WorkshopSound.TestFailed, .16f);
+        }
+
+        internal enum AdviceStage { Assembly, Cleaning, Cover, Empty, Original, Fastening, Power, Signal, Retest, Close }
+        internal AdviceStage CurrentAdviceStage
+        {
+            get
+            {
+                if (IsTesting || CanTalk || HasSpoken) return AdviceStage.Assembly;
+                if (!CheckCleaning(out _)) return AdviceStage.Cleaning;
+                if (cover.IsInstalled) return AdviceStage.Cover;
+                var drive = InstalledDrive;
+                if (drive == null) return AdviceStage.Empty;
+                if (drive.WasInitiallyInstalled) return AdviceStage.Original;
+                if (!FullyTightened(drive)) return AdviceStage.Fastening;
+                if (LastProbe == ArmProbe.Response) return AdviceStage.Close;
+                if (solderJoint.IsRepaired) return AdviceStage.Retest;
+                return LastProbe == ArmProbe.Silent ? AdviceStage.Signal : AdviceStage.Power;
+            }
+        }
+
+        string IntroductionAdvice(int level)
+        {
+            var stage = CurrentAdviceStage;
+            if (stage is AdviceStage.Assembly or AdviceStage.Cleaning) return IntroductionHint;
+            if (stage == AdviceStage.Cover)
+            {
+                if (level == 1) return "Крышка на месте. Проверьте крепёж.";
+                if (level == 2) return "Треугольник запускает проверку собранной руки.";
+                return IsFunctional ? "Закрепите крышку и нажмите треугольник."
+                    : "Выкрутите четыре винта и снимите крышку для осмотра.";
+            }
+            if (stage is AdviceStage.Empty or AdviceStage.Original)
+            {
+                if (level == 1) return stage == AdviceStage.Empty ? "Гнездо привода пусто." : "В лотке лежит второй привод.";
+                if (level == 2) return "Закрепите привод, подключите разъём и проверьте питание. Повторите с другим приводом.";
+                return stage == AdviceStage.Empty ? "Перетащите запасной привод в гнездо и затяните оба винта."
+                    : "Отключите жёлтый разъём, освободите два винта и замените исходный привод запасным.";
+            }
+            if (stage == AdviceStage.Fastening) return "Вставьте и затяните оба винта привода.";
+            if (stage == AdviceStage.Close)
+                return connector.IsConnected ? "Установите крышку и проведите полную проверку." : "Перед сборкой верните питание.";
+            if (stage == AdviceStage.Retest) return connector.IsConnected
+                ? "Контакт восстановлен. Повторите пробу руки." : "Верните питание и повторите пробу руки.";
+            if (level == 1) return stage == AdviceStage.Signal ? "Питание и команда на движение идут разными путями."
+                : "Полоска под разъёмом показывает только питание.";
+            if (level == 2) return stage == AdviceStage.Signal
+                ? "Проследите путь сигнала от платы к разъёму привода."
+                : "Подключите разъём и нажмите треугольник. Сравните индикатор питания с движением руки.";
+            return "Под приводом разрыв. " + (connector.IsConnected ? "Отключите разъём. " : "")
+                + "Проведите паяльником по всей дорожке и повторите пробу с питанием.";
+        }
+    }
+}
