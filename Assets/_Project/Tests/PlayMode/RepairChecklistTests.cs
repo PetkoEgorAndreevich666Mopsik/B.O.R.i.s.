@@ -6,6 +6,7 @@ using System.Reflection;
 using BORis;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
@@ -65,13 +66,8 @@ public sealed class RepairChecklistTests
         checklist = (RepairChecklistView)typeof(RepairHUD).GetField("checklist", Fields).GetValue(hud);
         Assert.That(checklist, Is.Not.Null);
         canvas = checklist.GetComponentInParent<Canvas>(true);
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BORIS_CHECKLIST_FRAMES")))
-        {
-            // Measure text at the same scale used for all frames, including the closed journal.
-            canvas.GetComponent<CanvasScaler>().enabled = false;
-            canvas.scaleFactor = 1f;
-            Canvas.ForceUpdateCanvases();
-        }
+        // Use the player prefab's CanvasScaler in captures as in ordinary play.
+        Canvas.ForceUpdateCanvases();
         Assert.That(bench.Enter(player.View), Is.True);
         yield return Refresh(1.4f);
         CheckVisibility(false);
@@ -100,6 +96,8 @@ public sealed class RepairChecklistTests
         var text = strip.Find("CurrentGoalText").GetComponent<Text>();
         Assert.That(text.text, Is.EqualTo(hud.CurrentGoal));
         Assert.That(text.preferredHeight, Is.LessThanOrEqualTo(text.rectTransform.rect.height + 1f));
+        var key = strip.Find("JournalShortcut").GetComponent<Text>();
+        Assert.That(key.preferredWidth, Is.LessThanOrEqualTo(key.rectTransform.rect.width + 1f), key.text);
         var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas.transform, strip);
         Assert.That(bounds.max.x, Is.LessThan(0f), "The goal must leave the middle of the workbench clear.");
         Assert.That(bounds.min.y, Is.GreaterThan(0f));
@@ -110,17 +108,124 @@ public sealed class RepairChecklistTests
         string goal = hud.CurrentGoal;
         Assert.That(goal, Is.Not.Null.And.Not.Empty);
         keyboard.MakeCurrent();
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Tab));
-        yield return null;
+        // Interaction is disabled here. Sample this simulated key and Show in
+        // the same input update, even when the Editor skips a rendered frame.
+        input.Press(keyboard.tabKey);
+        InputSystem.Update();
+        Assert.That(keyboard.tabKey.wasPressedThisFrame, Is.True);
         hud.Show(interaction);
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-        yield return null;
+        input.Release(keyboard.tabKey);
+        InputSystem.Update();
         yield return Refresh();
         CheckVisibility(open);
         Assert.That(hud.CurrentGoal, Is.EqualTo(goal));
         if (!open) yield break;
         Assert.That(Label("Instruction").text, Does.Contain(goal));
         CheckLayout();
+    }
+
+    IEnumerator PressJournalButton(string name)
+    {
+        Canvas.ForceUpdateCanvases();
+        var button = checklist.GetComponentsInChildren<Button>().Single(b => b.name == name);
+        var target = (RectTransform)button.transform;
+        var data = new PointerEventData(EventSystem.current)
+        {
+            button = PointerEventData.InputButton.Left,
+            position = RectTransformUtility.WorldToScreenPoint(null, target.TransformPoint(target.rect.center))
+        };
+        var hits = new System.Collections.Generic.List<RaycastResult>();
+        EventSystem.current.RaycastAll(data, hits);
+        Assert.That(hits.Count, Is.Positive, name);
+        Assert.That(hits[0].gameObject, Is.EqualTo(button.gameObject), name);
+        ExecuteEvents.Execute(button.gameObject, data, ExecuteEvents.pointerClickHandler);
+        yield return null;
+        CheckLayout();
+    }
+
+    [UnityTest, Category("RepairChecklist")]
+    public IEnumerator AdviceWithoutKeyPromptsKeepsTheObservedFacts()
+    {
+        const string key = "BORis.Input.ControlHints";
+        bool existed = PlayerPrefs.HasKey(key);
+        bool enabled = RepairHUD.ShowControlHints;
+        try
+        {
+            var saved = Introduction();
+            saved.introductionCleanZones = 7;
+            saved.introductionCoverParked = true;
+            saved.introductionRepair = new IntroductionRepair
+                { drive = IntroductionDrive.Replacement, powerObserved = true, probe = ArmProbe.Silent };
+            yield return Load(saved);
+            yield return ToggleJournal(true);
+            yield return PressJournalButton("JournalTab1");
+            Assert.That(Label("Heading").text, Does.Contain("Мира"));
+            Assert.That(Label("JournalRequest").text, Does.Contain("наклейку"));
+            Assert.That(interaction.Session.ActiveOrder.OrderId, Is.EqualTo("boris-introduction"));
+            Capture("08-queue");
+            yield return PressJournalButton("JournalTab3");
+            if (RepairHUD.ShowControlHints) yield return PressJournalButton("JournalHints");
+            Assert.That(RepairHUD.ShowControlHints, Is.False);
+            Capture("09-reference");
+            yield return ToggleJournal(false);
+            Assert.That(canvas.transform.Find("CurrentGoal/JournalShortcut").GetComponent<Text>().text, Is.Empty);
+            yield return ToggleJournal(true);
+            string facts = Label("JournalObservations").text;
+            Assert.That(Label("JournalSource").text, Does.Contain("ДОКУМЕНТАЦИЯ"));
+            for (int level = 1; level <= 3; ++level)
+            {
+                yield return PressJournalButton("JournalAsk");
+                Assert.That(Label("JournalObservations").text, Is.EqualTo(facts));
+                if (level < 3) CheckNoSolution();
+                else Assert.That(Label("JournalAdvice").text, Does.Contain("паяльником"));
+                Assert.That(robot.JointFaultFound, Is.False);
+                Capture("10-advice-" + level);
+            }
+        }
+        finally
+        {
+            if (existed) RepairHUD.ShowControlHints = enabled;
+            else { PlayerPrefs.DeleteKey(key); PlayerPrefs.Save(); }
+        }
+    }
+
+    [UnityTest, Category("RepairChecklist")]
+    public IEnumerator ConnectedTabletPreviewsBorisAndBlocksWalkingUntilEscape()
+    {
+        var data = new WorkshopProgress
+        {
+            version = 2, nextOrder = "boris-introduction",
+            coast = new CoastalWeather.State { started = true, hour = 10f },
+            arrival = new FirstArrival.State { visited = true, connected = true, messageSeen = true }
+        };
+        Assert.That(new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2).TryReset(data, out string reason), Is.True, reason);
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/CoastalWorkshop.unity");
+        yield return null;
+        player = Object.FindAnyObjectByType<PlayerController>();
+        interaction = player.GetComponent<InteractionController>();
+        hud = player.GetComponent<RepairHUD>();
+        checklist = player.GetComponentInChildren<RepairChecklistView>(true);
+        canvas = checklist.GetComponentInParent<Canvas>(true);
+        yield return new WaitForSecondsRealtime(.4f);
+        keyboard.MakeCurrent();
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Tab));
+        yield return null; yield return null;
+        CheckVisibility(true);
+        Vector3 before = player.transform.position;
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+        yield return new WaitForSecondsRealtime(.2f);
+        Assert.That(player.transform.position, Is.EqualTo(before));
+        Assert.That(interaction.Session.ActiveOrder, Is.Null);
+        Assert.That(Label("Heading").text, Is.EqualTo("Борис"));
+        Assert.That(Label("JournalStatus").text, Is.EqualTo("ЗАЯВКА"));
+        CheckLayout();
+        Capture("11-preview");
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
+        yield return null; yield return null;
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        yield return null;
+        CheckVisibility(false);
+        Assert.That(interaction.Session.VisitorRobot, Is.Null);
     }
 
     string[] VisibleTasks() => checklist.GetComponentsInChildren<Text>()
@@ -255,6 +360,27 @@ public sealed class RepairChecklistTests
     }
 
 #if UNITY_EDITOR
+    [UnityTest, Category("RepairChecklist")]
+    public IEnumerator ReceptionRecordsInternalAndPaidOrdersAndBorisRemembersTheSticker()
+    {
+        yield return Load(new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", activeOrder = "A-001", activeReward = 100, completedOrders = 8,
+            completedOrderIds = new[] { "A-001", "C", "E-001", "D-001", "B-001", "D-001", "E-001", "B-001" },
+            activeInstance = Guid.NewGuid().ToString("N"), hasSolderingStation = true
+        });
+        yield return ToggleJournal(true);
+        Assert.That(Label("JournalSource").text, Does.Contain("БОРИСА"));
+        yield return PressJournalButton("JournalAsk");
+        Assert.That(Label("JournalAdvice").text, Does.Contain("наклейку"));
+        Capture("12-companion");
+        yield return PressJournalButton("JournalTab2");
+        Assert.That(Label("JournalRequest").text, Does.Contain("Борис").And.Contain("B-001"));
+        Assert.That(Label("Heading").text, Does.Contain("8"));
+        Assert.That(Label("JournalObservations").text, Does.Contain("Боб"));
+        Capture("13-history");
+    }
+
     IEnumerator LoadOrder(string name)
     {
         var order = UnityEditor.AssetDatabase.LoadAssetAtPath<OrderDefinition>($"Assets/_Project/Orders/{name}.asset");
@@ -270,6 +396,24 @@ public sealed class RepairChecklistTests
     {
         yield return LoadOrder("MaintenanceOrder");
         Assert.That(interaction.ActiveOrder.OrderId, Is.EqualTo("A-001"));
+        var buttons = canvas.GetComponentsInChildren<Button>(true);
+        void PressAdviceButton(string name)
+        {
+            var button = buttons.Single(b => b.name == name);
+            Assert.That(button.gameObject.activeInHierarchy, Is.True, name);
+            button.onClick.Invoke();
+            hud.Show(interaction);
+        }
+        var panel = canvas.GetComponentsInChildren<Text>(true).Single(t => t.name == "DiagnosisText");
+        PressAdviceButton("DiagnosisButton");
+        string facts = panel.text;
+        PressAdviceButton("DiagnosisHelpButton");
+        Assert.That(panel.text, Does.Contain("наклейку"));
+        PressAdviceButton("CloseDiagnosisButton");
+        PressAdviceButton("DiagnosisButton");
+        Assert.That(panel.text, Is.EqualTo(facts));
+        for (int i = 0; i < 3; ++i) PressAdviceButton("DiagnosisHelpButton");
+        Assert.That(panel.text, Does.Contain("Борис 3/3"));
         var cover = robot.Cover;
         foreach (var screw in cover.Screws) robot.Turn(screw, -10000f);
         Assert.That(robot.TryPlace(cover, false, out string reason), Is.True, reason);
@@ -277,6 +421,7 @@ public sealed class RepairChecklistTests
         Assert.That(robot.CheckCleaning(out reason), Is.True, reason);
         yield return Refresh();
         Assert.That(hud.CurrentGoal, Does.Contain("Соберите корпус").IgnoreCase);
+        Assert.That(panel.text, Is.EqualTo(facts), "A new goal needs a new advice request.");
         yield return ToggleJournal(true);
         Assert.That(Label("Percentage").text, Is.EqualTo("100%"));
         yield return ToggleJournal(false);
@@ -327,7 +472,9 @@ public sealed class RepairChecklistTests
 
     void CheckLayout()
     {
-        Assert.That(checklist.GetComponentsInChildren<Graphic>(true).All(g => !g.raycastTarget), Is.True);
+        Assert.That(checklist.GetComponentsInChildren<Graphic>(true)
+            .All(g => g.raycastTarget == (g.GetComponent<Button>() != null)), Is.True,
+            "Only journal controls can receive clicks.");
         var panel = (RectTransform)checklist.transform;
         var area = (RectTransform)canvas.transform;
         var corners = new Vector3[4]; panel.GetWorldCorners(corners);

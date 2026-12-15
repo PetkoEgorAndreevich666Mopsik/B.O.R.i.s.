@@ -153,7 +153,38 @@ public sealed class CoastalWorkshopTests
         Toggle("Main light switch",stock);
         Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
         yield return new WaitForSeconds(.95f);
+        Assert.That(session.Opening.CurtainProgress, Is.Zero);
+        Assert.That(GameObject.Find("Diffuse daylight from glazing").GetComponent<Light>().enabled, Is.False);
+        Assert.That(RenderSettings.ambientLight.maxColorComponent, Is.LessThan(.15f));
+        Assert.That(GameObject.Find("Sliding balcony door").GetComponent<WorkshopDoor>().TryToggle(body), Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator OpenReceptionRestoresDaylightAndLetsMasterUseBalcony()
+    {
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        var saved = new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", hasSolderingStation = true,
+            lastDeliveredInstance = System.Guid.NewGuid().ToString("N")
+        };
+        Assert.That(store.TryReset(saved, out var reason), Is.True, reason);
+        yield return EditorSceneManager.LoadSceneAsyncInPlayMode(ScenePath, new LoadSceneParameters(LoadSceneMode.Single));
+        yield return null;
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        body = Object.FindAnyObjectByType<PlayerController>().GetComponent<CharacterController>();
+        view = body.GetComponent<PlayerController>().View;
+        Assert.That(session.Companion.Walk.AtCounter, Is.True);
+        Assert.That(session.Opening.CurtainProgress, Is.EqualTo(1f));
+        Toggle("Main light switch",new(-3.85f,1.65f,-5.25f));
+        Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
+        yield return new WaitForSeconds(.95f);
+        Assert.That(session.Opening.CurtainProgress, Is.Zero);
+        Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
+        yield return new WaitForSeconds(.95f);
         Assert.That(RenderSettings.sun.enabled,Is.True);
+        Assert.That(GameObject.Find("Diffuse daylight from glazing").GetComponent<Light>().enabled, Is.True);
         Assert.That(RenderSettings.ambientLight.maxColorComponent,Is.GreaterThan(.3f));
         CaptureReferences(detail:"28-daylight");
         var door=GameObject.Find("Sliding balcony door").GetComponent<WorkshopDoor>();
@@ -174,6 +205,22 @@ public sealed class CoastalWorkshopTests
             }
         }
         Assert.That(door.OpenFraction, Is.Zero);
+        body.enabled=false;
+        body.transform.position=new Vector3(4.6f,.04f,2);
+        body.enabled=true;
+        body.Move(Vector3.forward*2);
+        Assert.That(body.transform.position.z, Is.LessThan(3));
+        Assert.That(door.TryToggle(body), Is.True);
+        yield return new WaitForSeconds(.65f);
+        body.Move(Vector3.forward*6);
+        Assert.That(body.transform.position.z, Is.InRange(6.05f,6.6f));
+        body.Move(Vector3.left*14);
+        Assert.That(body.transform.position.x, Is.InRange(-3.9f,-3.3f));
+        body.Move(Vector3.right*14);
+        Assert.That(body.transform.position.x, Is.InRange(5.5f,6.1f));
+        body.Move(Vector3.left*1.15f);
+        body.Move(Vector3.back*4.45f);
+        Assert.That(body.transform.position.z, Is.LessThan(2.85f));
     }
 
     void CheckWall(string name, string wall, Vector3 towardWall, Vector3 eye)
@@ -202,6 +249,8 @@ public sealed class CoastalWorkshopTests
         yield return EditorSceneManager.LoadSceneAsyncInPlayMode(ScenePath, new LoadSceneParameters(LoadSceneMode.Single));
         yield return null;
         session = Object.FindAnyObjectByType<WorkshopSession>();
+        session.Arrival?.SkipPrelude();
+        yield return null;
         body = Object.FindAnyObjectByType<PlayerController>().GetComponent<CharacterController>();
         view = body.GetComponent<PlayerController>().View;
         Assert.That(session.IsIntroductionPending, Is.True, session.SaveStatus);
@@ -241,7 +290,7 @@ public sealed class CoastalWorkshopTests
         Assert.That(body.transform.position.z, Is.GreaterThan(-5.4f));
         Assert.That(session.Opening.HasStartedShift, Is.False);
         Assert.That(session.Opening.ActionFor(GameObject.Find("North pleated curtain").GetComponent<Collider>()),
-            Is.EqualTo("Открыть шторы"));
+            Does.Contain("Борис"));
         CaptureReferences(arrival:true);
         Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
         Toggle("Workbench lamp switch",new(-.9f,1.65f,-5.12f));
@@ -258,7 +307,8 @@ public sealed class CoastalWorkshopTests
         yield return new WaitUntil(()=>!window.IsBusy, System.TimeSpan.FromSeconds(15), ()=>Assert.Fail("Delivery timed out"));
         CaptureReferences(belt:"17-delivered");
         Assert.That(window.Talk(out reason), Is.True, reason);
-        Assert.That(window.TryTakeVisitor(out reason), Is.True, reason);
+        Assert.That(window.TryAcceptCard(out reason), Is.True, reason);
+        Assert.That(session.Transport.TryPickUp(out reason), Is.True, reason);
         var bench = Object.FindAnyObjectByType<Workbench>();
         var mat = bench.transform.Find("ServiceMat").GetComponent<Collider>();
         Assert.That(session.Transport.TryDrop(new Ray(mat.bounds.center + Vector3.up, Vector3.down), 2), Is.True);
@@ -272,17 +322,8 @@ public sealed class CoastalWorkshopTests
         var slider = GameObject.Find("Sliding balcony door").GetComponent<WorkshopDoor>();
         body.Move(Vector3.forward*2);
         Assert.That(body.transform.position.z, Is.LessThan(3));
-        Assert.That(slider.TryToggle(body), Is.True);
-        yield return new WaitForSeconds(.65f);
-        body.Move(Vector3.forward*6);
-        Assert.That(body.transform.position.z, Is.InRange(6.05f,6.6f));
-        body.Move(Vector3.left*14);
-        Assert.That(body.transform.position.x, Is.InRange(-3.9f,-3.3f));
-        body.Move(Vector3.right*14);
-        Assert.That(body.transform.position.x, Is.InRange(5.5f,6.1f));
-        body.Move(Vector3.left*1.15f);
-        body.Move(Vector3.back*4.45f);
-        Assert.That(body.transform.position.z, Is.LessThan(2.85f));
+        Assert.That(slider.TryToggle(body), Is.False, "Boris opens the view first");
+        Assert.That(session.Opening.CurtainProgress, Is.Zero);
 
         string instance = session.ActiveOrderId;
         yield return EditorSceneManager.LoadSceneAsyncInPlayMode(ScenePath, new LoadSceneParameters(LoadSceneMode.Single));
@@ -291,6 +332,7 @@ public sealed class CoastalWorkshopTests
         Assert.That(session.IsProgressReady, Is.True, session.SaveStatus);
         Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
         Assert.That(session.Opening.HasStartedShift, Is.True);
+        Assert.That(session.Opening.CurtainProgress, Is.Zero);
         var player = Object.FindAnyObjectByType<PlayerController>();
         Assert.That(player.transform.position.x, Is.GreaterThan(-3.9f));
         bench = Object.FindAnyObjectByType<Workbench>();

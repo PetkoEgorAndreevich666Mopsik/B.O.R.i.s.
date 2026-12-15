@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.IO;
 using System.Linq;
 using BORis;
@@ -69,7 +69,7 @@ public sealed class ServiceWindowTests
                 sawMovingBelt = true;
                 Assert.That(window.DoorOpenness, Is.EqualTo(1f));
                 Assert.That(window.BeltDirection, Is.GreaterThan(0f));
-                Assert.That(window.TryTakeVisitor(out _), Is.False);
+                Assert.That(window.TryAcceptCard(out _), Is.False);
             }
             yield return null;
         }
@@ -91,7 +91,7 @@ public sealed class ServiceWindowTests
         yield return WaitForVisitor();
         Transform head = session.VisitorRobot.InspectionPivot.GetComponentsInChildren<Transform>().First(t => t.name == "Head");
         Quaternion restingHead = head.localRotation;
-        Assert.That(window.TryTakeVisitor(out string reason), Is.False);
+        Assert.That(window.TryAcceptCard(out string reason), Is.False);
         Assert.That(reason, Does.Contain("поговорите"));
         Assert.That(window.Talk(out reason), Is.True, reason);
         Assert.That(window.SpeechText, Does.Contain(session.OfferedOrder.Symptom));
@@ -104,7 +104,7 @@ public sealed class ServiceWindowTests
         Object.FindFirstObjectByType<PlayerController>().View.transform.position += Vector3.forward * .6f;
         yield return new WaitForSeconds(.2f);
         Assert.That(Quaternion.Angle(head.localRotation, restingHead), Is.GreaterThan(1f), "The robot looks at its visitor during conversation.");
-        Assert.That(window.TryTakeVisitor(out _), Is.True);
+        Assert.That(window.TryAcceptCard(out _), Is.True);
         Assert.That(Quaternion.Angle(head.localRotation, restingHead), Is.LessThan(.01f), "Pickup restores the repair pose.");
         session.Transport.CancelCarry();
     }
@@ -114,7 +114,7 @@ public sealed class ServiceWindowTests
     {
         yield return WaitForVisitor();
         window.Talk(out _);
-        Assert.That(window.TryTakeVisitor(out string reason), Is.True, reason);
+        Assert.That(window.TryAcceptCard(out string reason), Is.True, reason);
         session.Transport.CancelCarry();
         RobotTransportTestFlow.Deliver(session);
         Assert.That(window.TrySend(out reason), Is.False);
@@ -141,14 +141,14 @@ public sealed class ServiceWindowTests
         Directory.CreateDirectory(blocked);
         try
         {
-            Assert.That(window.TryTakeVisitor(out _), Is.False);
+            Assert.That(window.TryAcceptCard(out _), Is.False);
             Assert.That(session.ActiveOrder, Is.Null);
             Assert.That(session.VisitorRobot, Is.SameAs(visitor));
             Assert.That(window.Phase, Is.EqualTo(ServiceWindowPhase.AwaitingPickup));
             Assert.That(session.Transport.IsCarrying, Is.False);
         }
         finally { Directory.Delete(blocked); }
-        Assert.That(window.TryTakeVisitor(out string reason), Is.True, reason);
+        Assert.That(window.TryAcceptCard(out string reason), Is.True, reason);
         Assert.That(session.ActiveRobot, Is.SameAs(visitor));
         session.Transport.CancelCarry();
     }
@@ -158,7 +158,7 @@ public sealed class ServiceWindowTests
     {
         yield return WaitForVisitor();
         window.Talk(out _);
-        Assert.That(window.TryTakeVisitor(out _), Is.True);
+        Assert.That(window.TryAcceptCard(out _), Is.True);
         session.Transport.CancelCarry();
         workbench.PositionRobot(null);
         foreach (DirtPatch patch in session.ActiveRobot.DirtPatches) patch.CleanStroke(Vector2.zero, Vector2.one, 2f);
@@ -183,6 +183,7 @@ public sealed class ServiceWindowTests
             Assert.That(session.ActiveRobot.TestResult, Is.EqualTo(RobotTestResult.Passed), "The goodbye gesture must not invalidate a repair test.");
             payment = GameObject.Find("Workshop audio")?.transform.Find("Payment")?.GetComponent<AudioSource>();
             Assert.That(payment != null && payment.isPlaying, Is.False, "Failed saves must not play a payment reward.");
+            Assert.That(GameObject.Find("Paid receipt"), Is.Null);
             Assert.That(session.Balance, Is.Zero);
             Assert.That(File.ReadAllText(session.SavePath), Is.EqualTo(confirmed));
             Assert.That(window.Phase, Is.EqualTo(ServiceWindowPhase.InRepair));
@@ -218,12 +219,19 @@ public sealed class ServiceWindowTests
         Assert.That(window.IsBusy, Is.False);
         Assert.That(session.ActiveOrder, Is.Null);
         Assert.That(session.Balance, Is.EqualTo(reward));
+        var receipt = GameObject.Find("Paid receipt");
+        Assert.That(receipt.GetComponent<CanvasGroup>().blocksRaycasts, Is.False);
+        Assert.That(receipt.GetComponentsInChildren<UnityEngine.UI.Text>().Any(t => t.text == "ВЫПОЛНЕНО"), Is.True);
         payment = GameObject.Find("Workshop audio").transform.Find("Payment").GetComponent<AudioSource>();
         Assert.That(payment.isPlaying, Is.True);
         Assert.That(payment.clip, Is.EqualTo(Resources.Load<AudioClip>("WorkshopSounds/Payment")));
         Assert.That(session.CompletedOrders, Is.EqualTo(1));
         Assert.That(session.TryDeliverOrder(instance, out _), Is.False);
         Assert.That(window.DoorOpenness, Is.Zero);
+        yield return new WaitForSecondsRealtime(.3f);
+        MainMenuFlowTests.SaveFrame(Camera.main, receipt.GetComponentInChildren<UnityEngine.UI.Text>(), "receipt", true);
+        yield return new WaitForSecondsRealtime(2.85f);
+        Assert.That(receipt == null, Is.True);
     }
 
     [UnityTearDown]

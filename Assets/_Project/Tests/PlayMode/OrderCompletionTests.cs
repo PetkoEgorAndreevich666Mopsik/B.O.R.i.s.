@@ -121,7 +121,7 @@ public sealed class OrderCompletionTests
         {
             yield return WaitForVisitor();
             Assert.That(session.Window.Talk(out string reason), Is.True, reason);
-            Assert.That(session.Window.TryTakeVisitor(out reason), Is.True, reason);
+            Assert.That(session.Window.TryAcceptCard(out reason), Is.True, reason);
             session.Transport.CancelCarry();
             Assert.That(session.ActiveOrderId, Is.Not.EqualTo(previousInstance));
             previousInstance = session.ActiveOrderId;
@@ -158,6 +158,10 @@ public sealed class OrderCompletionTests
             expectedBalance += reward;
             Assert.That(session.Balance, Is.EqualTo(expectedBalance));
             Assert.That(session.CompletedOrders, Is.EqualTo(i + 1));
+            Assert.That(session.CompletedOrderIds.Length, Is.EqualTo(i + 1));
+            Assert.That(new WorkshopProgressStore(session.SavePath).TryLoad(out var paid, out _), Is.True);
+            Assert.That(paid.completedOrderIds, Is.EqualTo(session.CompletedOrderIds));
+            Assert.That(paid.completedOrderIds[0], Is.EqualTo(firstTemplate));
             Assert.That(session.ActiveOrder, Is.Null);
             Assert.That(workbench.HasRobot, Is.False);
             var card = Object.FindObjectsByType<Text>(FindObjectsSortMode.None).Single(t => t.name == "WindowContract");
@@ -185,7 +189,7 @@ public sealed class OrderCompletionTests
             TestContext.WriteLine($"First arrival: {firstArrival:F2}s; repeat arrival: {repeatArrival:F2}s.");
             Assert.That(repeatArrival, Is.LessThan(firstArrival - 0.7f));
             Assert.That(session.ActiveOrder, Is.Null, "The next visitor must not be accepted automatically.");
-            Assert.That(session.Window.TryTakeVisitor(out _), Is.False, "The next visitor requires a conversation.");
+            Assert.That(session.Window.TryAcceptCard(out _), Is.False, "The next visitor requires a conversation.");
             Assert.That(card.text, Does.Contain(session.OfferedOrder.ClientName));
             Assert.That(session.Balance, Is.EqualTo(expectedBalance));
             if (i == 0) Assert.That(session.OfferedOrder.OrderId, Is.Not.EqualTo(firstTemplate));

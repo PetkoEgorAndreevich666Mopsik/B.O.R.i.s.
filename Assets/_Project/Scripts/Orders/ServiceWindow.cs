@@ -46,8 +46,9 @@ namespace BORis
         public ServiceWindowPhase Phase { get; private set; } = ServiceWindowPhase.Loading;
         public bool IsBusy => sequence != null;
         public bool HasHeardRequest { get; private set; }
-        static string PickupPrompt => SettingsMenu.ToggleHoldEnabled ? "ЛКМ на корпусе · принять и взять"
-            : "Удерживайте ЛКМ на корпусе · принять";
+        internal event System.Action<OrderDefinition, int> Paid;
+        public bool CardAvailable => !IsBusy && Robot != null && IsVisitor(Robot)
+            && Phase is ServiceWindowPhase.AwaitingConversation or ServiceWindowPhase.AwaitingPickup;
         public float DoorOpenness { get; private set; }
         public float BeltDirection { get; private set; }
         public Collider SendButton => sendButton;
@@ -194,6 +195,14 @@ namespace BORis
             RefreshDisplay();
         }
 
+        internal void RestoreVisitor()
+        {
+            displayedOrder = session.OfferedOrder;
+            introductionSignalPlayed = true;
+            Phase = ServiceWindowPhase.AwaitingConversation;
+            RefreshDisplay();
+        }
+
         public bool Talk(out string reason)
         {
             reason = "";
@@ -216,30 +225,29 @@ namespace BORis
             return true;
         }
 
-        public bool TryTakeVisitor(out string reason)
+        public bool TryAcceptCard(out string reason)
         {
             reason = "";
             if (IsBusy || Phase != ServiceWindowPhase.AwaitingPickup || !HasHeardRequest)
-                reason = session.IsIntroductionPending ? "Сначала прочтите карточку: коротко нажмите ЛКМ"
-                    : "Сначала поговорите с роботом: коротко нажмите ЛКМ";
+                reason = session.IsIntroductionPending ? "Сначала прочтите карточку" : "Сначала поговорите с роботом";
             else if (displayedOrder != session.OfferedOrder || !IsVisitor(Robot))
                 reason = "Предложение изменилось. Дождитесь посетителя";
             else if (!(session.IsIntroductionPending ? Robot.CanTransport(out reason) : Robot.CanRunTest(out reason))) return false;
             if (reason.Length > 0) return false;
-            Robot.ResetServicePose();
             if (!session.TryAcceptOrder(out reason)) return false;
-            if (!session.Transport.TryPickUp(out reason)) return false;
+            Robot.ResetServicePose();
+            speechUntil = 0f;
             Phase = ServiceWindowPhase.InRepair;
-            if (!session.IsIntroductionPending)
-                Speak("Подхватывай за корпус. Руку побереги — я ещё на неё рассчитываю.", 5f);
+            RefreshDisplay();
             return true;
         }
 
         public bool TrySend(out string reason)
         {
+            if (!session.IsProgressReady) return session.TryReloadProgress(out reason);
             if (CanCallVisitor)
             {
-                if (!session.TryContinueWithoutEquipment(out reason)) return false;
+                if (!session.TryCallVisitor(out reason)) return false;
                 sequence = StartCoroutine(Arrive());
                 return true;
             }
@@ -312,8 +320,9 @@ namespace BORis
             yield return MoveDoor(false);
             if (session.TryDeliverOrder(instance, out string reason))
             {
-                lastReceipt = $"ОПЛАЧЕНО  +{reward} ед.\nСпасибо за работу!";
+                lastReceipt = $"ВЫПОЛНЕНО  /  ОПЛАЧЕНО  +{reward} ед.";
                 Phase = ServiceWindowPhase.WaitingForNext;
+                Paid?.Invoke(displayedOrder, reward);
             }
             else
             {
@@ -435,11 +444,11 @@ namespace BORis
                 details = Phase switch
                 {
                     ServiceWindowPhase.Loading => CanStartIntroduction
-                        ? "Борис прибыл. Нажмите «Вызвать»." : "Включите основной свет у двери.",
+                        ? "Борис · нет связи\nЖдёт ответа · Мира со склада" : "Включите основной свет у двери.",
                     ServiceWindowPhase.Arriving => "Дождитесь остановки ленты.",
-                    ServiceWindowPhase.AwaitingConversation => "Карточка Бориса · коротко нажмите ЛКМ.",
-                    ServiceWindowPhase.AwaitingPickup => displayedOrder.Symptom + "\n\n" + PickupPrompt,
-                    _ => displayedOrder?.Symptom + "\n\nСтанция и комплект у верстака."
+                    ServiceWindowPhase.AwaitingConversation or ServiceWindowPhase.AwaitingPickup
+                        => "Борис прибыл · откройте карточку",
+                    _ => "Борис · в работе\nСтанция и комплект у верстака."
                 };
             }
             else if (Phase == ServiceWindowPhase.Arriving || Phase == ServiceWindowPhase.Departing)
@@ -461,7 +470,7 @@ namespace BORis
                 details = session.EquipmentOfferPending
                     ? lastReceipt + "\nДоступна паяльная станция"
                     : lastReceipt;
-                if (CanCallVisitor) details += "\nВызовите следующего посетителя";
+                if (CanCallVisitor) details += "\nВызвать · " + session.OfferedOrder.ClientName;
             }
             else
             {
@@ -469,8 +478,7 @@ namespace BORis
                 bool ready = session.CanDeliverOrder(out string reason);
                 state = session.ActiveOrder == null ? "ПОСЕТИТЕЛЬ ЖДЁТ" : ready ? "ГОТОВ К ВЫДАЧЕ" : "НА ОБСЛУЖИВАНИИ";
                 details = displayedOrder == null ? "" : $"{displayedOrder.ClientName}  /  {displayedOrder.Reward} ед.\n\n"
-                    + (HasHeardRequest ? displayedOrder.Symptom : "ЛКМ · Разговор");
-                if (Phase == ServiceWindowPhase.AwaitingPickup) details += "\n" + PickupPrompt;
+                    + (HasHeardRequest ? displayedOrder.Symptom : "Откройте карточку");
                 if (onPlatform) details = ready ? "Готов к выдаче"
                     : reason;
                 if (ready) light = new Color(.35f, 1f, .5f);
@@ -479,9 +487,8 @@ namespace BORis
             if (contractLabel.text != details) contractLabel.text = details;
             if (buttonLabel != null)
             {
-                string action = CanCallVisitor ? "ВЫЗВАТЬ" : session.IsBorisWalking ? "ОЖИДАНИЕ" : session.IsIntroductionPending
-                    ? Phase == ServiceWindowPhase.AwaitingConversation || Phase == ServiceWindowPhase.AwaitingPickup
-                        ? "КАРТОЧКА" : "РЕМОНТ" : "ОТПРАВИТЬ";
+                string action = CardAvailable ? "КАРТОЧКА" : CanCallVisitor ? "ВЫЗВАТЬ"
+                    : session.IsBorisWalking || IsBusy ? "ОЖИДАНИЕ" : session.IsIntroductionPending ? "РЕМОНТ" : "ОТПРАВИТЬ";
                 if (buttonLabel.text != action) buttonLabel.text = action;
             }
             lightProperties.SetColor("_BaseColor", light);

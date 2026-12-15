@@ -73,14 +73,20 @@ public sealed class OrderFlowTests
         Assert.That(workbench.HasRobot, Is.False);
         Assert.That(session.ActiveRobot, Is.Null);
         Face(Object.FindAnyObjectByType<Workbench>().transform.TransformPoint(new Vector3(0f, 0f, -2.2f)));
+        // At eye level the ray passes above the empty bench. Aim at its actual surface.
+        MainMenuFlowTests.LookAt(player, GameObject.Find("ServiceMat").GetComponent<Collider>().bounds.center);
         yield return WorkshopTestInput.Interact();
         Assert.That(interaction.PointedWorkbench, Is.SameAs(workbench));
         Assert.That(interaction.IsAtWorkbench, Is.False);
         Assert.That(interaction.Feedback, Does.Contain("окна"));
+        yield return WaitForVisitor();
+        yield return WorkshopTestInput.Interact();
+        Assert.That(interaction.Feedback, Does.Contain("карточку"));
+        Assert.That(session.ActiveOrder, Is.Null);
     }
 
     [UnityTest]
-    public IEnumerator ShortClickTalksAndHoldAcceptsExactlyOneVisibleVisitor()
+    public IEnumerator CardAcceptsExactlyOneVisibleVisitorAndHoldCarriesIt()
     {
         yield return WaitForVisitor();
         RobotRepair visitor = session.VisitorRobot;
@@ -90,6 +96,11 @@ public sealed class OrderFlowTests
         Assert.That(session.Window.SpeechText, Does.Contain(session.OfferedOrder.Symptom));
         Assert.That(session.ActiveOrder, Is.Null, "Reading the request must not accept it.");
         Assert.That(interaction.IsAtWorkbench, Is.False);
+        Assert.That(interaction.ReadingCard, Is.True);
+        GameObject.Find("AcceptOrder").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        GameObject.Find("CloseCard").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+        yield return null;
         Assert.That(Cursor.visible, Is.False);
         Vector3 position = player.transform.position;
         InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.D));
@@ -151,7 +162,7 @@ public sealed class OrderFlowTests
 
     void AimAtVisitor()
     {
-        Vector3 target = session.VisitorRobot.InspectionPivot.GetComponentInChildren<Renderer>().bounds.center;
+        Vector3 target = session.Window.Robot.InspectionPivot.GetComponentInChildren<Renderer>().bounds.center;
         var controller = player.GetComponent<CharacterController>();
         controller.enabled = false;
         Vector3 position = target + session.Window.transform.forward * 1.8f;

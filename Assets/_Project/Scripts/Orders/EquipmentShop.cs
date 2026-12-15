@@ -129,7 +129,10 @@ namespace BORis
             {
                 OrderDefinition order = session.ActiveOrder ?? (window.Robot != null ? window.DisplayedOrder : null);
                 var brief = new StringBuilder();
-                if (order == null) brief.Append("<b>ОКНО СВОБОДНО</b>");
+                if (window.Phase == ServiceWindowPhase.Arriving) brief.Append("<b>ЛЕНТА В ДВИЖЕНИИ</b>\n\nДождитесь остановки.");
+                else if (order == null && session.IsIntroductionPending)
+                    brief.Append("<b>ПРИЁМ ЗАКРЫТ</b>\n\nБорис не отвечает.\nМира со склада ждёт открытия мастерской.");
+                else if (order == null) brief.Append("<b>ОКНО СВОБОДНО</b>");
                 else if (session.IsIntroductionPending)
                 {
                     brief.Append(window.HasHeardRequest ? order.Symptom : "Карточка Бориса доступна у окна.");
@@ -139,7 +142,7 @@ namespace BORis
                     brief.Append($"<b>{order.ClientName.ToUpperInvariant()}  /  {order.Reward} ед.</b>\n");
                     if (session.ActiveOrder != null || window.HasHeardRequest)
                         brief.Append($"\n{order.Symptom}");
-                    else brief.Append("\nПоговорите с роботом у окна.");
+                    else brief.Append("\nОткройте карточку у окна.");
                 }
                 description.text = brief.ToString();
                 status.text = !session.IsProgressReady ? session.SaveStatus : ordered ? window.ParcelStatus

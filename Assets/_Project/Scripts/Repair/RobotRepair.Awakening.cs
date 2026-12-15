@@ -34,6 +34,46 @@ namespace BORis
         public bool IsTalkTarget(Collider target) => CanTalk && target != null
             && target.transform.IsChildOf(serviceHead);
 
+        // Walk disables repair colliders. Keep the companion approachable without blocking the belt.
+        internal bool FacingCounterGuest(Camera camera, float reach, float obstacle)
+        {
+            if (Walk == null || !Walk.AtCounter || serviceHead == null) return false;
+            var ray = new Ray(camera.transform.position, camera.transform.forward);
+            var bounds = new Bounds((serviceHead.position + InspectionPivot.position) * .5f, new Vector3(.56f,.76f,.56f));
+            return bounds.IntersectRay(ray, out float d) && d <= Mathf.Min(reach, obstacle);
+        }
+
+        internal void ChatAtCounter(Camera view, WorkshopSession session)
+        {
+            if (speaking != null || Walk == null || !Walk.AtCounter) return;
+            string line = session.ActiveOrder != null
+                ? "Если захочешь свериться, позови меня прямо с верстака."
+                : session.CompletedOrders == 0 ? "Мира просила передать привет? А я всё помню её кораблик."
+                : "Помнишь, как шумела здесь очередь? Я и забыл, как мне этого не хватало.";
+            speaking = StartCoroutine(CounterReply(view, line));
+        }
+
+        IEnumerator CounterReply(Camera view, string line)
+        {
+            WorkshopAudio.Play(WorkshopSound.BorisServo, .13f, serviceHead.position);
+            Quaternion rest = serviceHead.localRotation;
+            BorisSubtitle = "Борис · " + line;
+            for (float t = 0; t < 4.6f && view != null && Vector3.Distance(view.transform.position, serviceHead.position) < 4; t += Time.deltaTime)
+            {
+                FaceServiceVisitor(view.transform.position);
+                yield return null;
+            }
+            BorisSubtitle = "";
+            Quaternion turned = serviceHead.localRotation;
+            for (float t = 0; t < 1; t += Time.deltaTime * 2.5f)
+            {
+                serviceHead.localRotation = Quaternion.Slerp(turned, rest, Mathf.SmoothStep(0,1,t));
+                yield return null;
+            }
+            serviceHead.localRotation = rest;
+            speaking = null;
+        }
+
         IEnumerator Awaken()
         {
             // The rigid gripper shares its pivot with the arm. Settle the test sweep
@@ -111,6 +151,10 @@ namespace BORis
                 if (view != null) FaceServiceVisitor(view.transform.position);
                 yield return null;
             }
+            BorisSubtitle = "";
+            yield return new WaitForSecondsRealtime(.36f);
+            BorisSubtitle = "Борис · А мы… снова открываемся?";
+            yield return new WaitForSecondsRealtime(2.35f);
             speaking = null;
             EndBorisSpeech();
         }

@@ -141,6 +141,37 @@ namespace BORis
         {
             BorisSubtitle = "Первый заказ завершён · Приём открыт";
             yield return new WaitForSecondsRealtime(2.4f);
+            if (Walk.UsedCurtains) yield return InviteMira();
+            else yield return StayAtCounter();
+            speaking = null;
+            EndBorisSpeech();
+        }
+
+        IEnumerator InviteMira()
+        {
+            var view = Camera.main;
+            var rest = serviceHead.localRotation;
+            WorkshopAudio.Play(WorkshopSound.BorisServo, .15f, serviceHead.position);
+            BorisSubtitle = "Борис: Мира? Она всё ещё работает на складе?";
+            for (float t = 0; t < 3f; t += Time.deltaTime)
+            {
+                if (t < .85f)
+                    serviceHead.localRotation = Quaternion.Slerp(rest, Quaternion.Euler(9, 24, 0), Ease(t, 0, .54f));
+                else if (view != null) FaceServiceVisitor(view.transform.position);
+                yield return null;
+            }
+            BorisSubtitle = "Борис: Ну что, напарник… позовём первого клиента?";
+            for (float t = 0; t < 4.4f; t += Time.deltaTime)
+            {
+                if (t < 3.9f && view != null) FaceServiceVisitor(view.transform.position);
+                else serviceHead.localRotation = Quaternion.Slerp(serviceHead.localRotation, rest, Ease(t, 3.9f, 4.4f));
+                yield return null;
+            }
+            serviceHead.localRotation = rest;
+        }
+
+        IEnumerator StayAtCounter()
+        {
             if (speech == null) speech = serviceHead.gameObject.AddComponent<AudioSource>();
             speech.playOnAwake = false;
             speech.volume = .64f;
@@ -158,8 +189,6 @@ namespace BORis
             speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisStay");
             if (speech.clip != null) speech.Play();
             yield return new WaitForSecondsRealtime(4.4f);
-            speaking = null;
-            EndBorisSpeech();
         }
     }
 }

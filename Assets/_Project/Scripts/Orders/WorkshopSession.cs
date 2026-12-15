@@ -20,6 +20,37 @@ namespace BORis
         public RobotTransport Transport => transport;
         public ServiceWindow Window => serviceWindow;
         public WorkshopOpening Opening => opening;
+        public FirstArrival Arrival { get; private set; }
+        public bool TabletConnected => Arrival == null || Arrival.Connected;
+        public string[] CompletedOrderIds { get; private set; } = System.Array.Empty<string>();
+        bool visitorCalled;
+
+        public string RoomGoal
+        {
+            get
+            {
+                if (!IsProgressReady) return "";
+                if (serviceWindow == null) return "";
+                if (IsBorisWalking) return "";
+                if (serviceWindow.IsBusy) return serviceWindow.Phase == ServiceWindowPhase.Departing
+                    ? "Дождитесь выдачи заказа" : "Дождитесь остановки ленты";
+                if (VisitorRobot != null) return $"Откройте карточку у окна · {OfferedOrder.ClientName}";
+                if (ActiveOrder != null)
+                {
+                    if (transport != null && transport.IsAtDelivery) return IsRepairComplete
+                        ? "Отправьте робота кнопкой у окна" : "Верните робота на верстак";
+                    if (IsRepairComplete) return "Отнесите робота на ленту для выдачи";
+                    if (workbench.HasRobot) return "Верстак · " + RepairChecklistView.GoalFor(ActiveRobot, ActiveOrder,
+                        !ActiveOrder.RequiresCleaning || ActiveRobot.CheckCleaning(out _), false);
+                    return IsIntroductionPending ? "Перенесите Бориса на верстак" : "Перенесите робота на верстак";
+                }
+                if (IsIntroductionPending && Arrival != null && !string.IsNullOrEmpty(Arrival.Goal)) return Arrival.Goal;
+                if (SolderingStationOrdered) return serviceWindow.ParcelStatus;
+                if (EquipmentOfferPending) return "Проверьте предложение на терминале";
+                if (IsIntroductionPending) return "Вызовите Бориса у окна приёма";
+                return serviceWindow.CanCallVisitor ? $"Вызовите клиента · {OfferedOrder.ClientName}" : "";
+            }
+        }
         [SerializeField] OrderDefinition[] orders = System.Array.Empty<OrderDefinition>();
         // shortcut: scene-authored readiness; enable only after the soldering tool and its orders are integrated.
         [SerializeField] bool solderingRepairsReady;
@@ -149,6 +180,8 @@ namespace BORis
                 SolderingStationOrdered = data != null && data.solderingStationOrdered;
                 EquipmentOfferPending = data != null && data.equipmentOfferPending;
                 CompletedOrders = data != null ? data.completedOrders : 0;
+                CompletedOrderIds = data?.completedOrderIds ?? System.Array.Empty<string>();
+                visitorCalled = data != null && data.visitorCalled;
                 nextOrder = restoredNext;
                 ActiveOrder = restoredOrder;
                 ActiveOrderId = data?.activeInstance;
@@ -181,14 +214,26 @@ namespace BORis
                         introductionKit.SetActive(false);
                     }
                     if (weather != null && data != null) coast = weather.Restore(data.coast);
-                    bool firstArrival = introduction && restoredOrder == null && !coast.started;
-                    if (opening != null) opening.Prepare(firstArrival);
+                    bool firstArrival = introduction && restoredOrder == null && !visitorCalled && !coast.started;
+                    if (opening != null) opening.Prepare(firstArrival, standaloneIntroduction && introduction);
                     Transform start = firstArrival && opening != null ? opening.CorridorStart : introductionStart;
-                    if (start != null) FindFirstObjectByType<PlayerController>()?.PlaceAt(start);
+                    var player = FindAnyObjectByType<PlayerController>();
+                    if (start != null && player != null) player.PlaceAt(start);
+                    if (standaloneIntroduction && player != null)
+                    {
+                        var arrival = data?.arrival ?? default;
+                        // Pre-tablet v2 repairs already had access to the repair journal.
+                        if (!arrival.visited && (!introduction || restoredOrder != null))
+                            arrival.visited = arrival.caseOpen = arrival.tabletTaken = arrival.connected = arrival.messageSeen = true;
+                        Arrival = gameObject.AddComponent<FirstArrival>();
+                        Arrival.Prepare(this, player, firstArrival && !arrival.visited, arrival);
+                    }
                 }
                 lastDeliveredInstance = data?.lastDeliveredInstance;
                 IsProgressReady = true;
-                if (Companion != null && ActiveOrder == null && serviceWindow != null)
+                if (visitorCalled && serviceWindow != null && TryPrepareVisitor(out _))
+                    serviceWindow.RestoreVisitor();
+                else if (Companion != null && ActiveOrder == null && serviceWindow != null)
                     serviceWindow.OpenReception(false);
                 SaveStatus = reason.Length > 0 ? reason : savedAtWorkbench ? "Борис на верстаке. Этапы ремонта восстановлены."
                     : introduction ? restoredOrder != null ? "Борис ждёт на ленте." : "Завершённые этапы ремонта Бориса сохраняются."
@@ -211,8 +256,24 @@ namespace BORis
             activeReward = ActiveOrderReward, lastDeliveredInstance = lastDeliveredInstance,
             introductionAtWorkbench = savedAtWorkbench, introductionCoverParked = savedCoverParked,
             introductionCleanZones = savedCleanZones, introductionRepair = savedRepair,
-            coast = this.coast
+            coast = this.coast, arrival = Arrival != null ? Arrival.Progress : default,
+            visitorCalled = visitorCalled, completedOrderIds = CompletedOrderIds
         };
+
+        internal bool SaveArrival() => IsProgressReady && Save(Snapshot(), "Планшет · C-07", out _);
+
+        // Persist intent before the motor starts. Reload always lands at the safe end of travel.
+        internal bool TryCallVisitor(out string reason)
+        {
+            if (!UsesIntroductionProfile) return TryContinueWithoutEquipment(out reason);
+            var state = Snapshot();
+            state.equipmentOfferPending = false;
+            state.visitorCalled = true;
+            if (!Save(state, "Вызов сохранён.", out reason)) return false;
+            EquipmentOfferPending = false;
+            visitorCalled = true;
+            return true;
+        }
 
         void LateUpdate()
         {
@@ -296,7 +357,6 @@ namespace BORis
             if (visitorRobot == null) { reason = "Не удалось подготовить посетителя"; return false; }
             if (IsIntroductionPending) workbench.PrepareIntroduction(introductionKit.transform);
             if (transport != null) transport.ReceiveRobot();
-            if (!IsIntroductionPending) WorkshopAudio.Play(WorkshopSound.OrderAccepted, .3f);
             return true;
         }
 
@@ -319,6 +379,7 @@ namespace BORis
             var snapshot = Snapshot();
             snapshot.equipmentOfferPending = false;
             snapshot.activeOrder = offeredOrder.OrderId;
+            snapshot.visitorCalled = false;
             snapshot.activeInstance = System.Guid.NewGuid().ToString("N");
             snapshot.activeReward = offeredOrder.Reward;
             if (!Save(snapshot, IsIntroductionPending ? "Борис на ленте. Заказ сохранён."
@@ -328,6 +389,7 @@ namespace BORis
                 return false;
             }
             ActiveOrder = offeredOrder;
+            visitorCalled = false;
             EquipmentOfferPending = false;
             ActiveOrderId = snapshot.activeInstance;
             ActiveOrderReward = offeredOrder.Reward;
@@ -425,6 +487,7 @@ namespace BORis
             savedCleanZones = 0;
             savedRepair = default;
             Companion = robot;
+            if (opening != null) opening.CompleteIntroduction();
             workbench.ReleaseCompanion();
             introductionKit.SetActive(false);
             serviceWindow.OpenReception(true);
@@ -470,6 +533,10 @@ namespace BORis
             snapshot.equipmentOfferPending = !HasSolderingStation && !SolderingStationOrdered && solderingRepairsReady
                 && Balance < SolderingStationPrice && snapshot.balance >= SolderingStationPrice;
             snapshot.completedOrders++;
+            int keep = Mathf.Min(CompletedOrderIds.Length, 7);
+            snapshot.completedOrderIds = new string[keep + 1];
+            System.Array.Copy(CompletedOrderIds, CompletedOrderIds.Length - keep, snapshot.completedOrderIds, 0, keep);
+            snapshot.completedOrderIds[keep] = ActiveOrder.OrderId;
             snapshot.activeOrder = snapshot.activeInstance = "";
             snapshot.activeReward = 0;
             snapshot.lastDeliveredInstance = ActiveOrderId;
@@ -481,6 +548,7 @@ namespace BORis
             Balance += ActiveOrderReward;
             EquipmentOfferPending = snapshot.equipmentOfferPending;
             CompletedOrders++;
+            CompletedOrderIds = snapshot.completedOrderIds;
             ActiveOrder = null;
             ActiveOrderId = null;
             ActiveOrderReward = 0;

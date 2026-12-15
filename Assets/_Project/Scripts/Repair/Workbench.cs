@@ -52,6 +52,8 @@ namespace BORis
         public string InspectionName => framingPart != null && robot != null ? robot.PartLabel(framingPart) : "Робот";
 
         public bool IsOccupied => view != null;
+        internal Vector3 StandingEye => previousPosition;
+        internal float StandingFieldOfView => previousFieldOfView;
         internal Pose SupportedPose => IsOccupied ? robotRestPose
             : new Pose(robot.InspectionPivot.position, robot.InspectionPivot.rotation);
         // Zoom moves the inspected object rather than the camera. Keep the whole

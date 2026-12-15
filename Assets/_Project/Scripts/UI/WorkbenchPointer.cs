@@ -24,7 +24,7 @@ namespace BORis
         {
             if (interaction == null) interaction = GetComponentInParent<InteractionController>();
             Mode = WorkbenchPointerMode.Hidden;
-            if (interaction != null && interaction.IsAtWorkbench)
+            if (interaction != null && interaction.IsAtWorkbench && interaction.Session?.Arrival?.BlocksInput != true)
             {
                 bool overUI = interaction.IsPointerOverUI;
                 bool tool = interaction.BrushSelected || interaction.SolderingSelected

@@ -39,6 +39,11 @@ namespace BORis
         public bool TryPickUp(out string reason)
         {
             reason = "";
+            if (session != null && session.VisitorRobot != null)
+            {
+                reason = "Сначала откройте карточку и возьмите заказ в работу";
+                return false;
+            }
             if (session != null && session.Window != null && session.Window.Phase == ServiceWindowPhase.Departing)
             {
                 reason = "Дождитесь окончания отправки";

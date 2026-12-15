@@ -79,9 +79,14 @@ namespace BORis
         const int RequiredCleanZones = 7;
         // Absent in older saves and in the original workshop.
         public CoastalWeather.State coast;
+        public FirstArrival.State arrival;
+        public bool visitorCalled;
+        public string[] completedOrderIds;
 
         public bool IsValid => (version == 1 || version == 2) && balance >= 0 && completedOrders >= 0 && activeReward >= 0
             && !(hasSolderingStation && solderingStationOrdered)
+            && (!visitorCalled || version == 2 && string.IsNullOrEmpty(activeOrder) && !solderingStationOrdered)
+            && (completedOrderIds == null || completedOrderIds.Length <= 8 && completedOrderIds.Length <= completedOrders)
             && !string.IsNullOrWhiteSpace(nextOrder)
             && (version == 2 || !introductionAtWorkbench && !introductionCoverParked && introductionCleanZones == 0)
             && introductionCleanZones >= 0

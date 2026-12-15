@@ -47,12 +47,15 @@ namespace BORis
         [SerializeField, Min(0f)] float daylightIntensity = 1.3f;
         bool curtainsOpen;
         float curtainProgress;
+        WorkshopDoor balcony;
+        public bool AwaitingBoris { get; private set; }
+        CoastReveal reveal;
 
         public Transform CorridorStart => corridorStart;
         public WorkshopDoor EntryDoor => entryDoor;
         public bool HasStartedShift { get; private set; }
 
-        public void Prepare(bool firstArrival)
+        public void Prepare(bool firstArrival, bool introductionPending = false)
         {
             gameObject.SetActive(true);
             entryDoor.enabled = true;
@@ -64,15 +67,50 @@ namespace BORis
             {
                 calibrationLight.Set(false);
                 stockLight.Set(false);
+                balcony = System.Array.Find(FindObjectsByType<WorkshopDoor>(), door => door != entryDoor);
+                AwaitingBoris = introductionPending;
+                if (balcony != null) balcony.enabled = !AwaitingBoris;
+                if (reveal == null)
+                {
+                    reveal = gameObject.AddComponent<CoastReveal>();
+                    reveal.Prepare(this, curtainControl.GetComponent<Renderer>().sharedMaterial);
+                }
             }
-            curtainsOpen = !firstArrival;
+            curtainsOpen = !firstArrival && !AwaitingBoris;
             curtainProgress = curtainsOpen ? 1f : 0f;
             ApplyCurtains();
+        }
+
+        internal void RevealCoast()
+        {
+            if (!AwaitingBoris || curtainsOpen) return;
+            curtainsOpen = true;
+            WorkshopAudio.Play(WorkshopSound.UiClick, .47f, reveal.Button);
+            reveal.RunMotor();
+        }
+
+        // Opening the curtains and opening reception share a single durable
+        // checkpoint. A failed final write must leave the original repair playable.
+        internal void ResetCoast()
+        {
+            if (!AwaitingBoris) return;
+            curtainsOpen = false;
+            curtainProgress = 0f;
+            ApplyCurtains();
+        }
+
+        internal void CompleteIntroduction()
+        {
+            if (!AwaitingBoris) return;
+            AwaitingBoris = false;
+            if (balcony != null) balcony.enabled = true;
         }
 
         public string ActionFor(Collider target)
         {
             if (!isActiveAndEnabled || target == null) return "";
+            if (Locked(target))
+                return "Шторы откроет Борис, когда снова встанет на ноги";
             if (signs != null)
             {
                 if (target == mainLight.control) return signs.Read(mainLight.IsOn ? "main.off" : "main.on");
@@ -91,14 +129,18 @@ namespace BORis
 
         bool IsCurtain(Collider target)
         {
-            if (target == curtainControl) return true;
+            if (target == curtainControl || reveal != null && target == reveal.Pendant) return true;
             foreach (var curtain in curtains)
                 if (target.transform == curtain.panel) return true;
             return false;
         }
 
+        bool Locked(Collider target) => AwaitingBoris && (IsCurtain(target)
+            || balcony != null && target.GetComponentInParent<WorkshopDoor>() == balcony);
+
         public void Interact(Collider target)
         {
+            if (Locked(target)) return;
             if (target == mainLight.control)
             {
                 mainLight.Set(!mainLight.IsOn);
@@ -116,7 +158,7 @@ namespace BORis
         {
             float target = curtainsOpen ? 1f : 0f;
             if (curtainProgress == target) return;
-            curtainProgress = Mathf.MoveTowards(curtainProgress, target, Time.deltaTime / .8f);
+            curtainProgress = Mathf.MoveTowards(curtainProgress, target, Time.deltaTime / (AwaitingBoris ? 2.6f : .8f));
             ApplyCurtains();
         }
 

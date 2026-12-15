@@ -4,6 +4,7 @@ using System.IO;
 using BORis;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -11,6 +12,16 @@ using Object = UnityEngine.Object;
 public sealed class BorisReceptionSaveTests
 {
     FileStream lockedSave;
+    InputTestFixture input;
+
+    [UnityTearDown]
+    public IEnumerator LeaveBench()
+    {
+        if (input == null) yield break;
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
+        input.TearDown();
+        input = null;
+    }
 
     [TearDown]
     public void UnlockSave()
@@ -95,9 +106,88 @@ public sealed class BorisReceptionSaveTests
     }
 
     [UnityTest]
+    public IEnumerator FirstPanoramaBelongsToTheRepairedHandBeforeReceptionOpens()
+    {
+        input = new InputTestFixture();
+        input.Setup();
+        InputSystem.AddDevice<Keyboard>();
+        InputSystem.AddDevice<Mouse>();
+        yield return Continue(ReadyForWalk());
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var robot = session.ActiveRobot;
+        var view = player.View;
+        var fov = view.fieldOfView;
+        var eyes = view.transform.localPosition;
+        var control = session.Opening.GetComponent<CoastReveal>();
+        var label = Array.Find(Object.FindObjectsByType<UnityEngine.UI.Text>(FindObjectsInactive.Include),
+            text => text.name == "Hint");
+        void Capture(string name) => MainMenuFlowTests.SaveFrame(view, label, "coast-" + name, true);
+        session.Opening.Interact(control.Pendant);
+        var bench = Object.FindAnyObjectByType<Workbench>();
+        var controller = player.GetComponent<CharacterController>();
+        controller.enabled = false;
+        player.transform.SetPositionAndRotation(bench.transform.position + new Vector3(0, .04f, -1.7f), Quaternion.identity);
+        controller.enabled = true;
+        Physics.SyncTransforms();
+        yield return null;
+        yield return WorkshopTestInput.Interact(1.5f);
+        Assert.That(bench.IsOccupied, Is.True);
+        Assert.That(robot.RunTest(out string reason), Is.True, reason);
+        yield return new WaitUntil(() => robot.Walk.ShowingCoast, TimeSpan.FromSeconds(30),
+            () => Assert.Fail($"Did not reach curtains at {robot.InspectionPivot.position}"));
+        Assert.That(bench.IsOccupied, Is.True);
+        Capture("00-approach");
+        Assert.That(session.Opening.CurtainProgress, Is.Zero);
+        yield return new WaitUntil(() => session.Opening.CurtainProgress > 0, TimeSpan.FromSeconds(5),
+            () => Assert.Fail("No motor movement"));
+        yield return new WaitForSeconds(.09f);
+        Assert.That(control.Pendant.GetComponent<AudioSource>().isPlaying, Is.True);
+        Assert.That(control.GetComponent<AudioSource>().isPlaying, Is.True);
+        Assert.That(GameObject.Find("Old harbour light"), Is.Not.Null);
+        var jaws = robot.InspectionPivot.Find("ShoulderPivot/Arm");
+        Assert.That(Vector3.Distance(jaws.TransformPoint(1.03f, 0, 0), control.Button), Is.LessThan(.039f));
+        Capture("01-button");
+        Assert.That(session.Window.CanCallVisitor, Is.False);
+        yield return new WaitForSeconds(1.33f);
+        Capture("02-motor");
+        yield return new WaitForSeconds(1.28f);
+        Capture("03-window");
+        yield return new WaitForSeconds(2.35f);
+        Capture("04-title");
+        var title = GameObject.Find("Coast title").GetComponent<UnityEngine.UI.Text>();
+        Assert.That(title.text, Is.EqualTo("B.O.R.i.S."));
+        Assert.That(title.color.a, Is.GreaterThan(.8f));
+        Assert.That(session.Opening.CurtainProgress, Is.EqualTo(1f));
+        Assert.That(session.IsIntroductionPending && session.Companion == null, Is.True);
+        Assert.That(view.transform.position.z, Is.GreaterThan(2f));
+        var start = robot.InspectionPivot.position;
+        yield return new WaitUntil(() => robot.InspectionPivot.position.x < start.x - 1.75f,
+            TimeSpan.FromSeconds(8), () => Assert.Fail("Did not leave switch"));
+        Capture("05-return");
+        yield return new WaitForSeconds(2.3f);
+        Capture("05b-aisle");
+        Assert.That(title.gameObject.activeSelf, Is.False);
+        yield return new WaitUntil(() => session.Companion != null && !player.IsReturning, TimeSpan.FromSeconds(14),
+            () => Assert.Fail("Did not open reception"));
+        Assert.That(bench.IsOccupied, Is.False);
+        Assert.That(view.fieldOfView, Is.EqualTo(fov).Within(.01f));
+        Assert.That(view.transform.localPosition, Is.EqualTo(eyes));
+        Assert.That(session.Companion, Is.SameAs(robot));
+        Assert.That(control.Pendant.GetComponent<AudioSource>().isPlaying, Is.False);
+        Assert.That(control.GetComponent<AudioSource>().isPlaying, Is.False);
+        Assert.That(session.Window.CanCallVisitor, Is.True);
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("A-001"));
+        yield return new WaitForSeconds(2.75f);
+        Capture("06-counter");
+        Assert.That(robot.BorisSubtitle, Does.Contain("Мира"));
+    }
+
+    [UnityTest]
     public IEnumerator ReloadMidWalkAndRetryLockedFinalSaveKeepsOneBorisAndTheSameOrder()
     {
         var saved = ReadyForWalk();
+        saved.coast = new CoastalWeather.State { started = true, hour = 21.4f };
         yield return Continue(saved);
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         var robot = session.ActiveRobot;
@@ -116,6 +206,8 @@ public sealed class BorisReceptionSaveTests
         Assert.That(robot.InspectionPivot.position, Is.EqualTo(seated));
         Assert.That(robot.WeldedLimbs, Is.EqualTo(7));
         Assert.That(robot.Leaving || session.Window.CanCallVisitor, Is.False);
+        Assert.That(session.Opening.AwaitingBoris, Is.True);
+        Assert.That(session.Opening.CurtainProgress, Is.Zero);
         var ramp = Object.FindAnyObjectByType<BorisRamp>();
         var player = Object.FindAnyObjectByType<PlayerController>();
         var controller = player.GetComponent<CharacterController>();
@@ -124,7 +216,7 @@ public sealed class BorisReceptionSaveTests
         player.transform.position = ramp.Counter + Vector3.up * .05f;
         controller.enabled = true;
         Assert.That(robot.RunTest(out reason), Is.True, reason);
-        yield return new WaitUntil(() => robot.Walk.WaitingForPlayer, TimeSpan.FromSeconds(32),
+        yield return new WaitUntil(() => robot.Walk.WaitingForPlayer, TimeSpan.FromSeconds(55),
             () => Assert.Fail("Player at counter should stop Boris"));
         Assert.That(Vector3.Distance(robot.InspectionPivot.position, ramp.Counter), Is.LessThan(2f));
         Assert.That(session.Window.StatusText, Is.EqualTo("ПОДГОТОВКА К ОТКРЫТИЮ"));
@@ -138,13 +230,31 @@ public sealed class BorisReceptionSaveTests
         Assert.That(session.IsBorisWalking, Is.False,
             $"Blocked save never returned to bench. Boris {robot.InspectionPivot.position}, player {player.transform.position}, waiting {robot.Walk.WaitingForPlayer}, {session.SaveStatus}");
         Assert.That(session.SaveStatus, Does.Contain("Повторите"));
+        Assert.That(session.Opening.AwaitingBoris, Is.True);
+        Assert.That(session.Opening.CurtainProgress, Is.Zero);
         Assert.That(session.ActiveOrderId, Is.EqualTo(saved.activeInstance));
         Assert.That(robot.InspectionPivot.position, Is.EqualTo(seated));
         Assert.That(session.Window.CanCallVisitor, Is.False);
+        // Step out to the lift before repeating. The view must still return to
+        // the same eyes, and this must not move the player through the door.
+        controller.enabled = false;
+        player.transform.position = session.Opening.CorridorStart.position;
+        controller.enabled = true;
+        Vector3 corridorEye = player.View.transform.localPosition;
         Assert.That(robot.RunTest(out reason), Is.True, reason);
-        yield return new WaitUntil(() => session.Companion != null, TimeSpan.FromSeconds(32),
+        yield return new WaitUntil(() => session.Opening.CurtainProgress > 0, TimeSpan.FromSeconds(35),
+            () => Assert.Fail("Retry never reached curtains"));
+        yield return new WaitForSeconds(5.08f);
+        var night = GameObject.Find("Coast title").GetComponent<UnityEngine.UI.Text>();
+        Assert.That(night.color.r, Is.GreaterThan(.9f));
+        MainMenuFlowTests.SaveFrame(player.View, night, "coast-07-night", true);
+        yield return new WaitUntil(() => session.Companion != null, TimeSpan.FromSeconds(55),
             () => Assert.Fail("Retry never opened reception"));
+        Assert.That(player.transform.position.z, Is.EqualTo(session.Opening.CorridorStart.position.z).Within(.05f));
+        Assert.That(player.View.transform.localPosition, Is.EqualTo(corridorEye));
         Assert.That(session.Companion, Is.SameAs(robot));
+        Assert.That(session.Opening.AwaitingBoris, Is.False);
+        Assert.That(session.Opening.CurtainProgress, Is.EqualTo(1));
         Assert.That(session.Window.CanCallVisitor, Is.True);
         Assert.That(Object.FindObjectsByType<RobotRepair>().Length, Is.EqualTo(1));
         var store = new WorkshopProgressStore(session.SavePath, 2);
@@ -189,6 +299,8 @@ public sealed class BorisReceptionSaveTests
         Assert.That(session.Companion, Is.Not.SameAs(session.ActiveRobot));
         Assert.That(session.Companion.GetComponentInParent<Workbench>(), Is.Null);
         Assert.That(session.Companion.Walk.AtCounter, Is.True);
+        Assert.That(session.Opening.AwaitingBoris, Is.False);
+        Assert.That(session.Opening.CurtainProgress, Is.EqualTo(1));
         Assert.That(session.TryOpenReception(session.Companion, out _), Is.False);
         Assert.That(session.TryReloadProgress(out _), Is.False);
         Assert.That(Object.FindObjectsByType<RobotRepair>().Length, Is.EqualTo(2));

@@ -384,8 +384,9 @@ public sealed class WorkshopSaveTests
         Assert.That(File.ReadAllText(PathName), Is.EqualTo("{ corrupted"));
         Assert.That(session.Window.StatusText, Does.Contain("ЗАГРУЗКА"));
         Assert.That(session.Window.Talk(out _), Is.False);
+        Assert.That(session.Window.TrySend(out _), Is.False);
         File.WriteAllText(PathName, JsonUtility.ToJson(Data()));
-        Assert.That(session.Window.Talk(out string reason), Is.True, reason);
+        Assert.That(session.Window.TrySend(out string reason), Is.True, reason);
         Assert.That(session.IsProgressReady, Is.True);
         Assert.That(session.Balance, Is.EqualTo(100));
         Assert.That(session.ActiveOrder, Is.Null, "Retrying a load must not silently accept a new order.");

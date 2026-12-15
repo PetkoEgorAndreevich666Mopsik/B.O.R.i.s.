@@ -75,6 +75,7 @@ namespace BORis
             Storm=Mathf.MoveTowards(Storm,Fronts[front],Time.deltaTime/22);
             var keys=Keyboard.current;
             bool free=keys!=null && !player.IsAtWorkbench && !player.IsAtEquipmentShop && !player.IsAtOrderDesk
+                && !player.ReadingCard && !player.ReadingJournal && session.Arrival?.BlocksInput != true && !session.IsBorisWalking
                 && !session.Transport.IsCarrying && !session.Window.IsBusy && !session.Window.IsCarryingParcel;
             hold=free && keys.nKey.isPressed?hold+Time.deltaTime:0;
             if(hold>=1.2f)

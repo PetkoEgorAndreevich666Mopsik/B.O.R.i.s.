@@ -32,10 +32,16 @@ namespace BORis
         NavMeshAgent agent;
         float progress;
         int swinging;
+        WorkshopOpening opening;
+        CoastReveal reveal;
+        NavMeshPath returnPath;
+        Vector3 byCurtains;
 
         public bool IsWalking { get; private set; }
         public bool AtCounter { get; private set; }
         public bool WaitingForPlayer { get; private set; }
+        public bool ShowingCoast => reveal != null && reveal.Playing;
+        internal bool UsedCurtains => reveal != null;
 
         internal void Initialize(RobotRepair robot, Transform kit, Transform[] limbs)
         {
@@ -54,6 +60,8 @@ namespace BORis
         internal bool TryStart(out string reason)
         {
             reason = "";
+            opening = FindAnyObjectByType<WorkshopOpening>();
+            reveal = opening != null && opening.AwaitingBoris ? opening.GetComponent<CoastReveal>() : null;
             if (!ramp || !pivot || !left || !right || !legs[0] || !legs[1] || !feet[0] || !feet[1])
                 reason = "Проверьте опоры и трап верстака";
             else if (!PrepareFloor())
@@ -80,6 +88,7 @@ namespace BORis
         internal void ReturnToBench()
         {
             StopAllCoroutines();
+            if (opening != null) opening.ResetCoast();
             ReleaseFloor();
             ramp.Deploy(0f);
             IsWalking = AtCounter = WaitingForPlayer = false;
@@ -115,12 +124,17 @@ namespace BORis
             AtCounter = true;
         }
 
-        // Bake only the three strips of clear floor between the ramp and
-        // service window. The table, conveyor and threshold are excluded.
+        // The coast route uses the clear aisle on the sea side of the bench.
+        // Reserve both legs before launching, so a broken path never strands him.
         bool PrepareFloor()
         {
             Vector3 from = ramp.Landing, to = ramp.Counter;
-            float aisle = from.z - 3.12f;
+            if (reveal != null)
+            {
+                byCurtains = reveal.Button + new Vector3(.49f, 0, -.535f);
+                byCurtains.y = from.y;
+            }
+            float aisle = reveal != null ? byCurtains.z : from.z - 3.12f;
             var sources = new List<NavMeshBuildSource>(3);
             void Strip(Vector3 a, Vector3 b)
             {
@@ -161,7 +175,16 @@ namespace BORis
             agent.stoppingDistance = .03f;
             if (!agent.isOnNavMesh) return false;
             var path = new NavMeshPath();
-            if (!agent.CalculatePath(b.position, path) || path.status != NavMeshPathStatus.PathComplete
+            Vector3 first = b.position;
+            if (reveal != null)
+            {
+                if (!NavMesh.SamplePosition(byCurtains, out var middle, .15f, NavMesh.AllAreas)) return false;
+                first = middle.position;
+                returnPath = new NavMeshPath();
+                if (!NavMesh.CalculatePath(first, b.position, NavMesh.AllAreas, returnPath)
+                    || returnPath.status != NavMeshPathStatus.PathComplete) return false;
+            }
+            if (!agent.CalculatePath(first, path) || path.status != NavMeshPathStatus.PathComplete
                 || !agent.SetPath(path)) return false;
             agent.isStopped = true;
             return true;
@@ -241,14 +264,41 @@ namespace BORis
                 at = next;
                 yield return null;
             }
-            yield return Turn(at, Quaternion.identity);
+            if (reveal != null)
+            {
+                Quaternion seaward = Quaternion.Euler(0, -180, 0);
+                yield return Turn(at, seaward);
+                yield return WalkAisle(byCurtains, seaward);
+                yield return Turn(byCurtains, seaward);
+                var observer = player.GetComponent<PlayerController>();
+                while (observer.IsReturning) yield return null;
+                yield return reveal.Open(observer, pivot, head, right);
+                yield return Turn(byCurtains, CounterFacing);
+                if (!agent.SetPath(returnPath)) agent.SetDestination(ramp.Counter);
+                yield return WalkAisle(ramp.Counter, CounterFacing);
+            }
+            else
+            {
+                yield return Turn(at, Quaternion.identity);
+                yield return WalkAisle(ramp.Counter, Quaternion.identity);
+            }
+            yield return Turn(ramp.Counter, CounterFacing);
+            // Check the window, then turn back to the mechanic in two planted steps per turn.
+            yield return new WaitForSeconds(.32f);
+            yield return Turn(ramp.Counter, Quaternion.Euler(0, 16f, 0));
+            yield return Turn(ramp.Counter, WorkshopFacing);
+            PlaceAtCounter();
+        }
 
+        IEnumerator WalkAisle(Vector3 destination, Quaternion facing)
+        {
             // Hand-off at the landing. The gait follows measured distance on
             // the NavMesh, so braking or waiting never advances the foot cycle.
-            float extension = 1f;
-            Quaternion facing = Quaternion.identity;
+            Vector3 at = agent.transform.position;
+            at.y = ramp.Landing.y;
+            float extension = Vector3.Distance(at, ramp.Landing) < .25f ? 1f : 0f;
             agent.isStopped = false;
-            while (Vector3.Distance(at, ramp.Counter) > .10f)
+            while (Vector3.Distance(at, destination) > .10f)
             {
                 Vector3 next = agent.transform.position;
                 next.y = ramp.Landing.y;
@@ -274,12 +324,6 @@ namespace BORis
                 yield return null;
             }
             agent.isStopped = true;
-            yield return Turn(ramp.Counter, CounterFacing);
-            // Check the window, then turn back to the mechanic in two planted steps per turn.
-            yield return new WaitForSeconds(.32f);
-            yield return Turn(ramp.Counter, Quaternion.Euler(0, 16f, 0));
-            yield return Turn(ramp.Counter, WorkshopFacing);
-            PlaceAtCounter();
         }
 
         IEnumerator WaitForClearance(Vector3 centre, Quaternion facing, Vector3 ahead, bool onBench)
