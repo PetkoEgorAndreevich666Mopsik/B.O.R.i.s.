@@ -11,12 +11,51 @@ using UnityEngine.TestTools;
 public sealed class CoastalWorkshopTests
 {
     [UnityTest]
+    public IEnumerator WorkshopPowerFollowsLampCircuits()
+    {
+        var room = Object.FindAnyObjectByType<WorkshopAmbience>().transform;
+        AudioSource Source(string name) => room.Find(name).GetComponent<AudioSource>();
+        var power = Source("WorkshopPower");
+        var bench = Source("BenchBallast");
+        var mainSwitch = GameObject.Find("Main light switch").GetComponent<Collider>();
+        var benchSwitch = GameObject.Find("Workbench lamp switch").GetComponent<Collider>();
+        Assert.That(Source("BalconyWind").volume, Is.Zero);
+        Assert.That(Source("DistantTraffic").volume, Is.Zero);
+        foreach (var sound in new[] { power, bench })
+        {
+            Assert.That(sound.volume, Is.Zero);
+            Assert.That(sound.clip.channels, Is.EqualTo(1));
+            Assert.That(sound.loop, Is.True);
+            Assert.That(sound.dopplerLevel, Is.Zero);
+            Assert.That(sound.spatialBlend, Is.EqualTo(1));
+        }
+        session.Opening.Interact(mainSwitch);
+        yield return new WaitForSecondsRealtime(.45f);
+        Assert.That(power.isPlaying, Is.True);
+        Assert.That(power.volume, Is.InRange(.04f, .05f));
+        Assert.That(bench.volume, Is.Zero);
+        session.Opening.Interact(benchSwitch);
+        yield return new WaitForSecondsRealtime(.4f);
+        Assert.That(bench.isPlaying, Is.True);
+        Assert.That(bench.volume, Is.InRange(.025f, .04f));
+        session.Opening.Interact(mainSwitch);
+        yield return new WaitForSecondsRealtime(.45f);
+        Assert.That(power.volume, Is.Zero);
+        Assert.That(bench.volume, Is.Positive);
+        session.Opening.Interact(benchSwitch);
+        yield return new WaitForSecondsRealtime(.4f);
+        Assert.That(bench.volume, Is.Zero);
+    }
+
+    [UnityTest]
     public IEnumerator ShiftAndWeather()
     {
         Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
         Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
         yield return new WaitForSeconds(1);
         var sky=Object.FindAnyObjectByType<CoastalWeather>();
+        var surf = Object.FindAnyObjectByType<WorkshopAmbience>().transform.Find("BalconyWind").GetComponent<AudioSource>();
+        float pitch = surf.pitch;
         Assert.That(sky.Hour, Is.GreaterThan(18.5f));
         string directory=System.Environment.GetEnvironmentVariable("BORIS_COASTAL_FRAMES");
         if(!string.IsNullOrEmpty(directory))
@@ -28,8 +67,10 @@ public sealed class CoastalWorkshopTests
         }
         yield return KeyStroke(Key.F6);
         yield return KeyStroke(Key.F6);
+        Assert.That(sky.Storm, Is.InRange(.001f,.85f), "Changing fronts should blend the rain in.");
         yield return new WaitForSeconds(1.3f);
         Assert.That(sky.Storm, Is.GreaterThan(.8f));
+        Assert.That(surf.pitch, Is.EqualTo(pitch), "Storm strength must not speed up the surf loop.");
         Assert.That(sky.GetComponentInChildren<ParticleSystem>().particleCount,Is.Positive);
         CaptureReferences(weather:"20-rain");
         if(!string.IsNullOrEmpty(directory)) yield return Sample("rain",new(1.1f,1.65f,5.6f),0,0);
@@ -100,7 +141,15 @@ public sealed class CoastalWorkshopTests
         yield return null;
         CheckWall("Main light switch", "Tool wall", Vector3.back, new(-3.66f,1.65f,-5.24f));
         CheckWall("Stock switch", "Tool wall", Vector3.back, new(-3.85f,1.65f,-5.25f));
-        CheckWall("Workbench lamp switch", "Tool wall", Vector3.back, new(-1.07f,1.65f,-5.12f));
+        var table = Object.FindAnyObjectByType<Workbench>().transform;
+        var lamp = GameObject.Find("Workbench lamp switch").GetComponent<Collider>();
+        var placement = table.InverseTransformPoint(lamp.bounds.center);
+        Assert.That(placement.y, Is.InRange(1.5f, 2f));
+        Assert.That(placement.x, Is.InRange(-1.45f, -.7f));
+        Assert.That(lamp.transform.IsChildOf(GameObject.Find("Suspended bench luminaire").transform), Is.True);
+        var benchEye = table.TransformPoint(0, 1.65f, -2.05f);
+        Toggle("Workbench lamp switch", benchEye);
+        Toggle("Workbench lamp switch", benchEye);
         CheckWall("Ventilation switch", "Tool wall", Vector3.back, new(-.59f,1.65f,-5.12f));
         CheckWall("Calibration switch", "East wall", Vector3.right, new(5.24f,1.65f,-1.16f));
         CheckWall("Curtain pull", "East wall", Vector3.right, new(5.2f,1.65f,1.82f));
@@ -282,6 +331,7 @@ public sealed class CoastalWorkshopTests
     {
         var door = session.Opening.EntryDoor;
         CaptureReferences(lift:true);
+        yield return MainMenuFlowTests.PackAndRide(body.GetComponent<PlayerController>(), input);
         body.Move(Vector3.forward * 4.38f);
         Assert.That(body.transform.position.z, Is.InRange(-8.2f,-7.7f));
         Assert.That(door.TryToggle(body), Is.True);
@@ -293,7 +343,10 @@ public sealed class CoastalWorkshopTests
             Does.Contain("Борис"));
         CaptureReferences(arrival:true);
         Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
-        Toggle("Workbench lamp switch",new(-.9f,1.65f,-5.12f));
+        session.Arrival.Interact(GameObject.Find("Suitcase stand").GetComponent<Collider>());
+        yield return new WaitForSeconds(.7f);
+        Assert.That(session.Arrival.Progress.casePlaced, Is.True);
+        Toggle("Workbench lamp switch",Object.FindAnyObjectByType<Workbench>().transform.TransformPoint(0,1.65f,-2.05f));
         Toggle("Service window lamp switch",new(-3.85f,1.65f,-.33f));
         Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
         yield return new WaitForSeconds(.95f);
@@ -437,6 +490,7 @@ public sealed class CoastalWorkshopTests
             Shot("02-left",-3.96f,1.65f,-5.86f,38,1);
             Shot("03-right",5.65f,1.65f,-5.65f,-37,1);
             Shot("04-bench",.7f,1.78f,-3.07f,0,9);
+            Shot("04b-pendant",.7f,1.65f,-4.65f,0,-4);
             Shot("05-ocean",1.1f,1.65f,3.8f,0,0);
             Shot("06-west",-2.3f,1.65f,6.16f,-94,-14);
             Shot("07-east",4.5f,1.65f,6.16f,94,-14);

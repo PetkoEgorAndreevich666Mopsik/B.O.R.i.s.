@@ -176,8 +176,8 @@ namespace BORis
 
             if (symptom != null) symptom.gameObject.SetActive(false);
             if (questPanel != null) questPanel.SetActive(checklist == null && cleaning && !introduction);
-            if (robot != null && (robot.TestResult == RobotTestResult.Faulty && previousTest != RobotTestResult.Faulty
-                || displayedProbes != robot.CompletedProbes))
+            bool newProbe = robot != null && displayedProbes != robot.CompletedProbes;
+            if (newProbe || robot != null && robot.TestResult == RobotTestResult.Faulty && previousTest != RobotTestResult.Faulty)
                 noticeUntil = Time.unscaledTime + 2.8f;
             displayedProbes = robot != null ? robot.CompletedProbes : 0;
             if (robot != null && robot.IsTesting) noticeUntil = 0;
@@ -193,15 +193,15 @@ namespace BORis
             float cleanliness = CleaningAmount(robot);
             if (brushKey != null) brushKey.gameObject.SetActive(ShowControlHints);
             if (introduction && cleanliness > .01f) taughtBrush = true;
-            CurrentGoal = robot != null
-                ? RepairChecklistView.GoalFor(robot, order, clean, !IsJournalOpen && !showDiagnosis && Time.unscaledTime < noticeUntil)
-                : "";
+            CurrentGoal = robot != null ? RepairChecklistView.GoalFor(robot, order, clean) : "";
             UpdateDiagnosis(interaction.Session, robot);
             if (checklist != null)
             {
                 if (speaking || robot == null) checklist.Hide();
                 else if (IsJournalOpen) checklist.Read(interaction.Session, CurrentGoal, robot);
-                else checklist.ShowGoal(CurrentGoal, connected, clean ? -1 : Mathf.RoundToInt(cleanliness * 100f));
+                else if (working || showDiagnosis || showHelp) checklist.Hide();
+                else checklist.ShowGoal(CurrentGoal, connected, clean ? -1 : Mathf.RoundToInt(cleanliness * 100f),
+                    newProbe ? "Проба · " + robot.ProbeReading : null);
             }
             bool guide = showHelp && !speaking && !showDiagnosis && !IsJournalOpen && !interaction.IsViewMoving;
             Transform nextTarget = guide ? NextHintTarget(interaction) : null;
@@ -238,10 +238,16 @@ namespace BORis
                 bool feedback = interaction.Feedback.Length > 0 && feedbackTarget == target;
                 if (feedback && !working && (interaction.Feedback.StartsWith("Сначала") || interaction.Feedback.Contains("недоступ")
                     || interaction.Feedback.StartsWith("Освободите"))) contextText = interaction.Feedback;
+                if (!working && interaction.PointedLamp != null)
+                    contextText = (ShowControlHints ? "ЛКМ · " : "") + interaction.Session.Opening.ActionFor(interaction.PointedLamp);
                 if (!working && interaction.PointedTestButton && robot != null)
-                    contextText = !robot.CanRunTest(out string testReason) ? testReason
-                        : introduction && robot.TestResult == RobotTestResult.Passed ? "ЛКМ · Проверка хода"
-                        : introduction && !robot.Cover.IsInstalled ? "ЛКМ · Проба руки" : "ЛКМ · Проверить руку";
+                {
+                    if (robot.CanRunTest(out string testReason))
+                        contextText = introduction && robot.TestResult == RobotTestResult.Passed ? "ЛКМ · Проверка хода"
+                            : introduction && !robot.Cover.IsInstalled ? "ЛКМ · Проба руки" : "ЛКМ · Проверить руку";
+                    else contextText = !clean && testReason.StartsWith("Завершите очистку")
+                        ? "Очистка ещё не закончена" : testReason;
+                }
                 if (!working && interaction.PointedStand != null) contextText = interaction.PointedStand.Status;
                 Transform cleaningTarget = null;
                 if (!introduction && !working && contextText.Length == 0)
@@ -283,12 +289,10 @@ namespace BORis
                     if (!working && contextText.Length == 0 && !clean && (interaction.BrushSelected || guide))
                     {
                         bool exteriorClean = !System.Array.Exists(robot.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean);
-                        contextText = exteriorClean ? robot.Cover.IsInstalled
-                            ? interaction.BrushSelected
-                                ? "Снаружи чисто. Осталась пыль под крышкой. 1 — убрать щётку."
-                                : "Осталась пыль под крышкой. Выкрутите винты."
-                            : "Снаружи чисто. Уберите пыль под крышкой."
-                            : interaction.BrushSelected ? "Проверьте пыль на крышке и левой боковине" : "1 · Взять щётку и очистить корпус";
+                        if (guide) contextText = exteriorClean ? robot.Cover.IsInstalled
+                            ? "Снаружи чисто. Что под крышкой?" : "Снаружи чисто. Осталась пыль внутри."
+                            : "Щётка · 1   /   Осмотрите крышку и боковины";
+                        else if (exteriorClean && robot.Cover.IsInstalled) contextText = "Снаружи чисто · 1 — убрать щётку";
                     }
                     if (!robot.IsTesting && !robot.IsOnDriveStand && clean && contextText.Length == 0)
                         contextText = IntroductionContext(interaction, robot, ref cleaningTarget);
@@ -338,8 +342,8 @@ namespace BORis
                     contextText = RepairHintTarget.Describe(robot, nextTarget, interaction.BrushSelected);
                     if (!clean && robot != null && robot.Cover.IsInstalled
                         && !System.Array.Exists(robot.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean))
-                        contextText = interaction.BrushSelected ? "Под крышкой ещё пыль · 1: убрать щётку"
-                            : "Под крышкой ещё пыль · выкрутите винты";
+                        contextText = interaction.BrushSelected ? "Снаружи чисто · 1: убрать щётку"
+                            : "Снаружи чисто. Что под крышкой?";
                     cleaningTarget = nextTarget;
                 }
                 if (!ShowControlHints && !guide)
@@ -485,8 +489,13 @@ namespace BORis
             else if (hint != null) hint.text = message;
             var session = interaction.Session;
             if (session == null || checklist == null || !session.IsProgressReady) return;
+            // The lift and corridor teach through the key, the door and the light switch.
+            // The journal retains the current state even when the room needs no reminder.
             CurrentGoal = session.RoomGoal;
-            checklist.ShowGoal(CurrentGoal, session.TabletConnected);
+            if (bottom || session.Transport != null && session.Transport.IsCarrying
+                || session.IsIntroductionPending && session.ActiveOrder == null && session.VisitorRobot == null)
+                checklist.Hide();
+            else checklist.ShowGoal(CurrentGoal, session.TabletConnected);
         }
 
         static string SolderHint(SolderingTool tool, SolderJoint joint)

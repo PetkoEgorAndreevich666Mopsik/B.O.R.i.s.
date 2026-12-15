@@ -40,6 +40,8 @@ namespace BORis
         public bool IsWalking { get; private set; }
         public bool AtCounter { get; private set; }
         public bool WaitingForPlayer { get; private set; }
+        public bool RepairingTerminal { get; private set; }
+        public Vector3 TerminalContact { get; private set; }
         public bool ShowingCoast => reveal != null && reveal.Playing;
         internal bool UsedCurtains => reveal != null;
 
@@ -91,7 +93,7 @@ namespace BORis
             if (opening != null) opening.ResetCoast();
             ReleaseFloor();
             ramp.Deploy(0f);
-            IsWalking = AtCounter = WaitingForPlayer = false;
+            IsWalking = AtCounter = WaitingForPlayer = RepairingTerminal = false;
             pivot.SetPositionAndRotation(rest.position, rest.rotation);
             left.localRotation = seatedLeft;
             right.localRotation = seatedRight;
@@ -284,10 +286,53 @@ namespace BORis
             }
             yield return Turn(ramp.Counter, CounterFacing);
             // Check the window, then turn back to the mechanic in two planted steps per turn.
-            yield return new WaitForSeconds(.32f);
+            var supply = reveal != null ? FindAnyObjectByType<ServiceWindow>()?.Supply : null;
+            if (supply != null) yield return ReconnectTerminal(supply);
+            else yield return new WaitForSeconds(.32f);
             yield return Turn(ramp.Counter, Quaternion.Euler(0, 16f, 0));
             yield return Turn(ramp.Counter, WorkshopFacing);
             PlaceAtCounter();
+        }
+
+        IEnumerator ReconnectTerminal(TerminalSupply supply)
+        {
+            RepairingTerminal = true;
+            TerminalContact = supply.Contact;
+            Vector3 centre = pivot.position;
+            var rest = right.localRotation;
+            var look = head.localRotation;
+            // Match the parallel jaws that opened the curtains. The plug moves
+            // with the weight shift while both soles stay planted at the counter.
+            Vector3 jaw = new(.16f + 1.03f * .38f, -.09f, 0);
+            var reach = Quaternion.FromToRotation(rest * jaw,
+                pivot.InverseTransformDirection(TerminalContact - right.position)) * rest;
+            bool moving = false;
+            for (float t = 0; t < 2.15f; t += Time.deltaTime)
+            {
+                float press = Ease(t, .96f, 1.23f);
+                float retract = Ease(t, 1.48f, 2.09f);
+                if (!moving && t >= .31f)
+                {
+                    moving = true;
+                    WorkshopAudio.Play(WorkshopSound.BorisServo, .13f, right.position);
+                }
+                head.localRotation = Quaternion.Slerp(look, Quaternion.Euler(-21, -25, 0), Ease(t, 0, .41f));
+                head.localRotation = Quaternion.Slerp(head.localRotation, Quaternion.Euler(7, -29, 0), Ease(t, 1.27f, 1.81f));
+                head.localRotation = Quaternion.Slerp(head.localRotation, look, Ease(t, 1.81f, 2.15f));
+                right.localRotation = Quaternion.Slerp(rest, reach, Ease(t, .31f, .91f) - retract);
+                pivot.position = centre - pivot.forward * (TerminalSupply.Travel * press * (1f - retract));
+                for (int side = 0; side < 2; side++) PoseLeg(side, planted[side]);
+                if (!supply.Connected && press >= 1f)
+                    WorkshopAudio.Play(WorkshopSound.ConnectorOn, .26f, TerminalContact);
+                supply.SetContact(press);
+                TerminalContact = supply.Contact;
+                yield return null;
+            }
+            supply.SetContact(1f);
+            head.localRotation = look;
+            right.localRotation = rest;
+            pivot.position = centre;
+            RepairingTerminal = false;
         }
 
         IEnumerator WalkAisle(Vector3 destination, Quaternion facing)

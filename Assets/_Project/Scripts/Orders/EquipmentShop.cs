@@ -74,6 +74,7 @@ namespace BORis
         public bool Open(InteractionController interaction)
         {
             if (!isActiveAndEnabled || interaction == null || session == null || !session.isActiveAndEnabled) return false;
+            if (session.Window != null && !session.Window.TerminalReady) return false;
             visitor = interaction;
             feedback = "";
             panel.SetActive(true);

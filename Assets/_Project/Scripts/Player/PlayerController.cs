@@ -32,6 +32,14 @@ namespace BORis
             body.enabled = true;
         }
 
+        internal void FaceObject(Vector3 target)
+        {
+            Vector3 delta = target - view.transform.position;
+            transform.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(delta, Vector3.up));
+            pitch = -Mathf.Asin(delta.normalized.y) * Mathf.Rad2Deg;
+            view.transform.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+        }
+
         public void Tick(Vector2 move, Vector2 look)
         {
             if (IsReturning) return;

@@ -11,9 +11,10 @@ namespace BORis
         AudioSource audioSource;
         Camera view;
         RobotRepair repair;
+        Transform slot;
         Vector2 previousOffset;
         bool hasPrevious;
-        float autoDirection, initialTightness, spin;
+        float autoDirection, initialTightness;
 
         public ScrewFastener Target { get; private set; }
         public bool IsTurning => Target != null;
@@ -41,7 +42,8 @@ namespace BORis
             Target = screw;
             autoDirection = !screw.IsTight && screw.IsTightening ? 1f : -1f;
             initialTightness = screw.Tightness;
-            spin = 0f;
+            // Cover screws nest their slot under the head. Drive screws use a direct child.
+            slot = screw.transform.Find("ScrewSlot") ?? screw.transform.Find("ScrewHead/ScrewSlot") ?? screw.transform;
             view = camera;
             SetColliders(false);
             previousOffset = pointer - (Vector2)view.WorldToScreenPoint(screw.transform.position);
@@ -93,7 +95,6 @@ namespace BORis
         {
             ScrewFastener target = Target;
             float applied = repair.Turn(target, degrees);
-            spin += applied;
             if (Mathf.Abs(applied) > .001f)
             {
                 bool reachedEnd = target.IsRemoved || target.IsTight;
@@ -111,14 +112,15 @@ namespace BORis
 
         void FollowScrew()
         {
-            transform.SetPositionAndRotation(Target.transform.position,
-                Target.transform.rotation * Quaternion.Euler(18f, 0f, -22f) * Quaternion.AngleAxis(spin, Vector3.up));
+            // The blade is at the model origin. The slot already carries both rotation and axial travel.
+            transform.SetPositionAndRotation(slot.position, slot.rotation);
         }
 
         public override void End()
         {
             Target = null;
             repair = null;
+            slot = null;
             hasPrevious = false;
             if (audioSource != null && audioSource.loop) audioSource.Stop();
             RestorePose();

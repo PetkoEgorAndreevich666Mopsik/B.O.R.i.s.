@@ -16,6 +16,7 @@ namespace BORis
         private float outdoorMix;
         private float speechGain = 1f;
         internal bool BorisSpeaking { get; set; }
+        internal float InteriorGain => (1f - outdoorMix) * speechGain;
 
         private void OnEnable()
         {

@@ -19,56 +19,16 @@ namespace BORis
         {
             Material charcoal = Paint(0x222b2b), leather = Paint(0x824829), trim = Paint(0x542c20);
             Material caseGreen = Paint(0x326059), brass = Paint(0xe3ad57), enamel = Paint(0xf3dcad);
-            Material amber = Paint(0xeca73c, .54f), glass = Paint(0x142932, .24f);
+            Material amber = Paint(0xeca73c, .54f);
             signal = Paint(0xce812f, .38f);
             Material ivory = Paint(0xffe6b3, .15f);
             var lift = Group("Lift controls", transform,
-                session.Opening.CorridorStart.position + new Vector3(-.88f, -.05f, .2f));
-            lift.localRotation = Quaternion.Euler(0, -90, 0);
-            var gauge = Group("Lift dial", lift, new(0, 1.54f, .36f));
-            Box(gauge, new(0, .03f, .04f), new(.48f, .50f, .06f), charcoal);
-            Disc(gauge, new(0, 0, .006f), .382f, .022f, Paint(0x80542b), true);
-            Disc(gauge, new(0, 0, -.006f), .344f, .008f, Paint(0xc6ad7e), true);
-            for (int corner = 0; corner < 4; corner++)
-                Disc(gauge, new((corner % 2 - .5f) * .411f, (corner / 2 - .5f) * .431f + .03f, .007f),
-                    .012f, .005f, brass, true);
-            for (int i = -8; i <= 8; i++)
-            {
-                var tick = Group("Division", gauge, new(0, 0, -.011f));
-                tick.localRotation = Quaternion.Euler(0, 0, i * 8.125f);
-                Box(tick, new(0, .14f, 0), new(.006f, i % 4 == 0 ? .035f : .02f, .002f), i == -8 ? leather : charcoal);
-            }
-            needle = Group("Needle", gauge, new(0, 0, -.015f));
-            Box(needle, new(0, .056f, 0), new(.009f, .178f, .004f), leather);
-            Disc(needle, new(0, 0, -.01f), .032f, .016f, charcoal, true);
-            Disc(needle, new(0, 0, -.019f), .014f, .004f, brass, true);
-            Sign(gauge, "А", new(-.095f, .042f, -.012f), .048f, Ink);
-            Sign(gauge, "В", new(0, .102f, -.012f), .048f, Ink);
-            Sign(gauge, "С", new(.095f, .042f, -.012f), .048f, Ink);
-            Sign(gauge, "СПУСК    /    С", new(0, -.073f, -.012f), .147f, Ink);
-            Sign(gauge, "ГРУЗОВОЙ   ЛИФТ", new(0, .226f, .008f), .27f, Gold);
-            var reading = Group("Reading light", lift, new(0, 1.65f, -.33f)).gameObject.AddComponent<Light>();
-            reading.type = LightType.Point;
-            reading.range = 1.68f;
-            reading.color = new(1, .81f, .61f);
-            reading.intensity = .65f;
-            if (InPrelude)
-            {
-                // Only the travelling lift has doors. Remove them behind the jambs
-                // before handing the corridor over to the player.
-                Transform Door(int side)
-                {
-                    var panel = Group("Lift gate", session.Opening.CorridorStart, Vector3.zero);
-                    Box(panel, Vector3.zero, new(.93f, 2.46f, .047f), caseGreen);
-                    Box(panel, new(-.437f * side, 0, -.032f), new(.049f, 2.44f, .038f), charcoal);
-                    for (int i = -2; i <= 2; i++)
-                        Box(panel, new(i * .16f, 0, -.026f), new(.037f, 2.44f, .024f), charcoal);
-                    Box(panel, new(-.39f * side, 0, -.039f), new(.022f, 2.44f, .017f), brass);
-                    return panel;
-                }
-                leftDoor = Door(-1);
-                rightDoor = Door(1);
-            }
+                session.Opening.CorridorStart.position + new Vector3(.88f, -.05f, .2f));
+            lift.localRotation = Quaternion.Euler(0, 90, 0);
+            var cabin = session.Opening.CorridorStart;
+            needle = Group("Needle", cabin, new(0, 2.226f, .69f));
+            leftDoor = Group("Lift gate", cabin, new(-.466f, 1.17f, .88f));
+            rightDoor = Group("Lift gate", cabin, new(.466f, 1.17f, .88f));
 
             trolley = Group("Porter's trolley", transform, lift.position);
             trolley.rotation = lift.rotation;
@@ -80,11 +40,18 @@ namespace BORis
                 Box(trolley, new(.335f * x, .45f, .18f * z), new(.034f, .694f, .034f), charcoal);
                 Disc(trolley, new(.335f * x, .063f, .18f * z), .127f, .049f, charcoal, true);
             }
+            stand = Instantiate(trolley, transform);
+            stand.name = "Suitcase stand";
+            stand.position = new(-4.06f, 0, -4.19f);
+            stand.rotation = Quaternion.Euler(0, -90, 0);
+            placement = stand.gameObject.AddComponent<BoxCollider>();
+            placement.center = new(0, .7f, 0);
+            placement.size = new(.82f, .25f, .52f);
             var body = Group("Master's case", trolley, new(0, .79f, 0));
-            var tag = Group("Case label", trolley, new(0, .68f, -.225f));
+            var tag = Group("Case label", stand, new(0, .68f, -.225f));
             Box(tag, Vector3.zero, new(.54f, .106f, .015f), charcoal);
             Box(tag, new(0, .045f, -.01f), new(.532f, .008f, .012f), amber);
-            Sign(tag, "ПЛАНШЕТ    /    C-07", new(0, 0, -.013f), .465f, Gold);
+            standLabel = Sign(tag, "БАГАЖ    /    C-07", new(0, 0, -.013f), .465f, Gold).GetComponentInChildren<UnityEngine.UI.Text>();
             locator = tag.gameObject;
             locator.SetActive(false);
             var hit = body.gameObject.AddComponent<BoxCollider>();
@@ -109,15 +76,29 @@ namespace BORis
             papers.localRotation = Quaternion.Euler(0, -4, 0);
             Box(papers, Vector3.zero, new(.213f, .005f, .298f), enamel);
             Sign(papers, "ДОГОВОР АРЕНДЫ", new(0, .003f, .119f), .182f, Ink, true);
-            for (int i = 0; i < 8; i++)
-                Box(papers, new(0, .003f, .09f - i * .013f), new(.173f, .001f, i == 0 ? .003f : .0015f), trim);
-            var key = Group("C-07 key", papers, new(-.03f, .009f, -.07f));
+            Box(papers, new(0, .003f, .096f), new(.173f, .001f, .002f), trim);
+            Sign(papers, "Сектор C    /    Прибрежный", new(0, .003f, .072f), .174f, Ink, true);
+            Sign(papers, "Мастерская C-07", new(0, .003f, .046f), .173f, Ink, true);
+            Sign(papers, "Назначение · ремонт роботов", new(0, .003f, .018f), .174f, Ink, true);
+            Sign(papers, "Передано с одним ключом", new(0, .003f, -.003f), .174f, Ink, true);
+            Sign(papers, "ПРИНЯТО", new(.039f, .003f, -.036f), .073f, new Color(.6f,.15f,.06f), true)
+                .GetComponentInChildren<UnityEngine.UI.Text>().fontSize = 69;
+            Box(papers, new(0, .003f, -.053f), new(.174f, .001f, .001f), trim);
+            var key = Group("C-07 key", papers, new(-.046f, .011f, -.10f));
             key.localRotation = Quaternion.Euler(0, 9, 0);
             Box(key, Vector3.zero, new(.123f, .008f, .057f), charcoal);
+            Box(key, new(0, -.0005f, 0), new(.125f, .006f, .059f), brass);
+            foreach (float edge in new[] { -.023f, .023f })
+                Box(key, new(0, .0041f, edge), new(.111f, .0003f, .0008f), brass);
+            foreach (float end in new[] { -.0555f, .0555f })
+                Box(key, new(end, .0041f, 0), new(.0008f, .0003f, .046f), brass);
+            Disc(key, new(-.045f, .004f, 0), .0075f, .001f, brass);
             Sign(key, "C-07", new(0, .0045f, 0), .071f, Paper, true);
             Disc(key, new(.072f, 0, 0), .038f, .01f, brass);
             Disc(key, new(.072f, .005f, 0), .02f, .001f, trim);
             Box(key, new(.124f, 0, 0), new(.085f, .007f, .012f), brass);
+            Box(key, new(.127f, .00355f, .002f), new(.064f, .00025f, .0018f), trim);
+            Box(key, new(.096f, 0, 0), new(.007f, .01f, .018f), brass);
             Box(key, new(.156f, 0, -.011f), new(.019f, .007f, .019f), brass);
             Box(key, new(.129f, 0, -.007f), new(.012f, .007f, .015f), brass);
             var photo = Group("Harbour print", lid, new(-.135f, .062f, -.194f));
@@ -135,10 +116,24 @@ namespace BORis
             picture.raycastTarget = false;
             Box(photo, new(.038f, .004f, .086f), new(.084f, .001f, .019f), enamel);
             Sign(photo, "СТАРЫЙ ПРИЧАЛ", new(0, .003f, -.065f), .121f, Ink, true);
+            key.SetParent(lid, true);
+            photoHit = Pickup(photo, .213f, .182f);
+            leaseHit = Pickup(papers, .216f, .30f);
+            keyHit = Pickup(key, .232f, .078f);
+            keyHit.center = new(.052f, .005f, 0);
+            ApplyPockets();
             tablet = Group("Personal tablet", body, new(-.09f, .157f, 0));
-            Box(tablet, Vector3.zero, new(.365f, .028f, .259f), caseGreen);
-            Box(tablet, new(0, .016f, 0), new(.32f, .006f, .226f), glass);
-            Sign(tablet, "C-07", new(0, .02f, 0), .115f, Gold, true);
+            Box(tablet, Vector3.zero, new(.365f, .028f, .259f), trim);
+            Box(tablet, new(0, .014f, .006f), new(.349f, .008f, .226f), caseGreen);
+            Box(tablet, new(0, .018f, .006f), new(.317f, .002f, .198f), ivory);
+            Box(tablet, new(-.151f, .016f, -.114f), new(.032f, .011f, .024f), leather);
+            Box(tablet, new(.151f, .016f, -.114f), new(.032f, .011f, .024f), leather);
+            Box(tablet, new(0, .016f, -.114f), new(.269f, .009f, .011f), caseGreen);
+            Box(tablet, new(.108f, .016f, -.114f), new(.008f, .01f, .012f), brass);
+            for (int tab = -1; tab <= 1; tab++)
+                Box(tablet, new(.186f, .005f, tab * .055f), new(.018f, .007f, .038f),
+                    tab < 0 ? enamel : tab == 0 ? amber : caseGreen);
+            Sign(tablet, "C-07", new(0, .02f, .005f), .101f, Ink, true);
             tablet.gameObject.SetActive(!state.tabletTaken);
             for (int i = 0; i < 3; i++)
             {
@@ -216,7 +211,7 @@ namespace BORis
         void OnDestroy()
         {
             if (harbourPrint != null) Destroy(harbourPrint);
-            if (lift != null) Destroy(lift.clip);
+            DisposeInterior();
             foreach (var mat in palette) Destroy(mat);
         }
     }

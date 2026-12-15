@@ -160,16 +160,28 @@ public sealed class BorisReceptionSaveTests
         Assert.That(title.color.a, Is.GreaterThan(.8f));
         Assert.That(session.Opening.CurtainProgress, Is.EqualTo(1f));
         Assert.That(session.IsIntroductionPending && session.Companion == null, Is.True);
-        Assert.That(view.transform.position.z, Is.GreaterThan(2f));
+        Assert.That(view.transform.position.z, Is.GreaterThan(3.4f));
         var start = robot.InspectionPivot.position;
+        yield return new WaitUntil(() => title.text == "THE BOIZ" && title.color.a > .9f,
+            TimeSpan.FromSeconds(6), () => Assert.Fail("Missing team credit"));
+        Capture("04b-team");
+        Assert.That(session.Window.CanCallVisitor, Is.False);
+        Assert.That(robot.InspectionPivot.position, Is.EqualTo(start));
         yield return new WaitUntil(() => robot.InspectionPivot.position.x < start.x - 1.75f,
             TimeSpan.FromSeconds(8), () => Assert.Fail("Did not leave switch"));
         Capture("05-return");
         yield return new WaitForSeconds(2.3f);
         Capture("05b-aisle");
         Assert.That(title.gameObject.activeSelf, Is.False);
+        yield return new WaitUntil(() => robot.Walk.RepairingTerminal, TimeSpan.FromSeconds(12),
+            () => Assert.Fail("Boris missed the terminal"));
+        yield return new WaitForSeconds(1.28f);
+        Capture("05c-plug");
+        Assert.That(Vector3.Distance(jaws.TransformPoint(1.03f, 0, 0), robot.Walk.TerminalContact), Is.LessThan(.04f));
+        Assert.That(session.Window.TerminalReady, Is.False);
         yield return new WaitUntil(() => session.Companion != null && !player.IsReturning, TimeSpan.FromSeconds(14),
             () => Assert.Fail("Did not open reception"));
+        Assert.That(session.Window.TerminalReady, Is.True);
         Assert.That(bench.IsOccupied, Is.False);
         Assert.That(view.fieldOfView, Is.EqualTo(fov).Within(.01f));
         Assert.That(view.transform.localPosition, Is.EqualTo(eyes));
@@ -246,6 +258,7 @@ public sealed class BorisReceptionSaveTests
             () => Assert.Fail("Retry never reached curtains"));
         yield return new WaitForSeconds(5.08f);
         var night = GameObject.Find("Coast title").GetComponent<UnityEngine.UI.Text>();
+        Assert.That(night.text, Is.EqualTo("B.O.R.i.S."));
         Assert.That(night.color.r, Is.GreaterThan(.9f));
         MainMenuFlowTests.SaveFrame(player.View, night, "coast-07-night", true);
         yield return new WaitUntil(() => session.Companion != null, TimeSpan.FromSeconds(55),

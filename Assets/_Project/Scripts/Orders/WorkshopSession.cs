@@ -33,22 +33,27 @@ namespace BORis
                 if (serviceWindow == null) return "";
                 if (IsBorisWalking) return "";
                 if (serviceWindow.IsBusy) return serviceWindow.Phase == ServiceWindowPhase.Departing
-                    ? "Дождитесь выдачи заказа" : "Дождитесь остановки ленты";
-                if (VisitorRobot != null) return $"Откройте карточку у окна · {OfferedOrder.ClientName}";
+                    ? "Идёт выдача заказа" : "Лента движется";
+                if (VisitorRobot != null) return $"У окна · {OfferedOrder.ClientName}";
                 if (ActiveOrder != null)
                 {
                     if (transport != null && transport.IsAtDelivery) return IsRepairComplete
-                        ? "Отправьте робота кнопкой у окна" : "Верните робота на верстак";
-                    if (IsRepairComplete) return "Отнесите робота на ленту для выдачи";
-                    if (workbench.HasRobot) return "Верстак · " + RepairChecklistView.GoalFor(ActiveRobot, ActiveOrder,
-                        !ActiveOrder.RequiresCleaning || ActiveRobot.CheckCleaning(out _), false);
-                    return IsIntroductionPending ? "Перенесите Бориса на верстак" : "Перенесите робота на верстак";
+                        ? "Лента готова к отправке" : "Обслуживание ещё не закончено";
+                    if (IsRepairComplete) return "Заказ готов к выдаче";
+                    if (workbench.HasRobot) return RepairChecklistView.GoalFor(ActiveRobot, ActiveOrder,
+                        !ActiveOrder.RequiresCleaning || ActiveRobot.CheckCleaning(out _));
+                    return "Заказ принят · верстак свободен";
                 }
-                if (IsIntroductionPending && Arrival != null && !string.IsNullOrEmpty(Arrival.Goal)) return Arrival.Goal;
-                if (SolderingStationOrdered) return serviceWindow.ParcelStatus;
-                if (EquipmentOfferPending) return "Проверьте предложение на терминале";
-                if (IsIntroductionPending) return "Вызовите Бориса у окна приёма";
-                return serviceWindow.CanCallVisitor ? $"Вызовите клиента · {OfferedOrder.ClientName}" : "";
+                if (IsIntroductionPending && Arrival != null) return Arrival.Goal;
+                if (SolderingStationOrdered) return serviceWindow.Phase switch
+                {
+                    ServiceWindowPhase.ParcelReady => "Коробка на ленте",
+                    ServiceWindowPhase.ParcelCarried => "Коробка в руках",
+                    _ => "Ожидается доставка станции"
+                };
+                if (EquipmentOfferPending) return "На терминале новое предложение";
+                if (IsIntroductionPending) return "Борис не отвечает";
+                return serviceWindow.CanCallVisitor ? $"Ждёт ответа · {OfferedOrder.ClientName}" : "";
             }
         }
         [SerializeField] OrderDefinition[] orders = System.Array.Empty<OrderDefinition>();
@@ -260,7 +265,7 @@ namespace BORis
             visitorCalled = visitorCalled, completedOrderIds = CompletedOrderIds
         };
 
-        internal bool SaveArrival() => IsProgressReady && Save(Snapshot(), "Планшет · C-07", out _);
+        internal bool SaveArrival() => IsProgressReady && Save(Snapshot(), "Мастерская · C-07", out _);
 
         // Persist intent before the motor starts. Reload always lands at the safe end of travel.
         internal bool TryCallVisitor(out string reason)

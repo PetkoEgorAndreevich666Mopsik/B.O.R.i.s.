@@ -10,6 +10,7 @@ namespace BORis
         public struct State
         {
             public bool visited, caseOpen, tabletTaken, connected, messageSeen, messageRead;
+            public bool packedByHand, photoTaken, leaseTaken, keyTaken, caseCarried, unlocked, casePlaced, buzzPending;
         }
 
         enum Page { None, Mail, Letter, Tablet }
@@ -23,7 +24,7 @@ namespace BORis
         bool previousVisibility;
         AudioSource lift;
         int changedFrame = -1;
-        bool inRoom;
+        bool inRoom => state.casePlaced;
         float elapsed, opening;
         Quaternion rotation;
         Vector3 eye;
@@ -33,25 +34,26 @@ namespace BORis
         bool moved, looked;
         public State Progress => state;
         public bool InPrelude { get; private set; }
-        public bool IsPresenting => InPrelude || page != Page.None;
+        public bool IsPresenting => InPrelude || page != Page.None || handling;
         public bool BlocksInput => IsPresenting || changedFrame == Time.frameCount;
         public bool Connected => state.connected;
         bool Archive => !session.IsIntroductionPending || state.messageSeen || session.ActiveRobot != null && session.ActiveRobot.HasSpoken;
-        bool ShowMail => session.Opening.HasStartedShift && !session.IsBorisWalking &&
-            (session.IsIntroductionPending || session.CompletedOrders == 0 && session.Orders.Count > 0 &&
-                (session.ActiveOrder ?? session.OfferedOrder) == session.Orders[0]);
+        bool ShowMail => !session.IsIntroductionPending && !session.IsBorisWalking &&
+            session.CompletedOrders == 0 && session.Orders.Count > 0 &&
+            (session.ActiveOrder ?? session.OfferedOrder) == session.Orders[0];
         public string Goal
         {
             get
             {
-                if (InPrelude) return "";
+                if (InPrelude || Riding) return "";
                 if (!session.Opening.HasStartedShift)
                     return player.transform.position.z < session.Opening.EntryDoor.transform.position.z - .2f
-                        ? "Найдите мастерскую C-07" : "Включите основной свет слева от двери";
-                if (!state.messageSeen) return "Прочтите сообщение Миры у окна приёма";
-                if (!state.tabletTaken) return "Достаньте планшет из чемодана у стеллажа";
-                if (!Connected) return "Подключите планшет к C-07";
-                return "Вызовите Бориса у окна приёма";
+                        ? "На ключе — C-07" : "В мастерской темно";
+                if (state.caseCarried) return "Чемодан в руках";
+                if (!state.messageSeen && state.connected) return "Мира оставила сообщение";
+                if (!state.tabletTaken) return "Планшет в чемодане";
+                if (!Connected) return "Сеть C-07 доступна";
+                return "Борис не отвечает";
             }
         }
 
@@ -72,30 +74,30 @@ namespace BORis
             opening = state.caseOpen ? 1 : 0;
             InPrelude = prelude;
             BuildSet();
+            PrepareInterior();
             BuildDisplay();
-            if (session.Opening.HasStartedShift) PlaceInRoom();
+            PrepareLuggage();
             PoseCase();
-            if (InPrelude)
-            {
-                PlayLift();
-                Prelude();
-            }
-            else
-            {
-                curtain.gameObject.SetActive(false);
-                needle.localRotation = Quaternion.Euler(0, 0, -65);
-            }
+            if (Riding) PlayLift();
+            if (InPrelude) Prelude();
+            else curtain.gameObject.SetActive(false);
         }
 
         public string ActionFor(Collider target)
         {
             if (BlocksInput || target == null || session.IsBorisWalking || interaction.ReadingCard ||
                 interaction.ReadingJournal || interaction.IsAtEquipmentShop || interaction.IsAtOrderDesk) return "";
-            if (target == screen && !session.Opening.HasStartedShift) return "Терминал без питания";
-            // After the introduction the rest of this screen belongs to the shop.
-            if ((target == mailbox || target == screen && session.IsIntroductionPending) && ShowMail)
-                return Archive ? "Архив · Письмо Миры" : "Сообщение Миры · склад";
+            if (target == screen && session.IsIntroductionPending) return "Терминал неисправен";
+            if (target == mailbox && ShowMail) return "Архив · Письмо Миры";
+            if (target == photoHit) return "Рассмотреть снимок";
+            if (target == leaseHit) return "Прочитать договор";
+            if (target == keyHit) return "Осмотреть ключ";
+            if (target == placement && state.caseCarried) return "Поставить чемодан";
+            if (target.GetComponentInParent<WorkshopDoor>() == session.Opening.EntryDoor && !state.unlocked)
+                return "Отпереть дверь · C-07";
             if (target != caseHandle || Connected) return "";
+            if (Riding) return Packed ? "Взять чемодан" : "На крышке ещё лежат вещи";
+            if (!inRoom) return "";
             if (state.caseOpen && opening < 1) return "";
             return !state.caseOpen ? "Открыть чемодан" : state.tabletTaken
                 ? session.Opening.HasStartedShift ? "Подключить планшет" : "Проверить сеть" : "Взять планшет";
@@ -104,14 +106,24 @@ namespace BORis
         public void Interact(Collider target)
         {
             if (ActionFor(target).Length == 0) return;
-            if (target == screen || target == mailbox)
+            noticeUntil = 0;
+            if (target == screen)
             {
-                if (!session.Opening.HasStartedShift)
-                {
-                    Notify("Включите основной свет слева от двери");
-                    return;
-                }
-                Show(Archive ? Page.Letter : Page.Mail);
+                Notify(session.Opening.HasStartedShift ? "Ручная выдача работает" : "Терминал неисправен");
+                return;
+            }
+            if (target == mailbox) { Show(Page.Letter); return; }
+            if (target == photoHit || target == leaseHit || target == keyHit)
+            {
+                StartCoroutine(Inspect(target));
+                return;
+            }
+            if (target == placement) { StartCoroutine(SetDown()); return; }
+            if (target != caseHandle) { StartCoroutine(TurnKey()); return; }
+            if (Riding)
+            {
+                if (Packed) StartCoroutine(TakeCase());
+                else Notify("Сначала уберу вещи в карман.");
                 return;
             }
             if (!state.caseOpen)
@@ -132,11 +144,18 @@ namespace BORis
 
         public bool TryTablet()
         {
-            if (Connected) return false;
+            if (Connected)
+            {
+                // A reload can land between connecting and acknowledging the first letter.
+                if (Archive || interaction.IsAtWorkbench || session.ActiveOrder != null || session.IsBorisWalking)
+                    return false;
+                if (!BlocksInput) Show(Page.Mail);
+                return true;
+            }
             if (!BlocksInput && !session.IsBorisWalking)
             {
                 if (state.tabletTaken) Show(Page.Tablet);
-                else Notify(inRoom ? "Планшет в чемодане у стеллажа слева от приёма" : "Планшет в чемодане у лифта");
+                else Notify(inRoom ? "Планшет в чемодане у стеллажа слева от приёма" : "Планшет в чемодане");
             }
             return true;
         }
@@ -146,28 +165,23 @@ namespace BORis
             if (!session.SaveArrival()) Notify(session.SaveStatus);
         }
 
+        internal void RemindStand() => Notify("Рядом с кнопкой есть подставка для чемодана");
+
         void Notify(string message)
         {
             notice = message;
             noticeUntil = Time.time + 4f;
         }
 
-        void PlaceInRoom()
-        {
-            inRoom = true;
-            trolley.position = new(-4.06f, 0, -4.19f);
-            if (!state.tabletTaken && session.IsIntroductionPending && session.ActiveOrder == null)
-                Notify("Чемодан у стеллажа слева от приёма");
-        }
-
         void Update()
         {
             if (Time.timeScale == 0) return;
+            TickLuggage();
             var keys = Keyboard.current;
             if (InPrelude)
             {
                 elapsed += Time.deltaTime;
-                if (elapsed >= 11 || keys?.escapeKey.wasPressedThisFrame == true ||
+                if (elapsed >= 5.6f || keys?.escapeKey.wasPressedThisFrame == true ||
                     keys?.spaceKey.wasPressedThisFrame == true || keys?.wKey.isPressed == true ||
                     keys?.aKey.isPressed == true || keys?.sKey.isPressed == true || keys?.dKey.isPressed == true ||
                     Mouse.current?.leftButton.wasPressedThisFrame == true ||
@@ -177,16 +191,6 @@ namespace BORis
                 return;
             }
 
-            if (!inRoom)
-            {
-                // The door still hides the shelf at the beginning of its swing.
-                // Move the one case only once the player has looked away from it.
-                var door = session.Opening.EntryDoor;
-                bool unobserved = door.OpenFraction > 0 && door.OpenFraction < .32f &&
-                    Vector3.Dot(player.View.transform.forward, trolley.position - player.View.transform.position) < 0;
-                if (unobserved || session.Opening.HasStartedShift || player.transform.position.z > door.transform.position.z + .05f)
-                    PlaceInRoom();
-            }
             if (state.caseOpen && opening < 1)
             {
                 opening = Mathf.MoveTowards(opening, 1, Time.deltaTime / .48f);
@@ -195,10 +199,10 @@ namespace BORis
             mailbox.gameObject.SetActive(ShowMail);
             if (mailbox.gameObject.activeSelf)
             {
-                mailLabel.text = Archive ? "АРХИВ   /   МИРА" : "ПОЧТА    /    01";
-                signal.SetColor("_EmissionColor", signal.color * (Archive ? .1f : 1.05f + .83f * Mathf.Sin(Time.time * 4)));
+                mailLabel.text = "АРХИВ   /   МИРА";
+                signal.SetColor("_EmissionColor", signal.color * .1f);
             }
-            locator.SetActive(inRoom && !state.tabletTaken);
+            locator.SetActive(!state.tabletTaken && !Riding);
 
             if (page != Page.None && changedFrame != Time.frameCount)
             {
@@ -209,7 +213,7 @@ namespace BORis
             moved |= Vector3.Distance(player.transform.position, session.Opening.CorridorStart.position) > .45f;
             looked |= Vector3.Angle(player.View.transform.forward, session.Opening.CorridorStart.forward) > 8;
             string tip = Time.time < noticeUntil ? notice
-                : !RepairHUD.ShowControlHints || inRoom ? ""
+                : !RepairHUD.ShowControlHints || inRoom || Riding ? ""
                 : !moved && !looked ? "WASD   ·   движение       /       Мышь   ·   обзор"
                 : !moved ? "WASD   ·   движение" : !looked ? "Мышь   ·   обзор" : "";
             banner.transform.parent.gameObject.SetActive(!IsPresenting && tip.Length > 0 &&
@@ -221,79 +225,30 @@ namespace BORis
         {
             if (!InPrelude) return;
             InPrelude = false;
-            Destroy(leftDoor.gameObject);
-            Destroy(rightDoor.gameObject);
-            lift.Stop();
-            Destroy(lift.clip);
-            Destroy(lift);
             changedFrame = Time.frameCount;
             player.View.transform.SetLocalPositionAndRotation(eye, rotation);
             player.View.fieldOfView = fov;
             curtain.gameObject.SetActive(false);
-            needle.localRotation = Quaternion.Euler(0, 0, -65);
+            if (Riding) player.FaceObject(lid.position - trolley.forward * .2f);
             Save();
-        }
-
-        // The low motor harmonics slow before the latch catches. Filtered wash carries
-        // the surf through the cut while the outdoor mix is closed behind the doors.
-        void PlayLift()
-        {
-            const int rate = 16000;
-            const float cycle = 2 * Mathf.PI;
-            var samples = new float[rate * 11];
-            var noise = new System.Random(707);
-            float phase = 0, wash = 0;
-            for (int i = 0; i < samples.Length; i++)
-            {
-                float t = i / (float)rate;
-                float rpm = Mathf.SmoothStep(1, 0, Mathf.InverseLerp(5.7f, 8.1f, t));
-                phase += cycle * (50 + 19 * rpm) / rate;
-                float white = (float)noise.NextDouble() * 2 - 1;
-                wash += .095f * (white - wash);
-                float wave = wash * (.4f + .22f * Mathf.Sin(t * 1.22f));
-                float motor = rpm * (.18f * Mathf.Sin(phase) + .067f * Mathf.Sin(phase * 2) +
-                    .019f * Mathf.Sin(phase * 5) + .038f * Mathf.Sin(phase + 6 * t));
-                float hit = t - 8.14f;
-                float brake = hit < 0 ? 0 : Mathf.Exp(-hit * 14) * (.36f * Mathf.Sin(hit * cycle * 84) + .16f * white);
-                float ring = t - 8.4f;
-                float bell = ring < 0 ? 0 : Mathf.Exp(-ring * 3) *
-                    (.08f * Mathf.Sin(cycle * 659 * ring) + .022f * Mathf.Sin(cycle * 1321 * ring));
-                samples[i] = (wave + motor + brake + bell) * Mathf.Clamp01(Mathf.Min(t, 11 - t) * 2);
-            }
-            lift = gameObject.AddComponent<AudioSource>();
-            lift.playOnAwake = false;
-            lift.clip = AudioClip.Create("Freight lift", samples.Length, 1, rate, false);
-            lift.clip.SetData(samples, 0);
-            lift.volume = .25f;
-            lift.Play();
         }
 
         void Prelude()
         {
-            float away = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(2.6f, 5, elapsed));
-            float settle = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(7, 11, elapsed));
+            var cabin = session.Opening.CorridorStart;
             var view = player.View;
-            Vector3 focus = Vector3.Lerp(needle.position + Vector3.up * .04f, lid.position - trolley.forward * .23f, away);
-            var position = Vector3.Lerp(needle.position - trolley.forward * .83f + Vector3.up * .045f,
-                lid.position - trolley.forward * .57f + Vector3.up * .72f, away);
-            Vector3 origin = player.transform.TransformPoint(eye);
-            // Blend sightlines so the horizon stays level as we look up from the case.
-            var forward = Vector3.Slerp((focus - position).normalized, player.transform.rotation * rotation * Vector3.forward, settle);
-            float brake = Mathf.Max(0, elapsed - 8.14f);
-            float jolt = .018f * Mathf.Sin(brake * 23) * Mathf.Exp(-brake * 7);
-            view.transform.SetPositionAndRotation(Vector3.Lerp(position, origin, settle) - Vector3.up * jolt,
-                Quaternion.LookRotation(forward));
-            view.fieldOfView = Mathf.Lerp(39, fov, settle);
-            needle.localRotation = Quaternion.Euler(0, 0, Mathf.SmoothStep(45, -65, elapsed / 3.2f));
-            leftDoor.localPosition = new(-Mathf.SmoothStep(.466f, 1.41f, Mathf.InverseLerp(8.95f, 10.74f, elapsed)), 1.17f, .88f);
-            rightDoor.localPosition = new(Mathf.SmoothStep(.466f, 1.41f, Mathf.InverseLerp(9.03f, 10.8f, elapsed)), 1.17f, .88f);
-            curtain.color = new Color(0, 0, 0, 1 - Mathf.SmoothStep(0, 1, elapsed / 1.6f));
-            bool descending = elapsed < 3.8f;
-            subtitle.text = descending ? "Прибрежный сектор   /   Технические помещения"
-                : "Я вернулся. Теперь у меня будет своя мастерская.";
-            float appear = elapsed - (descending ? .5f : 3.8f);
-            float fade = (descending ? 3.8f : 8.6f) - elapsed;
-            caption.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(appear, fade) / .36f);
+            float pan = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(2.15f, 4.4f, elapsed));
+            float settle = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(4.38f, 5.6f, elapsed));
+            var from = cabin.TransformPoint(0, 1.385f, -1.175f);
+            var focus = lid.position - trolley.forward * .2f;
+            var close = focus - trolley.forward * .43f + Vector3.up * .64f;
+            var pos = Vector3.Lerp(Vector3.Lerp(from, close, pan), player.transform.TransformPoint(eye), settle);
+            var direction = Vector3.Slerp(cabin.forward - Vector3.up * .035f, (focus - pos).normalized, pan);
+            view.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(direction));
+            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(80, 44, pan), fov, settle);
+            curtain.color = new Color(0, 0, 0, 1 - Mathf.SmoothStep(0, 1, elapsed / 1.03f));
+            subtitle.text = "Прибрежный сектор   /   Технические помещения";
+            caption.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(elapsed - .6f, 3.6f - elapsed) / .45f);
         }
 
         Image curtain;
@@ -325,21 +280,19 @@ namespace BORis
             banner = Label(help.transform, "", 0, 0, 19, Paper, 512, 64);
             help.gameObject.SetActive(false);
             modal = Block(canvas.transform, "Modal", 0, 0, 5100, 3000, new(0, .02f, .02f, .68f)).gameObject;
-            var panel = Block(modal.transform, "Reader", 0, 0, 676, 408, Ink).transform;
-            Block(panel, "Line", 0, 197, 676, 3, Gold);
-            Label(panel, "C-07    /    МАСТЕРСКАЯ НА БЕРЕГУ", -3, 156, 16, Gold);
-            heading = Label(panel, "", 0, 99, 29, Paper);
-            details = Label(panel, "", 0, -15, 21, Paper, 606, 160);
-            confirm = Block(panel, "Confirm", -137, -142, 314, 55, new(.29f, .23f, .15f)).gameObject.AddComponent<Button>();
-            confirm.targetGraphic = confirm.GetComponent<Image>();
-            var edge = confirm.gameObject.AddComponent<Outline>();
-            edge.effectColor = new(.91f, .63f, .29f, .94f);
-            edge.effectDistance = new(1.6f, -1.6f);
-            action = Label(confirm.transform, "", 0, 0, 21, Gold, 306);
+            var panel = Block(modal.transform, "Reader", 0, 0, 1056, 600, Color.clear).rectTransform;
+            WorkshopTablet.Mount(panel);
+            WorkshopTablet.StatusBar(panel);
+            heading = Label(panel, "", 0, 145, 42, WorkshopTablet.Ink, 930, 69);
+            heading.fontStyle = FontStyle.Bold;
+            details = Label(panel, "", 0, -20, 28, WorkshopTablet.Ink, 934, 240);
+            confirm = Block(panel, "Confirm", -185, -203, 335, 68, WorkshopTablet.Paper).gameObject.AddComponent<Button>();
+            WorkshopTablet.ButtonFrame(confirm);
+            action = Label(confirm.transform, "", 0, 0, 26, WorkshopTablet.Accent, 320);
             confirm.onClick.AddListener(Confirm);
-            var close = Block(panel, "Close", 172, -142, 233, 55, new(.18f, .25f, .23f)).gameObject.AddComponent<Button>();
-            close.targetGraphic = close.GetComponent<Image>();
-            secondary = Label(close.transform, "", 0, 0, 20, Paper, 230);
+            var close = Block(panel, "Close", 185, -203, 295, 68, WorkshopTablet.Paper).gameObject.AddComponent<Button>();
+            WorkshopTablet.ButtonFrame(close);
+            secondary = Label(close.transform, "", 0, 0, 26, WorkshopTablet.Accent, 270);
             close.onClick.AddListener(Close);
             modal.SetActive(false);
         }
@@ -386,13 +339,13 @@ namespace BORis
             bool mail = page == Page.Mail;
             bool letter = page == Page.Letter;
             heading.text = mail || letter ? "Мира   /   склад" : "Планшет мастера";
-            details.text = mail ? "Есть заявка на обслуживание.\nПриём закрыт. Борис не отвечает.\n\nСначала верните приёмщика к работе."
+            details.text = mail ? "Одно новое письмо   ·   Мира\n\nПриём закрыт. Борис не отвечает.\nУ окна работает ручная выдача."
                 : letter ? "«Говорят, вы вернулись и снова открываете C-07!\nКогда можно заехать? Песок попал под крышку,\nа на плече наклейка. Я боюсь её задеть.\n\nЕсли увидите Бориса, передайте ему привет!»"
                 : online ? "Знакомая сеть   ·   C-07\nПоследнее подключение   ·   14 июня\n\nЗагрузить журнал мастерской?"
                 : "Сеть C-07 недоступна.\nВключите основной свет в мастерской.\n\n" + (RepairHUD.ShowControlHints ? "Затем нажмите Tab для подключения." : "Затем откройте планшет.");
             bool choice = mail || !letter && online;
             secondary.transform.parent.gameObject.SetActive(choice);
-            ((RectTransform)confirm.transform).anchoredPosition = new(choice ? -137 : 0, -142);
+            ((RectTransform)confirm.transform).anchoredPosition = new(choice ? -185 : 0, -203);
             action.text = mail ? "Прочитать" : letter ? "Закрыть" : online ? "Подключиться" : "Забрать с собой";
             secondary.text = mail ? "Пропустить" : "Закрыть";
         }
@@ -408,6 +361,11 @@ namespace BORis
                 if (RepairHUD.ShowControlHints) Notify("Tab   ·   Журнал мастера");
                 Save();
                 WorkshopAudio.Play(WorkshopSound.ConnectorOn, .19f);
+                if (!Archive && !interaction.IsAtWorkbench && session.ActiveOrder == null)
+                {
+                    Show(Page.Mail);
+                    return;
+                }
             }
             Close();
         }

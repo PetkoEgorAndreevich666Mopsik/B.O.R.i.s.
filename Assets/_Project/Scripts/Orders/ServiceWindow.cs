@@ -43,6 +43,11 @@ namespace BORis
         EquipmentShop terminal;
         UnityEngine.UI.Text buttonLabel;
 
+        // Only the coastal introduction starts with a loose supply plug. The existing
+        // successful reception checkpoint also restores the terminal on older saves.
+        public bool TerminalReady => session != null && session.IsProgressReady
+            && (session.Arrival == null || !session.IsIntroductionPending);
+        internal TerminalSupply Supply { get; private set; }
         public ServiceWindowPhase Phase { get; private set; } = ServiceWindowPhase.Loading;
         public bool IsBusy => sequence != null;
         public bool HasHeardRequest { get; private set; }
@@ -59,8 +64,8 @@ namespace BORis
 
         public OrderDefinition DisplayedOrder => displayedOrder;
         public bool IsCarryingParcel => Phase == ServiceWindowPhase.ParcelCarried;
-        string WalkStatus => session.ActiveRobot.Walk.WaitingForPlayer
-            ? "Освободите проход для Бориса" : "Борис идёт к стойке";
+        string WalkStatus => session.ActiveRobot.Walk.WaitingForPlayer ? "Освободите проход для Бориса"
+            : session.ActiveRobot.Walk.RepairingTerminal ? "Борис проверяет питание терминала" : "Борис идёт к стойке";
         bool CanStartIntroduction => session.Opening == null || session.Opening.HasStartedShift;
         public bool CanCallVisitor => (Phase == ServiceWindowPhase.WaitingForNext
                 || Phase == ServiceWindowPhase.Loading
@@ -485,9 +490,17 @@ namespace BORis
             }
             if (stateLabel.text != state) stateLabel.text = state;
             if (contractLabel.text != details) contractLabel.text = details;
+            if (session.Arrival != null)
+            {
+                Supply ??= new TerminalSupply(transform, stateLabel, contractLabel, indicator);
+                Supply.Display(TerminalReady, session.IsBorisWalking);
+                if (!TerminalReady) light = Supply.Signal;
+            }
             if (buttonLabel != null)
             {
-                string action = CardAvailable ? "КАРТОЧКА" : CanCallVisitor ? "ВЫЗВАТЬ"
+                string action = CardAvailable ? "КАРТОЧКА"
+                    : Supply != null && !TerminalReady && Phase == ServiceWindowPhase.Loading ? "ВЫДАЧА"
+                    : CanCallVisitor ? "ВЫЗВАТЬ"
                     : session.IsBorisWalking || IsBusy ? "ОЖИДАНИЕ" : session.IsIntroductionPending ? "РЕМОНТ" : "ОТПРАВИТЬ";
                 if (buttonLabel.text != action) buttonLabel.text = action;
             }
@@ -556,6 +569,7 @@ namespace BORis
             if (bellClip != null) Destroy(bellClip);
             if (motorClip != null) Destroy(motorClip);
             parcel?.Dispose();
+            Supply?.Dispose();
         }
     }
 }

@@ -2,19 +2,24 @@ using UnityEngine;
 
 namespace BORis
 {
-    // One keyed socket, its matching part and the actual raised bead left by the torch.
+    // The socket is part of the chassis. Its temporary weld guide folds away after cooling.
     public sealed class BorisMount : MonoBehaviour
     {
-        const float Length = .184f;
+        const float Length = .148f;
         readonly Renderer[] beads = new Renderer[10];
         readonly bool[] filled = new bool[10];
         MaterialPropertyBlock tint;
         static readonly Color Steel = new(.17f, .22f, .24f);
         static readonly Color Enamel = new(.9f, .85f, .71f);
         static readonly Color Accent = new(.1f, .65f, .67f);
-        static readonly Color Brass = new(1f, .60f, .14f);
+        static readonly Color Recess = new(.042f, .052f, .053f);
+        static readonly Color Brass = new(.91f, .47f, .095f);
+        static readonly Color Cooled = new(.46f, .51f, .5f);
         Material paint;
-        Transform slot;
+        Transform slot, receiver, guide;
+        Renderer rim;
+        BoxCollider socket;
+        Vector3 weldPosition;
         Quaternion installedRotation;
         BoxCollider pick;
         int filledCount;
@@ -31,7 +36,7 @@ namespace BORis
         internal float Fraction(Vector3 hit) => Mathf.Clamp01(Seam.InverseTransformPoint(hit).x / Length + .5f);
         internal bool IsPickup(Collider c) => c == pick && !Seated;
         internal bool IsSocket(Collider c) => c != null && c.transform == Seam;
-        internal void ShowSocket(bool visible) => Seam.gameObject.SetActive(visible);
+        internal void ShowSocket(bool visible) => socket.enabled = visible && !Welded;
 
         internal void Build(Transform source, int index, string label)
         {
@@ -49,31 +54,42 @@ namespace BORis
             pick = Part.gameObject.AddComponent<BoxCollider>();
             pick.center = new Vector3(0, -.25f, 0);
             pick.size = new Vector3(.16f, .59f, .159f);
-            Park();
-
-            // These fixed brackets stay on the shell when the legs swing under it.
-            // Keep the entire front bead above the toes in the tilted inspection pose.
-            Seam = Child(transform, "Weld " + label, arm ? new(-.124f, .035f, -.143f) : new(0, .165f, -.35f));
+            // Empty round bearings sit on the actual shoulder and underside of the case,
+            // below the removable panel. Speaking only unlocks their colliders.
+            Seam = Child(transform, "Weld " + label, arm ? new(-.043f, 0, -.133f) : new(0, -.031f, -.205f));
             Seam.localRotation = Quaternion.Euler(arm ? 24 : 27, 0, 0);
-            if (arm)
-            {
-                Piece(Seam, "Shoulder bracket", new(.087f, 0, .072f), new(.19f, .081f, .138f), Steel);
-                Piece(Seam, "Shoulder saddle", new(.13f, 0, .11f), new(.173f, .112f, .12f), Accent);
-            }
-            else
-            {
-                Piece(Seam, "Hip bracket", new(0, -.046f, .083f), new(.168f, .12f, .15f), Steel);
-                Piece(Seam, "Hip saddle", new(0, -.087f, .084f), new(.152f, .079f, .154f), Accent);
-            }
-            var socket = Seam.gameObject.AddComponent<BoxCollider>();
-            socket.size = new Vector3(.23f, .104f, .036f);
-            Piece(Seam, "Flange", new(0, 0, .031f), new(.226f, .092f, .06f), Steel);
+            socket = Seam.gameObject.AddComponent<BoxCollider>();
+            socket.size = new Vector3(.2f, .17f, .036f);
+            receiver = Child(Seam, "Open bearing", Vector3.zero);
+            Disc(receiver, .063f, .182f, .115f, Steel);
+            rim = Disc(receiver, .004f, .155f, .012f, Brass);
+            Disc(receiver, -.003f, .124f, .006f, Recess);
+            Disc(receiver, -.008f, .058f, .006f, Steel);
             for (int i = 0; i <= index; i++)
-                Piece(Seam, "Key", new((i - index * .5f) * .029f, .031f, 0), new(.017f, .018f, .009f), Enamel);
+                Piece(receiver, "Key", new((i - index * .5f) * .025f, arm ? .067f : -.067f, -.005f),
+                    new(.012f, .018f, .004f), Enamel);
+
+            // The forward-folded legs would hide the joint under the soles. Bring the guide
+            // up to the top edge of the cuff only once the limb has snapped into place.
+            weldPosition = arm ? new(-.054f, .025f, -.2f) : new(0, .136f, -.331f);
+            guide = Child(Seam, "Weld guide", Vector3.zero);
+            Disc(guide, .055f, .184f, .1f, Steel);
+            Disc(guide, .008f, .166f, .02f, Recess);
+            Piece(guide, "Groove", new(0, 0, -.002f), new(Length + .01f, .031f, .008f), Steel);
             for (int i = 0; i < beads.Length; i++)
-                beads[i] = Piece(Seam, "Joint", new(Length * ((i + .5f) / beads.Length - .5f), 0, -.005f),
-                    new(.013f, .02f, .012f), Brass);
+                beads[i] = Piece(guide, "Seam", new(Length * ((i + .5f) / beads.Length - .5f), 0, -.007f),
+                    new(Length / beads.Length, .012f, .006f), Brass);
+            guide.gameObject.SetActive(false);
+            Park();
             ShowSocket(false);
+        }
+
+        Renderer Disc(Transform parent, float depth, float diameter, float width, Color color)
+        {
+            var face = Piece(parent, "Ring", new(0, 0, depth), new(diameter, width / 2, diameter),
+                color, PrimitiveType.Cylinder);
+            face.transform.localRotation = Quaternion.Euler(90, 0, 0);
+            return face;
         }
 
         static Transform Child(Transform parent, string label, Vector3 local)
@@ -111,8 +127,8 @@ namespace BORis
         {
             Piece(Part, "Bearing", new(0, 0, 0), new(.184f, .084f, .184f), Steel, PrimitiveType.Cylinder)
                 .transform.localRotation = Quaternion.Euler(90, 0, 0);
-            Piece(Part, "Hub", new(0, 0, -.089f), new(.114f, .008f, .114f), Accent, PrimitiveType.Cylinder)
-                .transform.localRotation = Quaternion.Euler(90, 0, 0);
+            Disc(Part, -.089f, .143f, .016f, Recess);
+            Disc(Part, -.101f, .058f, .012f, Steel);
             Piece(Part, "Link", new(0, -.21f, 0), new(.136f, .298f, .146f), Enamel);
             Piece(Part, "Stripe", new(0, -.195f, 0), new(.14f, .038f, .15f), Accent);
             Piece(Part, "Cuff", new(0, -.355f, 0), new(.15f, .078f, .155f), Steel);
@@ -146,11 +162,13 @@ namespace BORis
             Part.SetPositionAndRotation(slot.position - slot.TransformDirection(Vector3.down) * .27f,
                 slot.rotation * Quaternion.Euler(0, 90, 0));
             pick.enabled = true;
+            Paint(rim, Steel);
         }
 
         internal void Preview(Vector3 pos, bool fits)
         {
             pick.enabled = false;
+            Paint(rim, fits ? Accent : Brass);
             Part.SetPositionAndRotation(fits ? transform.position : pos, transform.rotation * installedRotation);
         }
 
@@ -160,7 +178,14 @@ namespace BORis
             pick.enabled = false;
             Part.SetParent(transform, false);
             Part.SetLocalPositionAndRotation(Vector3.zero, installedRotation);
+            receiver.gameObject.SetActive(false);
+            Seam.localPosition = weldPosition;
+            socket.size = new Vector3(.2f, .105f, .036f);
+            guide.gameObject.SetActive(true);
             ShowSocket(true);
+            // The groove is offset from the empty bearing. A fast second click
+            // can arrive before FixedUpdate refreshes its new collision volume.
+            Physics.SyncTransforms();
         }
 
         void OnDestroy()
@@ -171,29 +196,40 @@ namespace BORis
         internal void Stroke(float a, float b, bool silent = false)
         {
             if (!Seated || Welded || Mathf.Abs(a - b) < .0001f) return;
-            for (int i = 0; i < beads.Length; i++)
+            // The newest hot bead follows the tip even on a fast right-to-left stroke.
+            for (int step = 0; step < beads.Length; step++)
             {
+                int i = a < b ? step : beads.Length - 1 - step;
                 float t = (i + .5f) / beads.Length;
                 if (filled[i] || t < Mathf.Min(a, b) - .035f || t > Mathf.Max(a, b) + .035f) continue;
                 filled[i] = true;
                 filledCount++;
-                beads[i].transform.localScale = new Vector3(.0185f, .033f, .023f);
+                beads[i].transform.localScale = new Vector3(Length / beads.Length, .02f, .012f);
                 Cool();
-                Paint(beads[i], silent ? Accent : new Color(2.6f, .88f, .2f));
+                Paint(beads[i], silent ? Cooled : new Color(2.6f, .88f, .2f));
                 if (!silent) { hot = i; coolAt = Time.unscaledTime + .28f; }
             }
-            if (Welded && !silent) WorkshopAudio.Play(WorkshopSound.WeldDone, .23f, Seam.position);
+            if (!Welded) return;
+            ShowSocket(false);
+            if (silent) guide.gameObject.SetActive(false);
+            else WorkshopAudio.Play(WorkshopSound.WeldDone, .23f, Seam.position);
         }
 
         void Cool()
         {
-            if (hot >= 0) Paint(beads[hot], Accent);
+            if (hot >= 0) Paint(beads[hot], Cooled);
             hot = -1;
         }
 
         void Update()
         {
-            if (hot >= 0 && Time.unscaledTime >= coolAt) Cool();
+            if (Time.unscaledTime < coolAt) return;
+            if (hot >= 0) Cool();
+            if (!Welded || !guide.gameObject.activeSelf) return;
+            float t = Mathf.SmoothStep(0, 1, (Time.unscaledTime - coolAt) / .24f);
+            guide.position = Vector3.Lerp(Seam.position, transform.position, t);
+            guide.localScale = Vector3.one * (1f - .65f * t);
+            if (t >= 1) guide.gameObject.SetActive(false);
         }
     }
 }

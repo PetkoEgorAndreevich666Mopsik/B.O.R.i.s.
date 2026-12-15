@@ -114,7 +114,8 @@ namespace BORis
             var initial = new Pose(camera.position, camera.rotation);
             var close = new Vector3(2.46f, 1.74f, .32f);
             var closeRotation = Quaternion.LookRotation(Button + new Vector3(.18f, -.13f, -.12f) - close);
-            var sea = new Vector3(.1f, 2.38f, 2.53f);
+            // Cross the centre of the pane at z=3 before the first letters appear.
+            var sea = new Vector3(.1f, 2.38f, 3.74f);
             var horizon = Quaternion.Euler(-3.9f, -4f, 0);
             const float seaLens = 34f;
             var rest = shoulder.localRotation;
@@ -150,7 +151,6 @@ namespace BORis
                 title = new GameObject("Coast title", typeof(RectTransform)).AddComponent<Text>();
                 title.transform.SetParent(canvas.transform, false);
                 title.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                title.text = "B.O.R.i.S.";
                 title.fontStyle = FontStyle.Bold;
                 title.raycastTarget = false;
                 title.alignment = TextAnchor.MiddleCenter;
@@ -170,10 +170,20 @@ namespace BORis
             Color shade = dusk ? green : paper;
             shade.a = .52f;
             letterShadow.effectColor = shade;
+            title.text = "B.O.R.i.S.";
+            title.rectTransform.localScale = Vector3.one;
             title.gameObject.SetActive(true);
-            for (float t = 0f; t < 7.7f; t += Time.deltaTime)
+            bool credit = false;
+            for (float t = 0f; t < 12.6f; t += Time.deltaTime)
             {
-                ink.a = Ease(t, 3.8f, 4.95f) - Ease(t, 6.52f, 7.61f);
+                if (!credit && t >= 7.8f)
+                {
+                    credit = true;
+                    title.text = "THE BOIZ";
+                    title.rectTransform.localScale = Vector3.one * .52f;
+                }
+                ink.a = credit ? Ease(t, 7.85f, 8.7f) - Ease(t, 10.36f, 11.23f)
+                    : Ease(t, 3.87f, 4.95f) - Ease(t, 6.52f, 7.61f);
                 title.color = ink;
                 var press = Ease(t, 0f, .07f) - Ease(t, .22f, .41f);
                 plunger.position = button + Vector3.forward * (.017f * press);
@@ -181,6 +191,7 @@ namespace BORis
                 head.localRotation = Quaternion.Slerp(glance, Quaternion.Euler(4, -17, 0), Ease(t, .59f, 1.46f));
                 float u = Ease(t, .27f, 4.18f);
                 var through = Vector3.Lerp(close, sea, u) + Vector3.back * (7f * u * (1f - u));
+                through += Vector3.forward * (.32f * Ease(t, 3f, 11.7f));
                 camera.SetPositionAndRotation(through, LevelPan(closeRotation, horizon, Ease(t, .23f, 3.47f)));
                 view.fieldOfView = Mathf.Lerp(45f, seaLens, Ease(t, 1.25f, 4.35f))
                     + 12f * (Ease(t, .24f, 1.48f) - Ease(t, 1.48f, 3.77f));
@@ -210,13 +221,17 @@ namespace BORis
             // Release the camera early if the player needs to move out of his way.
             var overMat = new Vector3(.34f, 2.24f, -.25f);
             var end = fade != null ? new Vector3(-2.72f, 1.67f, -5.48f) : player.transform.TransformPoint(eye);
+            float connection = 0;
             for (float t = 0f; !walk.AtCounter; t += Time.deltaTime)
             {
-                float back = Ease(t, 0, 2.18f);
+                float back = Ease(t, 0, 2.58f);
                 float settle = Ease(t, 3.67f, 7.26f);
                 var pos = Vector3.Lerp(Vector3.Lerp(from.position, overMat, back), end, settle);
                 pos.y = Mathf.Lerp(pos.y, 2.36f, 4 * settle * (1 - settle));
-                var aim = Quaternion.LookRotation(body.position - pos);
+                if (walk.RepairingTerminal) connection += Time.deltaTime;
+                float detail = Ease(connection, 0, .78f) - Ease(connection, 1.5f, 2.15f);
+                pos = Vector3.Lerp(pos, new Vector3(-2.48f, 1.46f, -2.16f), detail);
+                var aim = Quaternion.LookRotation(Vector3.Lerp(body.position, walk.TerminalContact, detail * .74f) - pos);
                 camera.SetPositionAndRotation(pos, LevelPan(from.rotation, aim, Ease(t, .97f, 2.7f)));
                 view.fieldOfView = Mathf.Lerp(lens, fov, Ease(t, 0, 2.5f));
                 if (walk.WaitingForPlayer) break;

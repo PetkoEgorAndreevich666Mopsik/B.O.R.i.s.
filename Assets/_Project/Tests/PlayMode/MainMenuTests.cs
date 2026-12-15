@@ -492,13 +492,15 @@ public sealed class MainMenuFlowTests
         Assert.That(session.ActiveOrder, Is.Null);
         Assert.That(session.VisitorRobot, Is.Null);
 
+        yield return PackAndRide(player, fixture);
         Vector3 doorway = opening.EntryDoor.GetComponent<BoxCollider>().bounds.center;
         Vector3 approach = doorway;
         approach.y = threshold.position.y;
         yield return WalkTo(player, approach - threshold.forward * .9f);
         LookAt(player, doorway);
         yield return PressMouse();
-        yield return new WaitForSecondsRealtime(.6f);
+        yield return new WaitForSecondsRealtime(1.85f);
+        Assert.That(session.Arrival.Progress.unlocked, Is.True);
         Assert.That(opening.EntryDoor.OpenFraction, Is.GreaterThan(.95f));
         doorway.y = threshold.position.y;
         yield return WalkTo(player, doorway + threshold.forward * 1.15f);
@@ -515,6 +517,10 @@ public sealed class MainMenuFlowTests
 
         Vector3 windowApproach = session.Window.SendButton.bounds.center + session.Window.transform.forward * 1.6f;
         yield return WalkTo(player, windowApproach);
+        LookAt(player, GameObject.Find("Suitcase stand").GetComponent<Collider>().bounds.center);
+        yield return PressMouse();
+        yield return new WaitForSeconds(.66f);
+        Assert.That(session.Arrival.Progress.casePlaced, Is.True);
         LookAt(player, session.Window.SendButton.bounds.center);
         yield return PressMouse();
         Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.Arriving));
@@ -638,6 +644,36 @@ public sealed class MainMenuFlowTests
         yield return new WaitUntil(() => !mouse.leftButton.isPressed, TimeSpan.FromSeconds(2),
             () => Assert.Fail("The test mouse did not process the release."));
         yield return null;
+    }
+
+    internal static IEnumerator PackAndRide(PlayerController player, InputTestFixture device)
+    {
+        var arrival = player.GetComponent<InteractionController>().Session.Arrival;
+        arrival.SkipPrelude();
+        yield return null;
+        foreach (string name in new[] { "C-07 key", "Harbour print", "Lease", "Master's case" })
+        {
+            Physics.SyncTransforms();
+            LookAt(player, GameObject.Find(name).GetComponent<Collider>().bounds.center);
+            yield return ClickItem();
+            yield return new WaitForSeconds(.72f);
+            if (arrival.Progress.caseCarried) break;
+            Assert.That(arrival.IsPresenting, Is.True, name);
+            yield return ClickItem();
+            yield return new WaitForSeconds(.4f);
+        }
+        Assert.That(arrival.Progress.caseCarried, Is.True);
+        yield return new WaitForSeconds(2.45f);
+        LookAt(player, player.View.transform.position + Vector3.forward);
+        IEnumerator ClickItem()
+        {
+            device.Press(Mouse.current.leftButton, queueEventOnly: true);
+            yield return null;
+            yield return null;
+            device.Release(Mouse.current.leftButton, queueEventOnly: true);
+            yield return null;
+            yield return null;
+        }
     }
 
     static IEnumerator WalkTo(PlayerController player, Vector3 target)
@@ -874,7 +910,7 @@ public sealed class MainMenuFlowTests
         Capture("05-awake");
         yield return ClickAt(robot.TalkAnchor.position);
         yield return new WaitForSecondsRealtime(.4f);
-        Assert.That(robot.BorisSubtitle, Does.Contain("Слышу. Рука слушается"), $"Head blocked by {input.PointedObject}");
+        Assert.That(robot.BorisSubtitle, Does.Contain("Мастер?.. Я долго спал?"), $"Head blocked by {input.PointedObject}");
         Assert.That(label.text, Is.EqualTo(robot.BorisSubtitle));
         Capture("06-talk", true);
         Assert.That(robot.TalkAnchor.GetComponent<AudioSource>().isPlaying, Is.True);
@@ -929,6 +965,23 @@ public sealed class MainMenuFlowTests
             yield return null;
             yield return null;
         }
+        var lamp = GameObject.Find("Workbench lamp switch").GetComponent<Collider>();
+        var taskLight = GameObject.Find("TaskLight").GetComponent<Light>();
+        Assert.That(taskLight.enabled, Is.True);
+        var viewport = player.View.WorldToViewportPoint(lamp.bounds.center);
+        Assert.That(viewport.x, Is.InRange(.05f, .35f), viewport.ToString());
+        Assert.That(viewport.y, Is.InRange(.12f, .92f), viewport.ToString());
+        yield return Point(lamp.bounds.center);
+        Assert.That(input.PointedLamp, Is.SameAs(lamp), $"Lamp hidden behind {input.PointedObject}");
+        Assert.That(lamp.transform.position.y, Is.GreaterThan(1.5f));
+        yield return PressMouse();
+        Assert.That(taskLight.enabled, Is.False);
+        yield return new WaitForSecondsRealtime(.3f);
+        SaveFrame(player.View, hint, "bench-dark", true);
+        yield return PressMouse();
+        Assert.That(taskLight.enabled && input.IsAtWorkbench, Is.True);
+        yield return new WaitForSecondsRealtime(.3f);
+        SaveFrame(player.View, hint, "bench-lit", true);
         yield return Point(robot.SolderJoint.PointOnSeam(.5f));
         yield return KeyPress(Key.Digit1);
         Assert.That(input.BrushSelected, Is.True);
@@ -958,7 +1011,7 @@ public sealed class MainMenuFlowTests
         Assert.That(hud.CurrentGoal, Does.Contain("рука не отвечает"));
         yield return KeyPress(Key.Tab);
         Assert.That(hud.IsJournalOpen, Is.True);
-        Assert.That(hud.CurrentGoal, Does.Contain("Выясните"));
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Почему рука не отвечает?"));
         Assert.That(Label("JournalObservations").text, Does.Contain("рука не отвечает").And.Not.Contain("разрыв"));
         SaveFrame(player.View, hint, "journal", true);
         yield return Point(robot.Connector.transform.Find("Plug").position);
@@ -1122,7 +1175,9 @@ public sealed class MainMenuFlowTests
             Assert.That(reason, Does.Contain(mount.Label));
             Assert.That(robot.CanTurn(robot.Cover.Screws[0], out _), Is.False);
             yield return Move(mount.Point(.01f), true);
-            Assert.That(input.Welder != null && input.Welder.Contact, Is.True, $"{mount.Label} blocked by {input.PointedObject}");
+            Assert.That(input.Welder != null && input.Welder.Contact, Is.True,
+                $"{mount.Label} blocked by {input.PointedObject}, pointer {mouse.position.ReadValue()}, " +
+                $"start {view.WorldToScreenPoint(mount.Point(.01f))}, socket {mount.Seam.GetComponent<Collider>().bounds}");
             var hiss = input.Welder.GetComponent<AudioSource>();
             Assert.That(hiss.clip.name, Is.EqualTo("WeldLoop"));
             Assert.That(hiss.loop && hiss.isPlaying, Is.True);
@@ -1157,7 +1212,9 @@ public sealed class MainMenuFlowTests
             Assert.That(checkpoint.activeInstance, Is.EqualTo(session.ActiveOrderId));
         }
         Assert.That(robot.CanWalk(out string ready), Is.True, ready);
-        yield return new WaitForSecondsRealtime(.4f);
+        yield return new WaitForSecondsRealtime(.62f);
+        foreach (var socket in robot.InspectionPivot.GetComponentsInChildren<BorisMount>())
+            Assert.That(socket.Seam.GetComponentsInChildren<Renderer>(), Is.Empty);
         Capture("09-ready");
         var test = bench.TestButton.bounds.center;
         yield return Move(test);

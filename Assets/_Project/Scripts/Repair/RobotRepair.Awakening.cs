@@ -6,7 +6,7 @@ namespace BORis
     public sealed partial class RobotRepair
     {
         const float GreetingAngle = 87f;
-        const string FirstLine = "Борис: Слышу. Рука слушается. А до окна сам дойду?";
+        const string FirstLine = "Борис · Мастер?.. Я долго спал?";
         AudioSource speech;
         WorkshopAmbience ambience;
         Coroutine speaking;
@@ -145,7 +145,7 @@ namespace BORis
             ShowMounts(true);
             BorisSubtitle = FirstLine;
             if (speech.clip != null) speech.Play();
-            float duration = Mathf.Max(4f, speech.clip != null ? speech.clip.length + .25f : 0f);
+            float duration = Mathf.Max(3.1f, speech.clip != null ? speech.clip.length + .25f : 0f);
             for (float t = 0f; t < duration; t += Time.unscaledDeltaTime)
             {
                 if (view != null) FaceServiceVisitor(view.transform.position);

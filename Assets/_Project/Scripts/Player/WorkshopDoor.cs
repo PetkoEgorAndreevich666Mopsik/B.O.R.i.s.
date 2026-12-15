@@ -18,9 +18,11 @@ namespace BORis
         float travel;
         float swingAngle;
         BoxCollider panel;
+        AudioSource hinge;
         readonly Collider[] obstacles = new Collider[16];
 
         public float OpenFraction => Mathf.SmoothStep(0f, 1f, travel);
+        Vector3 Latch => transform.TransformPoint(Vector3.Scale(panel.center, new Vector3(1.75f, 1f, 1.75f)));
 
         void Awake()
         {
@@ -32,6 +34,20 @@ namespace BORis
             {
                 Vector3 worldOffset = transform.parent != null ? transform.parent.TransformVector(openOffset) : openOffset;
                 travelBounds.Encapsulate(new Bounds(travelBounds.center + worldOffset, travelBounds.size));
+            }
+            else
+            {
+                var pivot = new GameObject("Door hinge").transform;
+                pivot.SetParent(transform, false);
+                pivot.localPosition = Vector3.up * panel.center.y;
+                hinge = pivot.gameObject.AddComponent<AudioSource>();
+                hinge.clip = Resources.Load<AudioClip>("WorkshopSounds/" + WorkshopSound.HingeMotion);
+                hinge.playOnAwake = false;
+                hinge.loop = true;
+                hinge.spatialBlend = .8f;
+                hinge.minDistance = 1.5f;
+                hinge.maxDistance = 12f;
+                hinge.volume = 0;
             }
             travelBounds.Expand(.02f);
         }
@@ -51,11 +67,32 @@ namespace BORis
 
             operatorBody = body;
             targetOpen = !targetOpen;
-            WorkshopAudio.Play(targetOpen ? WorkshopSound.DoorOpen : WorkshopSound.DoorClose, .25f, transform.position);
+            if (openAngle == 0f)
+                WorkshopAudio.Play(targetOpen ? WorkshopSound.DoorOpen : WorkshopSound.DoorClose, .25f, transform.position);
+            else if (targetOpen && travel <= 0f)
+                WorkshopAudio.Play(WorkshopSound.LeverPress, .29f, Latch);
             return true;
         }
 
         void Update()
+        {
+            float prior = travel;
+            Advance();
+            if (hinge == null) return;
+            // A blocked leaf stops rubbing. Only actual contact with the frame catches the latch.
+            float speed = travel == prior ? 0f : 4f * travel * (1f - travel);
+            hinge.volume = Mathf.MoveTowards(hinge.volume, .16f * speed, 5f * Time.unscaledDeltaTime);
+            if (hinge.volume > 0f && !hinge.isPlaying && hinge.clip != null) hinge.Play();
+            else if (hinge.volume == 0f && hinge.isPlaying) hinge.Stop();
+            if (travel == 0f && prior > 0f) WorkshopAudio.Play(WorkshopSound.FrameCatch, .31f, Latch);
+        }
+
+        void OnDisable()
+        {
+            if (hinge != null) hinge.Stop();
+        }
+
+        void Advance()
         {
             if (targetOpen ? travel >= 1f : travel <= 0f) return;
             if (openAngle == 0f && operatorBody != null && travelBounds.Intersects(operatorBody.bounds))

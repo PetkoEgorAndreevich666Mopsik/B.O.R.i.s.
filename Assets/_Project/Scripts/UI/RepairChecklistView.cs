@@ -16,91 +16,73 @@ namespace BORis
         [SerializeField] RectTransform footer;
         [SerializeField] Text nextStep;
 
-        static readonly Color Ink = new(.99f, .96f, .84f);
-        static readonly Color Mint = new(.48f, .85f, .75f);
-        static readonly Color Muted = new(.72f, .8f, .77f);
-        static readonly Color Amber = new(1f, .76f, .4f);
-        static readonly Color Panel = new(.075f, .175f, .17f);
-        static readonly Color Rule = new(.22f, .32f, .31f);
-        const float Margin = 40, Width = 452, Right = 564;
-        const float ScreenWidth = 1056, ScreenHeight = 636;
+        static readonly Color Ink = WorkshopTablet.Ink;
+        static readonly Color Mint = new(.06f, .37f, .29f);
+        static readonly Color Muted = WorkshopTablet.Muted;
+        static readonly Color Amber = WorkshopTablet.Accent;
+        static readonly Color Rule = new(.11f, .24f, .21f, .55f);
+        const float Margin = 54, Width = 452, Right = 550;
+        const float ScreenWidth = 1056, ScreenHeight = 600;
+        const float NoticeSeconds = 3.5f, FadeSeconds = .5f;
         RectTransform paper, canvas;
         CanvasGroup strip;
         Text goal, shortcut, request, observations, factsHeading, status, category, advice, source;
         Text hintOption, close, ask;
         Text purpose;
         readonly Text[] tabs = new Text[4];
-        RectTransform selection, advicePanel;
+        RectTransform selection, stamp, portrait;
         GameObject shade;
         RobotRepair robot;
         WorkshopSession session;
         OrderDefinition order;
         int row, page, level;
         float top, changedAt;
+        string lastStep;
         public bool IsOpen => gameObject.activeSelf;
         internal bool CloseRequested { get; private set; }
 
-        public static string GoalFor(RobotRepair unit, OrderDefinition order, bool clean, bool recentResult)
+        public static string GoalFor(RobotRepair unit, OrderDefinition order, bool clean)
         {
             if (unit.IsTesting) return "Идёт проверка руки…";
             if (unit.IsOnDriveStand) return unit.ActiveDriveStand.IsTesting
-                ? "Стенд проверяет вращение…" : "Проверьте снятый привод на стенде";
+                ? "Стенд проверяет вращение…" : "Привод на стенде";
             if (unit.HasSpoken)
             {
-                var mount = unit.NextMount;
-                if (mount == null) return "Проверьте ход Бориса";
-                return mount.Seated ? "Завершите шов · " + mount.Label : "Установите деталь · " + mount.Label;
+                if (unit.NextMount == null) return "Борис готов к первым шагам";
+                if (unit.SeatedLimbs != unit.WeldedLimbs) return "Шов ещё не замкнут";
+                return unit.WeldedLimbs == 0 ? "Борис пока не может встать" : "Сборка ещё не закончена";
             }
-            if (unit.CanTalk) return "Поговорите с Борисом";
-            if (recentResult && unit.IsIntroduction && unit.LastProbe != ArmProbe.None)
-                return "Проба · " + unit.ProbeReading;
-            if (recentResult && unit.TestResult == RobotTestResult.Faulty) return "Рука не прошла проверку";
+            if (unit.CanTalk) return "Борис проснулся";
             if (!clean)
             {
                 bool outside = System.Array.Exists(unit.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean);
-                return outside ? "Очистите корпус" : unit.Cover.IsInstalled ? "Откройте корпус"
-                    : "Очистите поверхность под крышкой";
+                return outside ? "На корпусе пыль" : unit.Cover.IsInstalled ? "Снаружи чисто"
+                    : "Внутри корпуса пыль";
             }
-            if (unit.TestResult == RobotTestResult.Passed) return "Верните робота к окну выдачи";
+            if (unit.TestResult == RobotTestResult.Passed) return "Заказ готов к выдаче";
             var drive = unit.InstalledDrive;
-            if (drive == null) return "Установите привод в гнездо";
+            if (drive == null) return "Гнездо привода пусто";
             if (!RobotRepair.FullyTightened(drive))
-                return drive.WasInitiallyInstalled && !unit.Connector.IsConnected
-                    ? "Осмотрите привод и его крепления" : "Закрепите привод";
-            if (!unit.IsIntroduction)
+                return "Привод не закреплён";
+            if (unit.Cover.IsInstalled && !RobotRepair.FullyTightened(unit.Cover)) return "Крышка не закреплена";
+            if (unit.JointFaultFound && unit.SolderJoint != null && !unit.SolderJoint.IsRepaired)
+                return "На дорожке виден разрыв";
+            if (unit.DriveFaultFound && drive.WasInitiallyInstalled) return "На стенде привод заедал";
+            if (unit.IsIntroduction)
             {
-                bool brokenContact = unit.JointFaultFound && unit.SolderJoint != null && !unit.SolderJoint.IsRepaired;
-                bool failedDrive = unit.DriveFaultFound && drive.WasInitiallyInstalled;
-                bool serviced = order != null && order.RequiresCleaning || !drive.WasInitiallyInstalled
-                    || unit.JointFaultFound && !brokenContact;
-                if (unit.Cover.IsInstalled)
-                {
-                    if (brokenContact || failedDrive || !serviced && unit.TestResult == RobotTestResult.Faulty)
-                        return "Осмотрите узел под крышкой";
-                    return RobotRepair.FullyTightened(unit.Cover) ? "Проверьте движение руки" : "Закрепите крышку";
-                }
-                if (brokenContact) return "Восстановите найденный контакт";
-                if (failedDrive) return "Замените проверенный привод";
-                if (!serviced) return "Установите причину сбоя";
-                return unit.Connector.IsConnected ? "Соберите корпус" : "Подключите питание";
+                if (!unit.Connector.IsConnected) return unit.PowerStatus;
+                if (unit.LastProbe == ArmProbe.Silent && !unit.SolderJoint.IsRepaired && unit.HasDrivePower)
+                    return "Почему рука не отвечает?";
+                if (unit.Cover.IsInstalled) return "Рука собрана · как она движется?";
+                if (drive.WasInitiallyInstalled) return unit.PowerStatus;
+                if (unit.LastProbe == ArmProbe.Response) return "Рука откликнулась · корпус открыт";
+                return unit.SolderJoint.IsRepaired ? "Контакт восстановлен · есть ли отклик?" : unit.PowerStatus;
             }
-            if (unit.Cover.IsInstalled)
-            {
-                if (unit.NeedsOpenInspection) return "Осмотрите узел под крышкой";
-                return RobotRepair.FullyTightened(unit.Cover) ? "Проверьте собранную руку" : "Закрепите крышку";
-            }
-            if (drive.WasInitiallyInstalled)
-            {
-                if (unit.DriveFaultFound) return "Замените проверенный привод";
-                if (unit.LastProbe == ArmProbe.NoPower || !unit.Connector.IsConnected) return "Сравните приводы на стенде";
-                return "Проверьте, поступает ли питание";
-            }
-            if (unit.JointFaultFound && !unit.SolderJoint.IsRepaired) return "Восстановите найденный контакт";
-            if (unit.LastProbe == ArmProbe.Silent && !unit.SolderJoint.IsRepaired)
-                return "Выясните, почему рука не отвечает";
-            if (!unit.Connector.IsConnected) return "Подключите питание";
-            if (unit.LastProbe == ArmProbe.Response) return "Рука отвечает · установите крышку";
-            return unit.SolderJoint.IsRepaired ? "Повторите пробу руки" : "Питание есть · проверьте руку";
+            if (unit.TestResult == RobotTestResult.Faulty) return unit.ArmObservationText;
+            if (unit.Cover.IsInstalled) return "Как движется рука?";
+            if (!unit.Connector.IsConnected) return "Питание отключено";
+            return order != null && order.RequiresCleaning || !drive.WasInitiallyInstalled || unit.JointFaultFound
+                ? "Корпус открыт" : "Что мешает движению руки?";
         }
 
         public void Configure()
@@ -110,82 +92,82 @@ namespace BORis
             paper.anchorMin = paper.anchorMax = paper.pivot = Vector2.one * .5f;
             paper.anchoredPosition = Vector2.zero;
             paper.sizeDelta = new Vector2(ScreenWidth, ScreenHeight);
-            GetComponent<Image>().color = Panel;
+            WorkshopTablet.Mount(paper);
+            WorkshopTablet.StatusBar(paper);
             GetComponent<CanvasGroup>().blocksRaycasts = GetComponent<CanvasGroup>().interactable = true;
             var headerRule = transform.Find("HeaderRule").GetComponent<Image>();
-            headerRule.color = Rule;
-            Place(headerRule.rectTransform, Margin, 66, 976, 1);
-            var scrim = Line(0, 0, 0, 0, new Color(.01f, .05f, .05f, .65f));
+            headerRule.color = Ink;
+            Place(headerRule.rectTransform, 42, 143, 972, 2);
+            var scrim = Line(0, 0, 0, 0, new Color(.018f, .032f, .026f, .57f));
             scrim.SetParent(canvas, false);
             scrim.anchorMin = Vector2.zero;
             scrim.anchorMax = Vector2.one;
             scrim.GetComponent<Image>().raycastTarget = true;
             shade = scrim.gameObject;
             shade.name = "JournalShade";
-            for (int i = 0; i < 3; i++)
-                Line(Margin + 6 + 11 * i, 26, 7, 14, Amber).localRotation = Quaternion.Euler(0, 0, -24);
-            Label(paper, "WorkshopID", 16, Amber, true, 88, 23, 260, 26).text = "МАСТЕРСКАЯ   С-07";
-            purpose = Label(paper, "ShiftGoal", 16, Muted, false, 352, 23, 498, 26);
-            purpose.alignment = TextAnchor.UpperRight;
-            close = Button("CloseJournal", 868, 13, 148, 40, () => CloseRequested = true);
-            string[] pages = { "Текущий заказ", "Заявки", "История", "Справка" };
+            purpose = Label(paper, "ShiftGoal", 20, Muted, false, 398, 13, 366, 46);
+            purpose.alignment = TextAnchor.MiddleLeft;
+            close = Button("CloseJournal", 772, 13, 166, 46, () => CloseRequested = true);
+            close.color = Ink;
+            string[] pages = { "Заказ", "Заявки", "История", "Справка" };
             for (int i = 0; i < pages.Length; ++i)
             {
                 int tab = i;
-                tabs[i] = Button("JournalTab" + i, Margin + 184 * i, 75, 172, 46, () => { page = tab; DrawPage(); });
+                tabs[i] = Button("JournalTab" + i, 42 + 243 * i, 76, 243, 63, () => { page = tab; DrawPage(); });
                 tabs[i].text = pages[i];
-                tabs[i].fontSize = 20;
+                tabs[i].fontSize = 32;
             }
-            Line(40, 128, 976, 1, Rule);
-            selection = Line(40, 126, 172, 3, Amber);
-            Line(528, 158, 1, 438, Rule);
-            category = Label(paper, "JournalCategory", 15, Muted, true, Margin, 158, 300, 24);
-            status = Label(paper, "JournalStatus", 15, Mint, true, 302, 158, 190, 24);
-            status.alignment = TextAnchor.UpperRight;
-            Place(heading.rectTransform, Margin, 192, Width, 47);
+            selection = Line(42, 138, 231, 7, Amber);
+            Line(528, 172, 2, 398, Rule);
+            category = Label(paper, "JournalCategory", 17, Muted, true, Margin, 216, Width, 26);
+            portrait = WorkshopTablet.Portrait(paper);
+            Place(portrait, 315, 166, 160, 126);
+            stamp = Line(Margin, 254, 206, 48, Color.clear);
+            WorkshopTablet.Outline(stamp);
+            stamp.localRotation = Quaternion.Euler(0, 0, 5);
+            status = Label(stamp, "JournalStatus", 26, Amber, true, 0, 0, 206, 48);
+            status.alignment = TextAnchor.MiddleCenter;
+            Place(heading.rectTransform, Margin, 158, Width, 55);
             heading.color = Ink;
-            heading.fontSize = 32;
+            heading.fontSize = 40;
             heading.fontStyle = FontStyle.Bold;
-            request = Label(paper, "JournalRequest", 18, Ink, false, Margin, 245, Width, 260);
-            request.lineSpacing = 1.15f;
+            request = Label(paper, "JournalRequest", 20, Ink, false, Margin, 250, Width, 266);
             var track = cleaning.Find("Track").GetComponent<Image>();
-            Place(track.rectTransform, 0, 26, Width, 5);
+            Place(track.rectTransform, 0, 26, Width, 6);
             track.color = Rule;
             fill.GetComponent<Image>().color = Mint;
             var cleanLabel = cleaning.Find("Label").GetComponent<Text>();
-            cleanLabel.color = Muted;
-            Place(cleanLabel.rectTransform, 0, 0, Width - 75, 24);
-            Place(percentage.rectTransform, Width - 60, 0, 60, 24);
-            Place(surface.rectTransform, 0, 35, Width, 24);
-            surface.fontSize = 15;
+            cleanLabel.color = Ink;
+            cleanLabel.fontSize = 18;
+            Place(cleanLabel.rectTransform, 0, 0, 98, 25);
+            Place(percentage.rectTransform, Width - 64, 0, 64, 25);
+            Place(surface.rectTransform, 100, 0, Width - 170, 25);
+            surface.fontSize = 16;
+            surface.alignment = TextAnchor.MiddleCenter;
             surface.color = Muted;
-            Place(footer, Margin, 519, Width, 100);
+            Place(footer, Margin, 516, Width, 64);
             var rule = footer.Find("Rule").GetComponent<Image>();
             Place(rule.rectTransform, 0, 0, Width, 1);
             rule.color = Rule;
-            var label = footer.Find("Label").GetComponent<Text>();
-            Place(label.rectTransform, 0, 15, Width, 24);
-            label.text = "БЛИЖАЙШАЯ ЦЕЛЬ";
-            label.color = Muted;
-            Place(nextStep.rectTransform, 0, 40, Width, 65);
-            nextStep.fontSize = 19;
+            footer.Find("Label").gameObject.SetActive(false);
+            Place(nextStep.rectTransform, 0, 3, Width, 58);
+            nextStep.alignment = TextAnchor.MiddleLeft;
+            nextStep.fontSize = 22;
             nextStep.color = Amber;
             nextStep.fontStyle = FontStyle.Bold;
-            factsHeading = Label(paper, "JournalFactsHeading", 15, Muted, true, Right, 158, Width, 24);
-            observations = Label(paper, "JournalObservations", 18, Ink, false, Right, 195, Width, 200);
-            observations.lineSpacing = 1.15f;
-            advicePanel = Line(Right, 368, Width, 230, new Color(.05f, .135f, .13f));
-            var marker = Line(Right, 368, 3, 230, Amber);
-            marker.SetParent(advicePanel, false);
-            marker.anchoredPosition = Vector2.zero;
-            source = Label(paper, "JournalSource", 15, Mint, true, Right + 20, 384, Width - 40, 24);
-            advice = Label(paper, "JournalAdvice", 17, Ink, false, Right + 20, 415, Width - 40, 132);
-            ask = Button("JournalAsk", Right, 554, Width, 44, RequestAdvice);
-            hintOption = Button("JournalHints", Right, 554, Width, 44, () =>
+            factsHeading = Label(paper, "JournalFactsHeading", 36, Ink, true, Right, 162, Width, 54);
+            observations = Label(paper, "JournalObservations", 25, Ink, false, Right, 226, Width, 140);
+            source = Label(paper, "JournalSource", 18, Muted, true, Right, 378, Width, 29);
+            advice = Label(paper, "JournalAdvice", 20, Ink, false, Right, 405, Width, 94);
+            ask = Button("JournalAsk", Right, 506, Width, 64, RequestAdvice);
+            ask.fontSize = 27;
+            WorkshopTablet.ButtonFrame(ask.GetComponentInParent<Button>(true));
+            hintOption = Button("JournalHints", Right, 506, Width, 64, () =>
             {
                 RepairHUD.ShowControlHints = !RepairHUD.ShowControlHints;
                 DrawPage();
             });
+            WorkshopTablet.ButtonFrame(hintOption.GetComponentInParent<Button>(true));
 
             var root = new GameObject("CurrentGoal", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
             root.transform.SetParent(canvas, false);
@@ -194,8 +176,8 @@ namespace BORis
             var background = root.GetComponent<Image>();
             background.raycastTarget = false;
             background.color = new Color(.035f, .09f, .105f, .93f);
-            shortcut = Label(background.rectTransform, "JournalShortcut", 13, Mint, true);
-            goal = Label(background.rectTransform, "CurrentGoalText", 17, Ink, true);
+            shortcut = Label(background.rectTransform, "JournalShortcut", 13, new(.48f, .85f, .75f), true);
+            goal = Label(background.rectTransform, "CurrentGoalText", 17, new(.99f, .96f, .84f), true);
             Hide();
         }
 
@@ -217,13 +199,13 @@ namespace BORis
             control.targetGraphic = rect.GetComponent<Image>();
             control.targetGraphic.raycastTarget = true;
             var colors = control.colors;
-            colors.normalColor = Panel;
-            colors.highlightedColor = colors.selectedColor = new Color(.18f, .32f, .31f);
-            colors.pressedColor = new Color(.26f, .4f, .37f);
+            colors.normalColor = Color.clear;
+            colors.highlightedColor = colors.selectedColor = new Color(.9f, .52f, .14f, .14f);
+            colors.pressedColor = new Color(.88f, .45f, .08f, .25f);
             control.colors = colors;
             control.onClick.AddListener(action);
             rect.gameObject.AddComponent<UiSoundFeedback>();
-            var text = Label(rect, name + "Text", 18, Amber, true, 0, 0, w, h);
+            var text = Label(rect, name + "Text", 20, Amber, true, 0, 0, w, h);
             text.alignment = TextAnchor.MiddleCenter;
             return text;
         }
@@ -258,20 +240,30 @@ namespace BORis
             if (strip != null) strip.gameObject.SetActive(false);
         }
 
-        internal void ShowGoal(string step, bool connected, int percent = -1)
+        internal void ShowGoal(string step, bool connected, int percent = -1, string newReading = null)
         {
             gameObject.SetActive(false);
             shade.SetActive(false);
             CloseRequested = false;
-            strip.gameObject.SetActive(!string.IsNullOrEmpty(step));
-            if (string.IsNullOrEmpty(step)) return;
+            if (string.IsNullOrEmpty(step))
+            {
+                strip.gameObject.SetActive(false);
+                return;
+            }
+            // A measurement replaces the normal notice once. Opening Tab still gives the
+            // question under investigation without queuing a second banner on closing it.
+            bool changed = newReading != null || lastStep != step;
+            if (changed)
+            {
+                lastStep = step;
+                changedAt = Time.unscaledTime;
+                goal.text = newReading ?? step;
+            }
             float width = Mathf.Min(338, canvas.rect.width * .44f);
             string key = connected && RepairHUD.ShowControlHints ? "TAB    Журнал мастера" : "";
             if (percent >= 0) key += (key.Length > 0 ? "   /   " : "") + $"Очистка  {percent}%";
-            if (goal.text != step || key != shortcut.text || !Mathf.Approximately(goal.rectTransform.rect.width, width - 28))
+            if (changed || key != shortcut.text || !Mathf.Approximately(goal.rectTransform.rect.width, width - 28))
             {
-                if (goal.text != step) changedAt = Time.unscaledTime;
-                goal.text = step;
                 shortcut.text = key;
                 Place(shortcut.rectTransform, 14, 9, width - 28, 19);
                 float inset = key.Length > 0 ? 29 : 12;
@@ -280,14 +272,9 @@ namespace BORis
                 goal.rectTransform.sizeDelta = new Vector2(width - 28, height);
                 Place((RectTransform)strip.transform, 20, 20, width, inset + 11 + height);
             }
-            strip.alpha = Mathf.Lerp(1f, .76f, Mathf.SmoothStep(0, 1, Time.unscaledTime - changedAt - 4f));
-        }
-
-        void OnRectTransformDimensionsChange()
-        {
-            if (paper == null || canvas == null || !IsOpen) return;
-            paper.localScale = Vector3.one * Mathf.Min(1, (canvas.rect.height - 36) / ScreenHeight,
-                (canvas.rect.width - 36) / ScreenWidth);
+            // Looking around, reopening Tab and changing a percentage must not restart the notice.
+            strip.alpha = 1f - Mathf.SmoothStep(0, 1, (Time.unscaledTime - changedAt - NoticeSeconds) / FadeSeconds);
+            strip.gameObject.SetActive(strip.alpha > 0f);
         }
 
         internal void Read(WorkshopSession workshop, string step, RobotRepair benchRobot = null)
@@ -302,7 +289,6 @@ namespace BORis
                 shade.SetActive(true);
                 paper.SetAsLastSibling();
                 gameObject.SetActive(true);
-                OnRectTransformDimensionsChange();
                 strip.gameObject.SetActive(false);
             }
             else if (step != nextStep.text) level = 0;
@@ -315,18 +301,28 @@ namespace BORis
 
         void DrawPage()
         {
-            close.text = RepairHUD.ShowControlHints ? "Tab    Закрыть" : "Закрыть";
-            purpose.text = session == null ? "Учебный верстак" : session.IsIntroductionPending ? "Цель смены   /   Вернуть мастерскую к работе"
-                : "Цель смены   /   Помочь клиентам на побережье";
-            for (int i = 0; i < tabs.Length; ++i) tabs[i].color = i == page ? Amber : Muted;
-            selection.anchoredPosition = new Vector2(Margin + 184 * page, -126);
+            close.text = RepairHUD.ShowControlHints ? "Tab   Закрыть" : "Закрыть";
+            purpose.text = session == null ? "Учебный верстак" : session.IsIntroductionPending
+                ? "Вернуть мастерскую к работе" : "Помочь клиентам на побережье";
+            for (int i = 0; i < tabs.Length; ++i) tabs[i].color = i == page ? Amber : Ink;
+            selection.anchoredPosition = new Vector2(48 + 243 * page, -138);
+            bool boris = page == 0 && session != null && session.IsIntroductionPending;
+            portrait.gameObject.SetActive(boris);
+            stamp.gameObject.SetActive(page == 0);
+            Place(stamp, boris ? Margin : 296, boris ? 252 : 188, 206, 48);
+            Place(heading.rectTransform, Margin, 158, page == 0 ? 239 : Width, 55);
+            Place(category.rectTransform, Margin, 216, page == 0 ? 239 : Width, 26);
+            Place(request.rectTransform, Margin, boris ? 299 : 250, Width, boris ? 206 : 260);
             row = 0;
             cleaning.gameObject.SetActive(false);
             hintOption.transform.parent.gameObject.SetActive(page == 3);
             ask.transform.parent.gameObject.SetActive(page == 0 && robot != null);
             source.text = status.text = advice.text = "";
-            observations.rectTransform.sizeDelta = new Vector2(Width, page == 0 ? 168 : 340);
-            request.lineSpacing = page == 2 ? 1f : 1.15f;
+            Place(source.rectTransform, Right, 374, Width, 27);
+            Place(advice.rectTransform, Right, 405, Width, 162);
+            observations.rectTransform.sizeDelta = new Vector2(Width, page <= 1 ? 142 : page == 3 ? 273 : 344);
+            request.lineSpacing = page == 2 ? 1f : 1.04f;
+            request.fontSize = page == 2 || boris ? 19 : 20;
             if (session == null && (page == 1 || page == 2))
             {
                 category.text = "УЧЕБНЫЙ ВЕРСТАК";
@@ -340,14 +336,27 @@ namespace BORis
                 case 2: ShowHistory(); break;
                 case 3: ShowReference(); break;
             }
-            advicePanel.gameObject.SetActive(source.text.Length > 0);
+            FitText(heading, boris ? 44 : 39);
+            FitText(category, 17);
+            FitText(request, request.fontSize);
+            FitText(factsHeading, 36);
+            FitText(observations, page == 3 ? 20 : 27);
+            FitText(advice, 21);
+            FitText(nextStep, 22);
             for (int i = row; i < tasks.Length; i++) tasks[i].gameObject.SetActive(false);
+        }
+
+        static void FitText(Text label, int size)
+        {
+            label.fontSize = size;
+            while (label.fontSize > 15 && label.preferredHeight > label.rectTransform.rect.height)
+                label.fontSize--;
         }
 
         void ShowOrder()
         {
             bool intro = session != null && session.IsIntroductionPending;
-            category.text = session == null ? "ПРАКТИКА" : intro ? "ВНУТРЕННИЙ ЗАКАЗ   /   C-07" : "ПРИЁМ   /   " + order?.OrderId;
+            category.text = session == null ? "ПРАКТИКА" : intro ? "ВНУТРЕННИЙ ЗАКАЗ" : "ПРИЁМ   /   " + order?.OrderId;
             status.text = robot != null ? "В РАБОТЕ" : session == null || session.VisitorRobot == null ? "ЗАЯВКА"
                 : session.Window != null && session.Window.IsBusy ? "В ПУТИ" : "НА ЛЕНТЕ";
             heading.text = order != null ? order.ClientName : session == null ? "Проверка руки" : "Приём";
@@ -360,30 +369,31 @@ namespace BORis
             else if (order != null && !string.IsNullOrEmpty(order.PersonalRemark))
                 complaint += "\n" + order.PersonalRemark;
             request.text = complaint;
-            factsHeading.text = "НАБЛЮДЕНИЯ";
+            factsHeading.text = "Наблюдения";
             observations.text = RepairHUD.ObservationsFor(robot, order);
             if (robot == null)
             {
                 source.text = "ОКНО ПРИЁМА";
                 advice.text = intro ? "Пока Борис не отвечает, приём закрыт. Мира ждёт на складе."
-                    : "Вызовите клиента у окна. Когда лента остановится, примите заказ по карточке.";
+                    : "Посетителям нужна помощь. Карточка заказа доступна у окна после остановки ленты.";
                 return;
             }
             DrawAdvice();
-            top = 245 + Mathf.Ceil(request.preferredHeight) + 18;
+            top = -request.rectTransform.anchoredPosition.y + Mathf.Ceil(request.preferredHeight) + 10;
             bool showCleaning = order != null && order.RequiresCleaning && !robot.HasSpoken;
             cleaning.gameObject.SetActive(showCleaning);
             if (showCleaning)
             {
-                Place(cleaning, Margin, top, Width, 58);
+                Place(cleaning, Margin, top, Width, 34);
                 float amount = RepairHUD.CleaningAmount(robot);
                 fill.anchorMax = new Vector2(amount, 1f);
                 percentage.text = Mathf.RoundToInt(amount * 100f) + "%";
-                var remaining = System.Array.Find(robot.DirtPatches, p => p != null && !p.IsClean);
-                percentage.color = remaining == null ? Mint : Ink;
-                surface.text = remaining == null ? "Все поверхности чистые"
-                    : remaining.RequiresOpenCover && robot.Cover.IsInstalled ? "Под крышкой ещё пыль" : remaining.DisplayName;
-                top += 66;
+                bool clean = robot.CheckCleaning(out _);
+                percentage.color = clean ? Mint : Ink;
+                surface.text = clean ? "Все поверхности чистые"
+                    : robot.Cover.IsInstalled && !System.Array.Exists(robot.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean)
+                        ? "Все видимые поверхности чистые" : "Осталась пыль";
+                top += 41;
             }
             if (robot.IsIntroduction && robot.HasSpoken)
             {
@@ -420,13 +430,13 @@ namespace BORis
         {
             bool boris = session != null && session.Companion != null;
             source.text = boris ? "СОВЕТ БОРИСА" : "ТЕХНИЧЕСКАЯ ДОКУМЕНТАЦИЯ";
-            advice.text = level == 0 ? (boris
-                ? "«Я у стойки. Если хочешь, обсудим, что у тебя на столе»."
-                : "Можно запросить наблюдение, затем способ проверки. Для готового решения понадобится отдельный запрос.")
-                : RepairHUD.AdviceFor(robot, session, level);
+            Place(source.rectTransform, Right, level == 0 ? 465 : 374, Width, 27);
+            Place(advice.rectTransform, Right, 402, Width, 100);
+            advice.text = level == 0 ? "" : RepairHUD.AdviceFor(robot, session, level);
+            FitText(advice, 21);
             ask.text = level switch
             {
-                0 => boris ? "Борис, что ты заметил?" : "На что обратить внимание?",
+                0 => boris ? "Спросить Бориса" : "Запросить совет",
                 1 => "Как это проверить?",
                 2 => "Что конкретно сделать?",
                 _ => "Скрыть совет"
@@ -441,12 +451,12 @@ namespace BORis
             category.text = waiting ? "ПРИЁМ ЗАКРЫТ" : session.ActiveOrder != null ? "ЗАКАЗ В РАБОТЕ" : "ПРИЁМ ОТКРЫТ";
             heading.text = pending != null ? pending.ClientName : "Нет новых заявок";
             request.text = pending != null ? pending.Symptom + "\n\n" + pending.PersonalRemark : "Новые обращения появятся после выдачи заказа.";
-            factsHeading.text = pending != null ? $"ЗАЯВКА    /    {pending.OrderId}     ·     {pending.Reward} ед." : "ВЕРСТАК";
-            observations.text = pending != null ? pending.Requirements : "Закончите текущий ремонт и верните робота.";
+            factsHeading.text = pending != null ? $"Заявка {pending.OrderId}   ·   {pending.Reward} ед." : "Верстак";
+            observations.text = pending != null ? pending.Requirements : "Верстак занят текущим заказом.";
             if (pending == null) return;
             source.text = waiting ? "В ОЧЕРЕДИ" : session.VisitorRobot != null ? "ВЫЗОВ ПРИНЯТ" : "ДОСТУПНА";
             advice.text = waiting ? "Борис откроет приём, когда сможет вернуться к стойке."
-                : session.VisitorRobot != null ? "После остановки ленты прочтите карточку у окна."
+                : session.VisitorRobot != null ? "Карточка доступна у окна после остановки ленты."
                 : "Вызвать клиента можно у окна приёма.";
         }
 
@@ -455,7 +465,7 @@ namespace BORis
             category.text = "ЗАКРЫТЫЕ ЗАКАЗЫ";
             heading.text = "Оплачено    /    " + session.CompletedOrders;
             request.text = session.Companion != null ? "Борис   ·   Внутренний заказ выполнен\nСвязь и ход восстановлены. Приём открыт.\n" : "";
-            factsHeading.text = "ПОСЛЕДНИЙ ВИЗИТ";
+            factsHeading.text = "Последний визит";
             observations.text = session.CompletedOrders > 0 ? "Нет подробной записи об этом визите." : "Пока нет завершённых заказов клиентов.";
             var ids = session.CompletedOrderIds;
             if (ids == null) return;
@@ -479,11 +489,11 @@ namespace BORis
             request.text = (SettingsMenu.ToggleHoldEnabled ? "Нажмите ЛКМ, чтобы взять предмет. Нажмите ещё раз, чтобы отпустить."
                 : "Удерживайте ЛКМ на предмете. Отпустите, когда метки совпадут.")
                 + "\n\nПКМ   ·   Повернуть предмет\nКолесо   ·   Приблизить или отдалить\nR   ·   Выровнять\n1   ·   Взять или убрать щётку\nEsc   ·   Отменить действие или выйти";
-            factsHeading.text = "У ВЕРСТАКА";
-            observations.text = "Очистка   /   Ведите щёткой по пыли. Поворачивайте корпус, чтобы добраться до краёв.\n\n"
-                + "Крепёж   /   Работайте до упора. Для сборки нажмите на пустой силуэт и затяните винт.\n\n"
-                + "Проверка   /   Треугольник запускает пробу. Снятый привод можно проверить отдельно на стенде.\n\n"
-                + "H   ·   Открыть наблюдения и запросить совет\nF1   ·   Показать доступное действие";
+            factsHeading.text = "У верстака";
+            observations.text = "Очистка   /   Ведите щёткой по пыли. Поверните корпус, чтобы достать до краёв.\n\n"
+                + "Крепёж   /   Нажмите на силуэт винта и затяните его до упора.\n\n"
+                + "Проверка   /   Треугольник запускает пробу. Для снятого привода есть стенд.\n\n"
+                + "H   ·   Наблюдения и совет\nF1   ·   Доступное действие";
             hintOption.text = "Подсказки клавиш    /    " + (RepairHUD.ShowControlHints ? "Включены" : "Выключены");
         }
         void Task(string label, bool done)
@@ -494,9 +504,9 @@ namespace BORis
             Place(text.rectTransform, Margin, top, Width, 23);
             text.text = (done ? "✓  " : "–  ") + label;
             text.color = done ? Mint : Ink;
-            text.fontSize = 16;
-            text.fontStyle = done ? FontStyle.Normal : FontStyle.Bold;
-            top += 25;
+            text.fontSize = 18;
+            text.fontStyle = FontStyle.Bold;
+            top += 23;
         }
     }
 }

@@ -19,7 +19,7 @@ namespace BORis
         WorkshopSession session;
         InteractionController player;
         ParticleSystem rain;
-        AudioSource surf;
+        bool previewFront;
         int minute=-1;
         public float Hour => hour;
         public float Storm { get; private set; }
@@ -59,7 +59,6 @@ namespace BORis
             session=FindAnyObjectByType<WorkshopSession>();
             player=FindAnyObjectByType<InteractionController>();
             daylight=session.Opening.transform.Find("Diffuse daylight from glazing").GetComponent<Light>();
-            surf=FindAnyObjectByType<WorkshopAmbience>().transform.Find("BalconyWind").GetComponent<AudioSource>();
             rain=GetComponentInChildren<ParticleSystem>();
             Apply();
         }
@@ -72,7 +71,8 @@ namespace BORis
             hour=Mathf.Min(23.98f,hour+Time.deltaTime/secondsPerHour);
             elapsed+=Time.deltaTime;
             if(elapsed>=weatherInterval) NextFront();
-            Storm=Mathf.MoveTowards(Storm,Fronts[front],Time.deltaTime/22);
+            Storm=Mathf.MoveTowards(Storm,Fronts[front],Time.deltaTime/(previewFront ? 1.25f : 22f));
+            if (Storm == Fronts[front]) previewFront = false;
             var keys=Keyboard.current;
             bool free=keys!=null && !player.IsAtWorkbench && !player.IsAtEquipmentShop && !player.IsAtOrderDesk
                 && !player.ReadingCard && !player.ReadingJournal && session.Arrival?.BlocksInput != true && !session.IsBorisWalking
@@ -89,7 +89,7 @@ namespace BORis
             if(free && keys.f6Key.wasPressedThisFrame)
             {
                 NextFront();
-                Storm=Fronts[front];
+                previewFront = true;
                 checkpoint = true;
             }
             if(free && keys.f7Key.wasPressedThisFrame)
@@ -120,6 +120,7 @@ namespace BORis
         {
             front=(front+1)%Fronts.Length;
             elapsed=0;
+            previewFront=false;
         }
 
         void Apply()
@@ -143,7 +144,6 @@ namespace BORis
 
             var emission=rain.emission;
             emission.rateOverTime=1150*Mathf.InverseLerp(.4f,1,Storm);
-            surf.pitch=.94f+Storm*.22f;
         }
 
         void OnDisable()

@@ -107,6 +107,7 @@ namespace BORis
         public RepairTool PointedTool { get; private set; }
         public Transform DropAnchor { get; private set; }
         public bool PointedTestButton { get; private set; }
+        public Collider PointedLamp { get; private set; }
         public bool PointedBoris { get; private set; }
         public DriveTestStand DriveStand => activeWorkbench != null ? activeWorkbench.DriveStand : null;
         public DriveTestStand PointedStand { get; private set; }
@@ -120,6 +121,8 @@ namespace BORis
         void Awake()
         {
             player = GetComponent<PlayerController>();
+            if (saveStatus != null) saveStatus.gameObject.SetActive(false);
+            if (workshopProgress != null) workshopProgress.gameObject.SetActive(false);
             actions = Instantiate(input);
             shop = actions.FindActionMap("Player", true);
             bench = actions.FindActionMap("Bench", true);
@@ -309,6 +312,12 @@ namespace BORis
                     && (PointedWorkbench == null || !PointedWorkbench.HasRobot) && window != null && !window.IsBusy && RepairHUD.ShowControlHints)
                     openingPrompt = SettingsMenu.ToggleHoldEnabled ? "Поднять корпус" : "Поднять корпус · удерживайте";
                 bool enterWorkbench = false;
+                if (arrival != null && arrival.Progress.caseCarried && (pointedSendButton || pointedRobot != null))
+                {
+                    if (interact.WasPressedThisFrame()) arrival.RemindStand();
+                    if (repairHUD != null) repairHUD.ShowRoom(this, "Обе руки заняты");
+                    return;
+                }
                 CanInteract = !carrying && !carryingParcel && (pointedDoor != null || pointedVentilationSwitch != null
                     || openingControl != null || arrivalControl != null || companion || readingOffer
                     || PointedEquipmentShop != null || PointedOrderDesk != null
@@ -521,6 +530,7 @@ namespace BORis
             IsViewMoving = false;
             PointedObject = null;
             PointedTestButton = false;
+            PointedLamp = null;
             PointedBoris = false;
             PointedMount = null;
             PointedStand = null;
@@ -608,6 +618,14 @@ namespace BORis
             RaycastHit hit = default;
             bool hasHit = !overUI && Physics.Raycast(player.View.ScreenPointToRay(pointer), out hit, RepairReach,
                 ~(1 << gameObject.layer), QueryTriggerInteraction.Ignore);
+            if (hasHit && !rotating && HeldPart == null && !placementDragging && session != null &&
+                session.Opening != null && hit.collider == session.Opening.BenchSwitch)
+            {
+                PointedLamp = hit.collider;
+                ClearObservation();
+                if (primary.WasPressedThisFrame()) session.Opening.Interact(hit.collider);
+                return;
+            }
             // Restrict tools and focus to this table; the closest collider also blocks hidden screws.
             if (hasHit && robot.IsIntroduction) PointedMount = robot.MountAt(hit.collider);
             hasHit &= PointedMount != null || hit.collider != null && hit.collider.GetComponentInParent<Workbench>() == activeWorkbench;

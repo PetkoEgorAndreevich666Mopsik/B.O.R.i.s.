@@ -43,7 +43,9 @@ Shader "BORis/Coastal sunset"
                 if(_Surface==1)
                 {
                     float2 p=o.pos.xz;
-                    float t=_Time.y*(1+STORM*.56);
+                    // The front changes swell height, not phase. Scaling absolute time by
+                    // a changing storm strength made old waves race or even run backwards.
+                    float t=_Time.y;
                     float swell=sin(p.y*2.7+t*1.6+sin(p.x*.61)*.75)+.48*sin(p.y*4.05+p.x*.87+t*2.38);
                     o.pos.y+=swell*(.054+.115*STORM)*(1-smoothstep(18,42,p.y));
                 }
@@ -99,7 +101,8 @@ Shader "BORis/Coastal sunset"
                 col=lerp(col,lerp(float3(.57,.74,.92),float3(.045,.27,.68),smoothstep(0,.82,h)),DAY);
                 // March between cloud base and top. All rays use the same moving world-space volume.
                 float facing=smoothstep(-.05,.58,-d.z);
-                float bottom=lerp(69,39,facing)-STORM*12;
+                // Change density in place; keep the sampling slab fixed as the front passes.
+                float bottom=lerp(69,39,facing);
                 float thickness=lerp(32,61,facing);
                 float3 origin=_WorldSpaceCameraPos;
                 float start=max(0,(bottom-origin.y)/max(h,.025));
@@ -138,7 +141,7 @@ Shader "BORis/Coastal sunset"
             }
             float3 water(float3 p,float3 d,float distanceToEye)
             {
-                float t=_Time.y*(1+STORM*.56);
+                float t=_Time.y;
                 float2 uv=p.xz;
                 float edge=p.z-_Shore;
                 float coast=1-smoothstep(0,4,edge);

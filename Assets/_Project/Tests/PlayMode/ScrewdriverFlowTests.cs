@@ -92,6 +92,34 @@ public sealed class ScrewdriverFlowTests
     }
 
     [UnityTest]
+    public IEnumerator BladeTracksSlotAndHandleStaysOnAxisThroughTurnsAndRegrip()
+    {
+        var slot = screw.GetComponentsInChildren<Transform>().Single(t => t.name == "ScrewSlot");
+        var handle = tool.transform.Find("Handle");
+        var model = tool.transform.Find("ScrewdriverModel");
+        var axis = screw.transform.up;
+        var origin = slot.position;
+        Assert.That(tool.Begin(screw, player.View, Center), Is.True);
+        for (int i = 0; i < 12; i++)
+        {
+            if (i == 7)
+            {
+                tool.End();
+                Assert.That(tool.Begin(screw, player.View, Center), Is.True);
+            }
+            tool.Scroll(i < 9 ? -1 : 1, Center);
+            Assert.That(Vector3.Distance(model.position, slot.position), Is.LessThan(.0001f), "Blade lost the slot");
+            Assert.That(Vector3.Dot(model.right, slot.right), Is.GreaterThan(.9999f), "Blade rotated twice");
+            Assert.That(Vector3.Dot(model.up, axis), Is.GreaterThan(.9999f));
+            Assert.That(Vector3.ProjectOnPlane(handle.position - origin, axis).magnitude, Is.LessThan(.0001f),
+                "Handle is orbiting the screw");
+        }
+        Assert.That(Vector3.Dot(slot.position - origin, axis), Is.Positive, "The tool should travel out with the screw");
+        tool.End();
+        yield return null;
+    }
+
+    [UnityTest]
     public IEnumerator HoldUsesElapsedTimeIndependentlyOfFrameRate()
     {
         var robot = screw.GetComponentInParent<RobotRepair>();

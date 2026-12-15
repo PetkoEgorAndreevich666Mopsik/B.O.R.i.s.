@@ -42,6 +42,12 @@ namespace BORis
         [SerializeField] Collider curtainControl;
         public float CurtainProgress => curtainProgress;
         public bool MainLightOn => mainLight.IsOn;
+        internal Light BenchLamp => benchLight.lights[0];
+        internal Collider BenchSwitch => benchLight.control;
+        Transform benchRocker;
+        Material switchInk;
+        Transform switchCord;
+        float flick;
         [SerializeField] Curtain[] curtains;
         [SerializeField] Light daylight;
         [SerializeField, Min(0f)] float daylightIntensity = 1.3f;
@@ -65,6 +71,7 @@ namespace BORis
             windowLight.Set(!firstArrival);
             if (signs != null)
             {
+                PlaceBenchSwitch();
                 calibrationLight.Set(false);
                 stockLight.Set(false);
                 balcony = System.Array.Find(FindObjectsByType<WorkshopDoor>(), door => door != entryDoor);
@@ -79,6 +86,86 @@ namespace BORis
             curtainsOpen = !firstArrival && !AwaitingBoris;
             curtainProgress = curtainsOpen ? 1f : 0f;
             ApplyCurtains();
+        }
+
+        void PlaceBenchSwitch()
+        {
+            var housing = benchLight.control.transform.parent;
+            var table = FindAnyObjectByType<Workbench>().transform;
+            var hanger = GameObject.Find("Suspended bench luminaire").transform;
+            if (switchCord != null) { SetRocker(); return; }
+            var cable = switchCord = new GameObject("Task light pull").transform;
+            cable.SetParent(hanger, true);
+            // Drop the cord outside the loose parts tray. Tilt the key towards
+            // the work camera so its face is also readable while seated.
+            var drop = table.TransformPoint(-.92f, 1.72f, -.34f);
+            var top = new Vector3(drop.x, 2.69f, drop.z);
+            cable.position = top;
+            var steel = benchLight.control.GetComponent<Renderer>().sharedMaterial;
+            var origin = new Vector3(.005f, 2.69f, -2.06f);
+            Sleeve(origin, top, .036f);
+            Sleeve(top, drop, .014f);
+            Sleeve(top + Vector3.up * .034f, top - Vector3.up * .061f, .046f);
+            Sleeve(drop + Vector3.up * .157f, drop + Vector3.up * .078f, .041f);
+            housing.SetParent(cable, true);
+            housing.SetPositionAndRotation(drop, Quaternion.Euler(-29, 156, 0));
+            housing.localScale = Vector3.one * 1.08f;
+            GameObject.Find("Switch legend bench").SetActive(false);
+            benchRocker = housing.Find("Rocker");
+            benchRocker.localScale = new(.09f, .097f, .027f);
+            var mark = new GameObject("Lamp symbol").AddComponent<LineRenderer>();
+            mark.transform.SetParent(benchRocker, false);
+            mark.useWorldSpace = false;
+            mark.transform.localScale = new(1f / .09f, 1f / .097f, 1f / .027f);
+            switchInk = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            switchInk.EnableKeyword("_EMISSION");
+            switchInk.SetFloat("_Cull", 0);
+            switchInk.SetFloat("_Smoothness", .27f);
+            mark.sharedMaterial = switchInk;
+            var paint = new MaterialPropertyBlock();
+            paint.SetColor("_BaseColor", new Color(.99f, .42f, .065f));
+            paint.SetColor("_EmissionColor", new Color(.12f, .027f, .002f));
+            benchRocker.GetComponent<Renderer>().sharedMaterial = switchInk;
+            benchRocker.GetComponent<Renderer>().SetPropertyBlock(paint);
+            paint.SetColor("_BaseColor", new Color(1, .72f, .19f));
+            paint.SetColor("_EmissionColor", new Color(1.2f, .82f, .36f));
+            mark.SetPropertyBlock(paint);
+            mark.widthMultiplier = .0056f;
+            mark.numCornerVertices = 3;
+            mark.numCapVertices = 2;
+            mark.positionCount = 17;
+            for (int i = 0; i <= 12; i++)
+            {
+                float angle = Mathf.Lerp(-2.34f, 2.34f, i / 12f);
+                mark.SetPosition(i, new(.019f * Mathf.Sin(angle), .007f + .019f * Mathf.Cos(angle), .018f));
+            }
+            mark.SetPosition(13, new(.009f, -.015f, .015f));
+            mark.SetPosition(14, new(-.009f, -.015f, .015f));
+            mark.SetPosition(15, new(-.009f, -.024f, .015f));
+            mark.SetPosition(16, new(.009f, -.024f, .015f));
+            SetRocker();
+
+            void Sleeve(Vector3 a, Vector3 b, float diameter)
+            {
+                var tube = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                tube.name = "Lamp cord";
+                tube.GetComponent<Collider>().enabled = false;
+                tube.GetComponent<Renderer>().sharedMaterial = steel;
+                tube.transform.SetParent(cable, false);
+                tube.transform.SetPositionAndRotation((a + b) * .5f, Quaternion.FromToRotation(Vector3.up, b - a));
+                tube.transform.localScale = new(diameter, Vector3.Distance(a, b) / 2, diameter);
+            }
+        }
+
+        void OnDestroy()
+        {
+            if (switchInk != null) Destroy(switchInk);
+        }
+
+        void SetRocker()
+        {
+            if (benchRocker != null)
+                benchRocker.localRotation = Quaternion.Euler(benchLight.IsOn ? 13 : -13, 0, 0);
         }
 
         internal void RevealCoast()
@@ -146,7 +233,12 @@ namespace BORis
                 mainLight.Set(!mainLight.IsOn);
                 HasStartedShift |= mainLight.IsOn;
             }
-            else if (target == benchLight.control) benchLight.Set(!benchLight.IsOn);
+            else if (target == benchLight.control)
+            {
+                benchLight.Set(!benchLight.IsOn);
+                SetRocker();
+                if (switchCord != null) flick = .86f;
+            }
             else if (target == windowLight.control) windowLight.Set(!windowLight.IsOn);
             else if (signs != null && target == calibrationLight.control) calibrationLight.Set(!calibrationLight.IsOn);
             else if (signs != null && target == stockLight.control) stockLight.Set(!stockLight.IsOn);
@@ -156,6 +248,12 @@ namespace BORis
 
         void Update()
         {
+            if (flick > 0f)
+            {
+                flick = Mathf.Max(0, flick - Time.deltaTime);
+                float t = .86f - flick;
+                switchCord.rotation = Quaternion.Euler(-2.1f * Mathf.Sin(t * 13) * flick * flick, 0, 0);
+            }
             float target = curtainsOpen ? 1f : 0f;
             if (curtainProgress == target) return;
             curtainProgress = Mathf.MoveTowards(curtainProgress, target, Time.deltaTime / (AwaitingBoris ? 2.6f : .8f));

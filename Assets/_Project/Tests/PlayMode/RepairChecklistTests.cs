@@ -85,13 +85,13 @@ public sealed class RepairChecklistTests
 
     Text Label(string name) => checklist.GetComponentsInChildren<Text>(true).Single(t => t.name == name);
 
-    void CheckVisibility(bool open, bool atBench = true)
+    void CheckVisibility(bool open, bool expectNotice = true)
     {
         Assert.That(hud.IsJournalOpen, Is.EqualTo(open));
         Assert.That(checklist.IsOpen, Is.EqualTo(open));
         Assert.That(checklist.gameObject.activeInHierarchy, Is.EqualTo(open));
         var strip = (RectTransform)canvas.transform.Find("CurrentGoal");
-        Assert.That(strip.gameObject.activeInHierarchy, Is.EqualTo(atBench && !open));
+        Assert.That(strip.gameObject.activeInHierarchy, Is.EqualTo(expectNotice && !open));
         if (!strip.gameObject.activeInHierarchy) return;
         var text = strip.Find("CurrentGoalText").GetComponent<Text>();
         Assert.That(text.text, Is.EqualTo(hud.CurrentGoal));
@@ -103,7 +103,7 @@ public sealed class RepairChecklistTests
         Assert.That(bounds.min.y, Is.GreaterThan(0f));
     }
 
-    IEnumerator ToggleJournal(bool open)
+    IEnumerator ToggleJournal(bool open, bool expectNotice = true)
     {
         string goal = hud.CurrentGoal;
         Assert.That(goal, Is.Not.Null.And.Not.Empty);
@@ -117,7 +117,7 @@ public sealed class RepairChecklistTests
         input.Release(keyboard.tabKey);
         InputSystem.Update();
         yield return Refresh();
-        CheckVisibility(open);
+        CheckVisibility(open, expectNotice);
         Assert.That(hud.CurrentGoal, Is.EqualTo(goal));
         if (!open) yield break;
         Assert.That(Label("Instruction").text, Does.Contain(goal));
@@ -190,6 +190,24 @@ public sealed class RepairChecklistTests
     }
 
     [UnityTest, Category("RepairChecklist")]
+    public IEnumerator BenchFactsFadeButRemainAvailableInTheJournal()
+    {
+        yield return Load(Introduction());
+        Assert.That(hud.CurrentGoal, Is.EqualTo("На корпусе пыль"));
+        yield return Refresh(4.1f);
+        CheckVisibility(false, expectNotice: false);
+        Capture("14-clear-bench");
+        yield return ToggleJournal(true);
+        Assert.That(Label("Instruction").text, Is.EqualTo("На корпусе пыль"));
+        yield return ToggleJournal(false, expectNotice: false);
+        foreach (var patch in robot.DirtPatches.Where(p => !p.RequiresOpenCover))
+            patch.CleanStroke(Vector2.zero, Vector2.one, 10f);
+        yield return Refresh();
+        CheckVisibility(false);
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Снаружи чисто"));
+    }
+
+    [UnityTest, Category("RepairChecklist")]
     public IEnumerator ConnectedTabletPreviewsBorisAndBlocksWalkingUntilEscape()
     {
         var data = new WorkshopProgress
@@ -207,6 +225,7 @@ public sealed class RepairChecklistTests
         checklist = player.GetComponentInChildren<RepairChecklistView>(true);
         canvas = checklist.GetComponentInParent<Canvas>(true);
         yield return new WaitForSecondsRealtime(.4f);
+        CheckVisibility(false, expectNotice: false);
         keyboard.MakeCurrent();
         InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Tab));
         yield return null; yield return null;
@@ -224,7 +243,7 @@ public sealed class RepairChecklistTests
         yield return null; yield return null;
         InputSystem.QueueStateEvent(keyboard, new KeyboardState());
         yield return null;
-        CheckVisibility(false);
+        CheckVisibility(false, expectNotice: false);
         Assert.That(interaction.Session.VisitorRobot, Is.Null);
     }
 
@@ -257,13 +276,20 @@ public sealed class RepairChecklistTests
         yield return Refresh(.8f);
         yield return ToggleJournal(true);
         Assert.That(Label("Percentage").text, Is.EqualTo("67%"));
-        Assert.That(Label("Surface").text, Does.Contain("Под крышкой"));
+        Assert.That(Label("Surface").text, Is.EqualTo("Все видимые поверхности чистые"));
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Снаружи чисто"));
         Assert.That(hud.CurrentGoal, Does.Not.Contain("винт").IgnoreCase);
         CheckNoSolution();
         Capture("02-under-cover");
+        yield return PressJournalButton("JournalAsk");
+        Assert.That(Label("JournalAdvice").text, Does.Not.Contain("под крышкой").IgnoreCase);
+        yield return PressJournalButton("JournalAsk");
+        Assert.That(Label("JournalAdvice").text, Does.Contain("под крышкой").IgnoreCase);
         yield return ToggleJournal(false);
         foreach (var screw in robot.Cover.Screws) robot.Turn(screw, -10000f);
         Assert.That(robot.TryPlace(robot.Cover, false, out string reason), Is.True, reason);
+        yield return Refresh();
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Внутри корпуса пыль"));
         foreach (var patch in robot.DirtPatches.Where(p => p.RequiresOpenCover))
             patch.CleanStroke(Vector2.zero, Vector2.one, 10f);
         yield return Refresh(.5f);
@@ -286,7 +312,7 @@ public sealed class RepairChecklistTests
         Assert.That(hud.CurrentGoal.ToLowerInvariant(), Does.Not.Contain("закрепите").And.Not.Contain("затяните"));
         yield return ToggleJournal(true);
         hud.Hide();
-        CheckVisibility(false, atBench: false);
+        CheckVisibility(false, expectNotice: false);
     }
 
     [UnityTest, Category("RepairChecklist")]
@@ -306,6 +332,17 @@ public sealed class RepairChecklistTests
         Assert.That(VisibleTasks().Any(t => t.StartsWith("✓") && t.Contains("привод")), Is.True);
         Capture("06-probe");
         yield return ToggleJournal(false);
+        // A repeated measurement matters even when the underlying question has not changed.
+        Assert.That(robot.RunTest(out string probeReason), Is.True, probeReason);
+        yield return Refresh(.15f);
+        CheckVisibility(false, expectNotice: false);
+        yield return new WaitUntil(() => !robot.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("Probe timed out"));
+        yield return Refresh();
+        var strip = canvas.transform.Find("CurrentGoal");
+        Assert.That(strip.gameObject.activeInHierarchy, Is.True);
+        Assert.That(strip.Find("CurrentGoalText").GetComponent<Text>().text, Does.Contain(robot.ProbeReading));
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Почему рука не отвечает?"));
+        Assert.That(robot.JointFaultFound, Is.False);
         Assert.That(robot.InspectJoint(robot.SolderJoint), Is.True);
         yield return Refresh();
         yield return ToggleJournal(true);
@@ -334,7 +371,7 @@ public sealed class RepairChecklistTests
             { drive = IntroductionDrive.Replacement, soldered = true, tested = true, powerObserved = true };
         yield return Load(saved);
         yield return ToggleJournal(true);
-        Assert.That(hud.CurrentGoal, Does.Contain("поговор").IgnoreCase);
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Борис проснулся"));
         var tasks = VisibleTasks();
         Assert.That(tasks, Is.Not.Empty);
         foreach (string task in tasks) Assert.That(task, Does.StartWith("✓"));
@@ -420,7 +457,7 @@ public sealed class RepairChecklistTests
         foreach (var patch in robot.DirtPatches) patch.CleanStroke(Vector2.zero, Vector2.one, 10f);
         Assert.That(robot.CheckCleaning(out reason), Is.True, reason);
         yield return Refresh();
-        Assert.That(hud.CurrentGoal, Does.Contain("Соберите корпус").IgnoreCase);
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Корпус открыт"));
         Assert.That(panel.text, Is.EqualTo(facts), "A new goal needs a new advice request.");
         yield return ToggleJournal(true);
         Assert.That(Label("Percentage").text, Is.EqualTo("100%"));
@@ -429,7 +466,7 @@ public sealed class RepairChecklistTests
         Assert.That(robot.TryPlace(cover, true, out reason), Is.True, reason);
         Assert.That(RobotRepair.FullyTightened(cover), Is.False);
         yield return Refresh();
-        Assert.That(hud.CurrentGoal, Does.Contain("Закрепите крышку").IgnoreCase);
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Крышка не закреплена"));
         foreach (var screw in cover.Screws)
         {
             if (screw.IsRemoved) Assert.That(robot.TryInsertScrew(screw, out reason), Is.True, reason);
@@ -437,7 +474,7 @@ public sealed class RepairChecklistTests
         }
         Assert.That(robot.CanRunTest(out reason), Is.True, reason);
         yield return Refresh();
-        Assert.That(hud.CurrentGoal.ToLowerInvariant(), Does.Contain("проверьте").And.Contain("рук"));
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Как движется рука?"));
         yield return ToggleJournal(true);
     }
 

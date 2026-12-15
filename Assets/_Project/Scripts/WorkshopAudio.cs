@@ -10,7 +10,8 @@ namespace BORis
         Payment, OrderAccepted, Purchase, RobotPickUp, RobotPlace, DoorOpen, DoorClose,
         StandStart, StandPassed, StandFailed, Hint, BorisServo,
         BorisLift, StepBench, StepRamp, StepFloor, WeldLoop, WeldDone, OpenSign,
-        StepBenchAlt, StepRampAlt, StepFloorAlt
+        StepBenchAlt, StepRampAlt, StepFloorAlt,
+        LeverPress, HingeMotion, FrameCatch, TabletBuzz, PaperLift, LiftBrake
     }
 
     public static class WorkshopAudio
