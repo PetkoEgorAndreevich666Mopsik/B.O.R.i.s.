@@ -11,6 +11,7 @@ namespace BORis
         static readonly Color Seal = new(.11f, .38f, .30f);
         static readonly Color Muted = new(.30f, .37f, .36f);
         readonly Font font;
+        readonly RepairHUD hud;
         readonly RectTransform root, sheet, stamp;
         readonly Text client, kind, role, number, state, request, conditions, remark, error, closeLabel;
         readonly Button accept;
@@ -21,8 +22,9 @@ namespace BORis
         public bool Visible => root != null && root.gameObject.activeSelf;
         public bool BlocksInput => Visible || closedFrame == Time.frameCount;
 
-        internal IntakeCard(Text hint)
+        internal IntakeCard(Text hint, RepairHUD hud)
         {
+            this.hud = hud;
             font = hint.font;
             root = Box(hint.canvas.rootCanvas.transform, "Intake card", 0, 0, 0, 0, new Color(.01f,.065f,.068f,.52f));
             root.anchorMin = Vector2.zero;
@@ -110,6 +112,7 @@ namespace BORis
             closedFrame = Time.frameCount;
             Canvas.willRenderCanvases -= UpdateLayout;
             root.gameObject.SetActive(false);
+            if (stamp.gameObject.activeSelf && hud != null) hud.ShowAcceptedOrder(client.text);
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
             WorkshopAudio.Play(WorkshopSound.UiClick, .1f);

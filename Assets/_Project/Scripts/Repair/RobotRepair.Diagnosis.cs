@@ -86,26 +86,46 @@ namespace BORis
         string IntroductionAdvice(int level)
         {
             var stage = CurrentAdviceStage;
-            if (stage is AdviceStage.Assembly or AdviceStage.Cleaning) return IntroductionHint;
+            if (stage == AdviceStage.Cleaning || IsTesting) return IntroductionHint;
+            if (stage == AdviceStage.Assembly)
+            {
+                if (level == 1) return HasSpoken ? "На каждой опоре есть шов." : "Посмотрите на лицо Бориса.";
+                if (level == 2) return HasSpoken ? "Все три шва замкнуты?" : "Глаза Бориса загорелись?";
+                return IntroductionHint;
+            }
             if (stage == AdviceStage.Cover)
             {
-                if (level == 1) return "Крышка на месте. Проверьте крепёж.";
-                if (level == 2) return "Треугольник запускает проверку собранной руки.";
+                if (level == 1) return "По краям крышки четыре винта.";
+                if (level == 2) return IsFunctional ? "Все головки винтов утоплены?"
+                    : "Крышка снимается, когда все винты в лотке.";
                 return IsFunctional ? "Закрепите крышку и нажмите треугольник."
                     : "Выкрутите четыре винта и снимите крышку для осмотра.";
             }
             if (stage is AdviceStage.Empty or AdviceStage.Original)
             {
                 if (level == 1) return stage == AdviceStage.Empty ? "Гнездо привода пусто." : "В лотке лежит второй привод.";
-                if (level == 2) return "Закрепите привод, подключите разъём и проверьте питание. Повторите с другим приводом.";
+                if (level == 2) return "Стенд питает привод отдельно от платы. Оба вала вращаются одинаково?";
                 return stage == AdviceStage.Empty ? "Перетащите запасной привод в гнездо и затяните оба винта."
                     : "Отключите жёлтый разъём, освободите два винта и замените исходный привод запасным.";
             }
-            if (stage == AdviceStage.Fastening) return "Вставьте и затяните оба винта привода.";
+            if (stage == AdviceStage.Fastening)
+            {
+                if (level == 1) return "У привода два крепления.";
+                if (level == 2) return "Сравните высоту головок винтов с кромкой привода.";
+                return "Вставьте и затяните оба винта привода.";
+            }
             if (stage == AdviceStage.Close)
+            {
+                if (level == 1) return "Рука уже двигалась при открытом корпусе.";
+                if (level == 2) return "Повторится ли движение под крышкой?";
                 return connector.IsConnected ? "Установите крышку и проведите полную проверку." : "Перед сборкой верните питание.";
-            if (stage == AdviceStage.Retest) return connector.IsConnected
-                ? "Контакт восстановлен. Повторите пробу руки." : "Верните питание и повторите пробу руки.";
+            }
+            if (stage == AdviceStage.Retest)
+            {
+                if (level == 1) return "Посмотрите на индикатор у разъёма.";
+                if (level == 2) return "При включённом питании сравните движение руки с последней пробой.";
+                return connector.IsConnected ? "Повторите пробу руки." : "Верните питание и повторите пробу руки.";
+            }
             if (level == 1) return stage == AdviceStage.Signal ? "Питание и команда на движение идут разными путями."
                 : "Полоска под разъёмом показывает только питание.";
             if (level == 2) return stage == AdviceStage.Signal

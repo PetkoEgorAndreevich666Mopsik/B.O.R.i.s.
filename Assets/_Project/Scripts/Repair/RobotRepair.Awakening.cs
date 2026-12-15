@@ -6,7 +6,6 @@ namespace BORis
     public sealed partial class RobotRepair
     {
         const float GreetingAngle = 87f;
-        const string FirstLine = "Борис · Мастер?.. Я долго спал?";
         AudioSource speech;
         WorkshopAmbience ambience;
         Coroutine speaking;
@@ -28,8 +27,10 @@ namespace BORis
         public bool HasSpoken { get; private set; }
         public string BorisSubtitle { get; private set; } = "";
         public Transform TalkAnchor => serviceHead;
-        public bool CanTalk => IsIntroduction && isActiveAndEnabled && serviceHead != null
-            && TestResult == RobotTestResult.Passed && !IsTesting && speaking == null && !Leaving;
+        bool AwakeAtBench => IsIntroduction && isActiveAndEnabled && serviceHead != null
+            && TestResult == RobotTestResult.Passed && !IsTesting && !Leaving;
+        public bool CanTalk => AwakeAtBench && speaking == null;
+        public bool CanAttachLimb => AwakeAtBench && HasSpoken;
 
         public bool IsTalkTarget(Collider target) => CanTalk && target != null
             && target.transform.IsChildOf(serviceHead);
@@ -128,7 +129,6 @@ namespace BORis
             {
                 speech = serviceHead.gameObject.AddComponent<AudioSource>();
                 speech.playOnAwake = false;
-                speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisFirstLine");
                 speech.volume = .64f;
             }
             ambience = FindAnyObjectByType<WorkshopAmbience>();
@@ -143,20 +143,27 @@ namespace BORis
             yield return new WaitForSecondsRealtime(.24f);
             HasSpoken = true;
             ShowMounts(true);
-            BorisSubtitle = FirstLine;
-            if (speech.clip != null) speech.Play();
-            float duration = Mathf.Max(3.1f, speech.clip != null ? speech.clip.length + .25f : 0f);
-            for (float t = 0f; t < duration; t += Time.unscaledDeltaTime)
-            {
-                if (view != null) FaceServiceVisitor(view.transform.position);
-                yield return null;
-            }
-            BorisSubtitle = "";
-            yield return new WaitForSecondsRealtime(.36f);
-            BorisSubtitle = "Борис · А мы… снова открываемся?";
-            yield return new WaitForSecondsRealtime(2.35f);
+            yield return SayLine("BorisFirstLine", "Связь восстановлена.", .26f);
+            yield return SayLine("BorisRecognition", "Мастер?.. Это вы?", .38f);
+            // A quick player can already have fitted both legs during the greeting.
+            const int bothLegs = (1 << 1) | (1 << 2);
+            if ((SeatedLimbs & bothLegs) != bothLegs)
+                yield return SayLine("BorisLegs", "Приделайте мне ноги, пожалуйста.", .2f);
             speaking = null;
             EndBorisSpeech();
+
+            IEnumerator SayLine(string clip, string text, float pause)
+            {
+                speech.clip = Resources.Load<AudioClip>("WorkshopSounds/" + clip);
+                BorisSubtitle = "Борис · " + text;
+                if (speech.clip != null) speech.Play();
+                float duration = speech.clip != null ? speech.clip.length : Mathf.Max(2f, text.Length * .1f);
+                for (float t = 0f; t < duration + pause; t += Time.unscaledDeltaTime)
+                {
+                    if (view != null) FaceServiceVisitor(view.transform.position);
+                    yield return null;
+                }
+            }
         }
 
         void EndBorisSpeech()

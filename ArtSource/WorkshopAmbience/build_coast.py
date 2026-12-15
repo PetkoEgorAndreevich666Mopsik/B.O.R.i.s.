@@ -34,7 +34,7 @@ def motor():
 
 def theme():
     """A felt keyboard in the foreground with a soft bowed fifth underneath."""
-    length = round(11.2 * RATE)
+    length = round(14.8 * RATE)
     left, right = [0.] * length, [0.] * length
 
     def tone(start, midi, level, pan, bowed=False):
@@ -58,13 +58,21 @@ def theme():
         for key, offset, pan in zip(keys, (0, .15, .23), (.46, .24, .76)):
             tone(start + offset, key, .146, pan, True)
 
-    # D add9 — G maj7 — D. Let the last A hang in the air on the return.
+    # D add9 — G maj7 — D. The credit comes in on the returning D chord.
     for start, notes in (
             (.61, (50, 57, 64)), (1.51, (66,)), (2.47, (69,)), (3.35, (73,)),
             (4.04, (43, 50, 59, 74)), (5.27, (69,)), (5.99, (66,)),
             (6.46, (64,)), (7.28, (50, 57, 66)), (8.01, (69,))):
         for i, note in enumerate(notes):
             tone(start + i * .065, note, .44 if note < 61 else .58, .28 + .012 * (note - 43))
+
+    # Answer the opening E–F#–A with A–F#–E–D, then leave a quiet open fifth.
+    tone(8.31, 38, .096, .46, True)
+    tone(8.46, 45, .096, .24, True)
+    tone(8.54, 54, .096, .76, True)
+    for start, note, level in ((8.92, 66, .44), (9.72, 64, .39), (10.51, 50, .31),
+                               (10.58, 57, .29), (10.66, 62, .41), (11.56, 69, .22)):
+        tone(start, note, level, .28 + .012 * (note - 43))
 
     for channel, taps in ((left, (.069, .137, .235)), (right, (.073, .126, .217))):
         for delay, amount in zip(taps, (.26, .19, .16)):

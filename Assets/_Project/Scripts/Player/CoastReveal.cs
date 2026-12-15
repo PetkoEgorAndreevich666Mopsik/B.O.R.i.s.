@@ -10,8 +10,7 @@ namespace BORis
         WorkshopOpening opening;
         Transform plunger;
         AudioSource theme, motor;
-        Text title;
-        Shadow letterShadow;
+        Text title, credit;
         Image fade;
         Mesh beacon;
         public bool Playing { get; private set; }
@@ -86,6 +85,25 @@ namespace BORis
             if (theme != null && theme.clip != null) theme.Play();
         }
 
+        static Text TitleLine(Canvas canvas, string name, string text, float centre, float height, int size, FontStyle style)
+        {
+            var line = new GameObject(name, typeof(RectTransform)).AddComponent<Text>();
+            line.transform.SetParent(canvas.transform, false);
+            line.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            line.fontStyle = style;
+            line.text = text;
+            line.raycastTarget = false;
+            line.alignment = TextAnchor.MiddleCenter;
+            line.resizeTextForBestFit = true;
+            line.resizeTextMinSize = 14;
+            line.resizeTextMaxSize = size;
+            line.rectTransform.anchorMin = new Vector2(.24f, centre - height * .5f);
+            line.rectTransform.anchorMax = new Vector2(.76f, centre + height * .5f);
+            line.rectTransform.offsetMin = line.rectTransform.offsetMax = Vector2.zero;
+            line.gameObject.AddComponent<Shadow>().effectDistance = new Vector2(1, -2);
+            return line;
+        }
+
         internal IEnumerator Open(PlayerController player, Transform body, Transform head, Transform shoulder)
         {
             Playing = true;
@@ -148,20 +166,8 @@ namespace BORis
             opening.RevealCoast();
             if (!title)
             {
-                title = new GameObject("Coast title", typeof(RectTransform)).AddComponent<Text>();
-                title.transform.SetParent(canvas.transform, false);
-                title.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                title.fontStyle = FontStyle.Bold;
-                title.raycastTarget = false;
-                title.alignment = TextAnchor.MiddleCenter;
-                title.resizeTextForBestFit = true;
-                title.resizeTextMinSize = 26;
-                title.resizeTextMaxSize = 124;
-                title.rectTransform.anchorMin = new Vector2(.24f, .59f);
-                title.rectTransform.anchorMax = new Vector2(.76f, .88f);
-                title.rectTransform.offsetMin = title.rectTransform.offsetMax = Vector2.zero;
-                letterShadow = title.gameObject.AddComponent<Shadow>();
-                letterShadow.effectDistance = new Vector2(1, -2);
+                title = TitleLine(canvas, "Coast title", "B.O.R.i.S.", .735f, .21f, 124, FontStyle.Bold);
+                credit = TitleLine(canvas, "Coast credit", "created by THE BOIZ", .615f, .08f, 36, FontStyle.Normal);
             }
             var weather = FindAnyObjectByType<CoastalWeather>();
             bool dusk = weather != null && weather.Hour > 19.65f;
@@ -169,35 +175,31 @@ namespace BORis
             Color ink = dusk ? paper : green;
             Color shade = dusk ? green : paper;
             shade.a = .52f;
-            letterShadow.effectColor = shade;
-            title.text = "B.O.R.i.S.";
-            title.rectTransform.localScale = Vector3.one;
+            title.GetComponent<Shadow>().effectColor = credit.GetComponent<Shadow>().effectColor = shade;
             title.gameObject.SetActive(true);
-            bool credit = false;
-            for (float t = 0f; t < 12.6f; t += Time.deltaTime)
+            credit.gameObject.SetActive(true);
+            // FirstLight starts on the switch. Leave the horizon clear for the final decay.
+            for (float t = 0f; t < 15.3f; t += Time.deltaTime)
             {
-                if (!credit && t >= 7.8f)
-                {
-                    credit = true;
-                    title.text = "THE BOIZ";
-                    title.rectTransform.localScale = Vector3.one * .52f;
-                }
-                ink.a = credit ? Ease(t, 7.85f, 8.7f) - Ease(t, 10.36f, 11.23f)
-                    : Ease(t, 3.87f, 4.95f) - Ease(t, 6.52f, 7.61f);
+                float fadeOut = Ease(t, 11.15f, 12.5f);
+                ink.a = Ease(t, 3.87f, 4.95f) - fadeOut;
                 title.color = ink;
+                ink.a = Ease(t, 7.28f, 8.31f) - fadeOut;
+                credit.color = ink;
                 var press = Ease(t, 0f, .07f) - Ease(t, .22f, .41f);
                 plunger.position = button + Vector3.forward * (.017f * press);
                 shoulder.localRotation = Quaternion.Slerp(aim, rest, Ease(t, .23f, 1.12f));
                 head.localRotation = Quaternion.Slerp(glance, Quaternion.Euler(4, -17, 0), Ease(t, .59f, 1.46f));
                 float u = Ease(t, .27f, 4.18f);
                 var through = Vector3.Lerp(close, sea, u) + Vector3.back * (7f * u * (1f - u));
-                through += Vector3.forward * (.32f * Ease(t, 3f, 11.7f));
+                through += Vector3.forward * (.32f * Ease(t, 3f, 14.8f));
                 camera.SetPositionAndRotation(through, LevelPan(closeRotation, horizon, Ease(t, .23f, 3.47f)));
                 view.fieldOfView = Mathf.Lerp(45f, seaLens, Ease(t, 1.25f, 4.35f))
                     + 12f * (Ease(t, .24f, 1.48f) - Ease(t, 1.48f, 3.77f));
                 yield return null;
             }
             title.gameObject.SetActive(false);
+            credit.gameObject.SetActive(false);
             head.localRotation = look;
             StartCoroutine(ReturnView(player, body, new Pose(eye, rotation), fov));
         }

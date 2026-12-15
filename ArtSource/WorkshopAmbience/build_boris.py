@@ -13,7 +13,9 @@ OUTPUT = Path(__file__).resolve().parents[2] / "Assets/_Project/Resources/Worksh
 # The recording sheet uses the same IDs as Unity's Resources/WorkshopSounds.
 # Only entries with a performance in TAKES below produce placeholder WAVs.
 LINES = {
-    "BorisFirstLine": "Мастер?.. Я долго спал?",
+    "BorisFirstLine": "Связь восстановлена.",
+    "BorisRecognition": "Мастер?.. Это вы?",
+    "BorisLegs": "Приделайте мне ноги, пожалуйста.",
     "BorisAtCounter": "До окна дошёл. Можно останусь? Один у верстака, другой на приёме.",
     "BorisStay": "Договорились. Позови, если нужно второе мнение.",
     "BorisFirstClient": "У окна Мира. Кажется, я уже знаю, как ей помочь.",
@@ -92,15 +94,59 @@ PHONES = {
     "т": (290, 1720, 2700, 0, .18, 3830),
 }
 
-# Мастер?.. Я долго спал?
+# Separate calibration for the small startup speaker. Preserve the original
+# counter recordings and give soft consonants their own formant targets.
+BOOT_PHONES = {
+    **PHONES,
+    "а": (808, 1315, 2670, .91, 0, 0),
+    "я": (760, 1470, 2740, .89, 0, 0),
+    "э": (561, 1810, 2540, .85, 0, 0),
+    "е": (459, 1960, 2540, .80, 0, 0),
+    "ы": (334, 1490, 2310, .82, 0, 0),
+    "и": (270, 2210, 2930, .74, 0, 0),
+    "в": (202, 1190, 2380, .23, .044, 2290),
+    "вь": (200, 1700, 2430, .24, .037, 2250),
+    "л": (333, 1075, 2620, .44, 0, 0),
+    "ль": (287, 1830, 2780, .51, 0, 0),
+    "м": (224, 926, 2330, .41, 0, 0),
+    "н": (234, 1650, 2540, .32, 0, 0),
+    "нь": (242, 1910, 2610, .36, 0, 0),
+    "дь": (290, 2120, 2760, .25, .28, 3600),
+    "г": (260, 1640, 2420, .23, .39, 1860),
+    "п": (290, 945, 2040, 0, .49, 1590),
+    "т": (290, 1720, 2700, 0, .29, 3830),
+    "ть": (290, 2040, 2820, 0, .24, 4400),
+    "р": (390, 1410, 1750, .77, .037, 1290),
+    "ж": (337, 1380, 2420, .56, .22, 2080),
+    "сь": (315, 1910, 2690, 0, .42, 4900),
+}
+
 # Each tuple is a phone, its length in milliseconds and the target pitch in Hz.
-LINE = [
-    ("м", 105, 100), ("а", 182, 131), ("с", 90, 118), ("_", 30, 118),
-    ("т", 41, 120), ("е", 133, 138), ("р", 78, 159), ("_", 620, 120),
-    ("й", 70, 117), ("а", 146, 120), ("_", 60, 114), ("д", 43, 110),
-    ("о", 177, 131), ("л", 100, 115), ("_", 34, 113), ("г", 53, 116),
-    ("ъ", 85, 117), ("_", 95, 121), ("с", 114, 130), ("_", 45, 128),
-    ("п", 45, 132), ("а", 250, 178), ("л", 134, 132), ("_", 120, 110),
+# Stepped pitches for the boot status, with a wider question on recognition.
+CONNECTED = [
+    ("с", 110, 131), ("вь", 76, 131), ("й", 26, 131), ("я", 147, 131),
+    ("сь", 144, 131), ("_", 88, 117), ("в", 84, 117), ("ъ", 82, 117),
+    ("с", 148, 117), ("_", 33, 117), ("т", 30, 117), ("а", 84, 117),
+    ("н", 77, 131), ("о", 188, 131), ("в", 64, 131), ("ль", 75, 117),
+    ("е", 98, 117), ("н", 76, 110), ("а", 110, 110), ("_", 104, 110),
+]
+RECOGNITION = [
+    ("м", 107, 117), ("а", 181, 147), ("с", 104, 147), ("_", 38, 147),
+    ("ть", 42, 147), ("е", 113, 165), ("р", 69, 165), ("_", 465, 131),
+    ("э", 128, 131), ("_", 44, 131), ("т", 39, 131), ("о", 92, 117),
+    ("_", 50, 117), ("в", 101, 131), ("ы", 187, 165), ("ы", 85, 147),
+    ("_", 97, 147),
+]
+LEGS = [
+    ("п", 45, 117), ("р", 47, 117), ("и", 88, 117), ("_", 46, 117),
+    ("дь", 35, 147), ("е", 160, 147), ("л", 80, 131), ("а", 74, 131),
+    ("й", 81, 131), ("_", 43, 131), ("ть", 43, 117), ("е", 91, 117),
+    ("_", 51, 117), ("м", 71, 117), ("нь", 83, 131), ("е", 137, 131),
+    ("_", 56, 131), ("н", 96, 147), ("о", 172, 147), ("_", 47, 117),
+    ("г", 48, 117), ("и", 138, 117), ("_", 407, 117),
+    ("п", 37, 117), ("а", 76, 117), ("ж", 128, 131), ("а", 167, 147),
+    ("л", 76, 131), ("у", 61, 131), ("й", 27, 131), ("с", 104, 117),
+    ("_", 40, 117), ("т", 34, 110), ("а", 102, 110), ("_", 107, 110),
 ]
 
 
@@ -142,7 +188,8 @@ STAY = [
     ("й", 48, 97), ("и", 96, 94), ("_", 92, 94),
 ]
 
-TAKES = {"BorisFirstLine": LINE, "BorisAtCounter": AT_COUNTER, "BorisStay": STAY}
+BOOT = {"BorisFirstLine": CONNECTED, "BorisRecognition": RECOGNITION, "BorisLegs": LEGS}
+TAKES = {**BOOT, "BorisAtCounter": AT_COUNTER, "BorisStay": STAY}
 
 
 class Resonator:
@@ -158,42 +205,65 @@ class Resonator:
         return self.y
 
 
-def voice(line):
+def voice(line, boot=False):
     noise = Random(120)
-    vocal_tract = [Resonator(b) for b in (82, 102, 156, 250)]
+    phones = BOOT_PHONES if boot else PHONES
+    widths = (95, 135, 180, 340) if boot else (82, 102, 156, 250)
+    transition = (.032 if boot else .042) * RATE
+    gain, tilt = (21, .85) if boot else (29, 1.6)
+    sibilant, rustle, burst = (.084, .32, 1.28) if boot else (.13, .28, 1.8)
+    vocal_tract = [Resonator(b) for b in widths]
     hiss = Resonator(1350)
-    phase = previous = 0
-    source = PHONES["_"]
+    phase = previous = ring = 0
+    source = phones["_"]
     pitch = line[0][2]
     for phone, ms, target_pitch in line:
-        target = PHONES[phone]
+        target = phones[phone]
+        hiss_gain = sibilant if phone[0] in "сцз" else rustle if phone[0] in "шж" else burst
         count = round(RATE * ms / 1000)
         for i in range(count):
             t = i / count
-            mix = min(1, max(i / (.042 * RATE), t * 1.65))
+            mix = min(1, max(i / transition, t * 1.65))
             mix = .5 - .5 * cos(mix * tau * .5)
             f1, f2, f3, level, _, _ = (a + (b - a) * mix for a, b in zip(source, target))
-            step = (pitch + (target_pitch - pitch) * t) / RATE
+            glide = min(1, t * 5) if boot else t
+            step = (pitch + (target_pitch - pitch) * glide) / RATE
             phase = (phase + step) % 1
             pulse = 1.0 if phase < step else 0
             for formant, freq in zip(vocal_tract, (f1, f2, f3, 3550)):
                 pulse = formant.step(pulse, freq)
             if phone == "р":
                 level *= .52 + .48 * sin(tau * t * 2)
-            voiced = (pulse - previous) * level * 29 * (400 / f1) ** 1.6
+            voiced = (pulse - previous) * level * gain * (400 / f1) ** tilt
             previous = pulse
-            if phone in "мн":
-                voiced += .16 * sin(tau * phase * 2) * sin(tau * .5 * t)
+            if phone[0] in "мн":
+                nasal = .134 * sin(tau * phase) + .144 * sin(tau * phase * 2) if boot else .16 * sin(tau * phase * 2)
+                voiced += nasal * sin(tau * .5 * t)
+            if boot:
+                # Modulate pitched vowels only. Leave the consonants clear.
+                ring = (ring + 46 / RATE) % 1
+                voiced *= 1 + .48 * sin(tau * ring)
             fricative = hiss.step(noise.uniform(-1, 1), target[5] or 3000)
             envelope = min(1, t * 9, (1 - t) * 7)
-            if phone in "кдгпт":
+            if phone[0] in "кдгпт":
                 envelope *= exp(-4 * t)
-            hiss_gain = .13 if phone in "сцз" else .28 if phone in "шж" else 1.8
             yield tanh(voiced + target[4] * fricative * envelope * hiss_gain)
         source, pitch = target, target_pitch
+
+
+def speaker(samples):
+    """Soften the top end and add two short reflections inside the metal head."""
+    echo = [0.] * 273
+    cabinet = 0
+    for i, sample in enumerate(samples):
+        cabinet += .62 * (sample - cabinet)
+        pos = i % len(echo)
+        echo[pos] = cabinet + .36 * echo[pos] - .22 * echo[(pos + 108) % len(echo)]
+        yield tanh(echo[pos] * 1.6)
 
 
 if __name__ == "__main__":
     save("BorisServo", list(servo()))
     for cue, line in TAKES.items():
-        save(cue, list(voice(line)))
+        take = speaker(voice(line, boot=True)) if cue in BOOT else voice(line)
+        save(cue, list(take))

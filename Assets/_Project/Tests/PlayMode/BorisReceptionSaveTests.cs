@@ -83,6 +83,30 @@ public sealed class BorisReceptionSaveTests
     }
 
     [UnityTest]
+    public IEnumerator CompletedLegsDoNotTriggerTheRequestAgainOrDelayTheWalk()
+    {
+        yield return Continue(ReadyForWalk());
+        var robot = Object.FindAnyObjectByType<WorkshopSession>().ActiveRobot;
+        Assert.That(robot.HasSpoken && robot.CanTalk, Is.True);
+        Assert.That(robot.BorisSubtitle, Is.Empty);
+        Assert.That(robot.TryTalk(), Is.True);
+        yield return new WaitForSecondsRealtime(.42f);
+        var voice = robot.TalkAnchor.GetComponent<AudioSource>();
+        Assert.That(voice.clip.name, Is.EqualTo("BorisFirstLine"));
+        yield return new WaitUntil(() => robot.CanTalk || voice.clip.name == "BorisLegs",
+            TimeSpan.FromSeconds(7), () => Assert.Fail("Replay never ended"));
+        Assert.That(voice.clip.name, Is.EqualTo("BorisRecognition"));
+        Assert.That(robot.BorisSubtitle, Is.Empty);
+        Assert.That(robot.TryTalk(), Is.True);
+        yield return new WaitForSecondsRealtime(.42f);
+        Assert.That(voice.isPlaying, Is.True);
+        Assert.That(robot.RunTest(out string reason), Is.True, reason);
+        Assert.That(voice.isPlaying, Is.False);
+        Assert.That(robot.BorisSubtitle, Is.Empty);
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
+    }
+
+    [UnityTest]
     public IEnumerator MissingAnyOneWeldPreventsLaunchAfterContinue()
     {
         for (int bit = 1; bit <= 4; bit <<= 1)
@@ -112,7 +136,9 @@ public sealed class BorisReceptionSaveTests
         input.Setup();
         InputSystem.AddDevice<Keyboard>();
         InputSystem.AddDevice<Mouse>();
-        yield return Continue(ReadyForWalk());
+        var ready = ReadyForWalk();
+        ready.arrival = new FirstArrival.State { visited = true, packedByHand = true, casePlaced = true };
+        yield return Continue(ready);
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         var player = Object.FindAnyObjectByType<PlayerController>();
         var robot = session.ActiveRobot;
@@ -133,7 +159,29 @@ public sealed class BorisReceptionSaveTests
         yield return null;
         yield return WorkshopTestInput.Interact(1.5f);
         Assert.That(bench.IsOccupied, Is.True);
+        var buzzer = GameObject.Find("Personal tablet").GetComponent<AudioSource>();
+        var roof = GameObject.Find("Roof").GetComponent<Renderer>();
+        var housing = GameObject.Find("TaskPendant").GetComponentInChildren<Renderer>();
+        var diffuser = GameObject.Find("Work light").GetComponent<Renderer>();
+        Assert.That(diffuser.forceRenderingOff, Is.True);
         Assert.That(robot.RunTest(out string reason), Is.True, reason);
+        Assert.That(roof.forceRenderingOff || housing.forceRenderingOff || diffuser.forceRenderingOff, Is.False);
+        yield return new WaitForSeconds(.22f);
+        Capture("first-look");
+        yield return new WaitForSeconds(.63f);
+        Capture("rise");
+        yield return new WaitForSeconds(2.1f);
+        Capture("standing");
+        var face = robot.TalkAnchor.position;
+        var sightline = new Ray(view.transform.position, face - view.transform.position);
+        Assert.That(housing.bounds.IntersectRay(sightline, out float distance) &&
+            distance < Vector3.Distance(view.transform.position, face), Is.False, "Lamp covers Boris");
+        yield return new WaitForSeconds(2.5f);
+        Capture("ramp");
+        yield return new WaitForSeconds(1.45f);
+        Capture("descent");
+        Assert.That(roof.forceRenderingOff || housing.forceRenderingOff || diffuser.forceRenderingOff, Is.False);
+        Assert.That(buzzer.isPlaying, Is.False);
         yield return new WaitUntil(() => robot.Walk.ShowingCoast, TimeSpan.FromSeconds(30),
             () => Assert.Fail($"Did not reach curtains at {robot.InspectionPivot.position}"));
         Assert.That(bench.IsOccupied, Is.True);
@@ -143,7 +191,9 @@ public sealed class BorisReceptionSaveTests
             () => Assert.Fail("No motor movement"));
         yield return new WaitForSeconds(.09f);
         Assert.That(control.Pendant.GetComponent<AudioSource>().isPlaying, Is.True);
-        Assert.That(control.GetComponent<AudioSource>().isPlaying, Is.True);
+        var theme = control.GetComponent<AudioSource>();
+        Assert.That(theme.isPlaying, Is.True);
+        Assert.That(theme.clip.length, Is.EqualTo(14.8f).Within(.05f));
         Assert.That(GameObject.Find("Old harbour light"), Is.Not.Null);
         var jaws = robot.InspectionPivot.Find("ShoulderPivot/Arm");
         Assert.That(Vector3.Distance(jaws.TransformPoint(1.03f, 0, 0), control.Button), Is.LessThan(.039f));
@@ -156,15 +206,32 @@ public sealed class BorisReceptionSaveTests
         yield return new WaitForSeconds(2.35f);
         Capture("04-title");
         var title = GameObject.Find("Coast title").GetComponent<UnityEngine.UI.Text>();
+        var credit = GameObject.Find("Coast credit").GetComponent<UnityEngine.UI.Text>();
         Assert.That(title.text, Is.EqualTo("B.O.R.i.S."));
         Assert.That(title.color.a, Is.GreaterThan(.8f));
+        Assert.That(credit.color.a, Is.Zero);
         Assert.That(session.Opening.CurtainProgress, Is.EqualTo(1f));
         Assert.That(session.IsIntroductionPending && session.Companion == null, Is.True);
         Assert.That(view.transform.position.z, Is.GreaterThan(3.4f));
         var start = robot.InspectionPivot.position;
-        yield return new WaitUntil(() => title.text == "THE BOIZ" && title.color.a > .9f,
+        yield return new WaitUntil(() => credit.color.a > .99f,
             TimeSpan.FromSeconds(6), () => Assert.Fail("Missing team credit"));
+        Assert.That(title.text, Is.EqualTo("B.O.R.i.S."));
+        Assert.That(title.color.a, Is.EqualTo(1f));
+        Assert.That(credit.text, Is.EqualTo("created by THE BOIZ"));
+        Assert.That(credit.rectTransform.position.x, Is.EqualTo(title.rectTransform.position.x).Within(1f));
+        Assert.That(credit.rectTransform.position.y, Is.LessThan(title.rectTransform.position.y));
+        Assert.That(credit.resizeTextMaxSize, Is.LessThan(title.resizeTextMaxSize));
         Capture("04b-team");
+        Assert.That(buzzer.isPlaying, Is.False);
+        yield return new WaitUntil(() => credit.color.a < .5f,
+            TimeSpan.FromSeconds(6), () => Assert.Fail("Credits stayed on screen"));
+        Assert.That(title.color.a, Is.EqualTo(credit.color.a).Within(.01f));
+        yield return new WaitForSeconds(1.15f);
+        Assert.That(title.color.a, Is.Zero);
+        Assert.That(credit.color.a, Is.Zero);
+        Assert.That(view.transform.position.z, Is.GreaterThan(3.4f));
+        Capture("04c-sea");
         Assert.That(session.Window.CanCallVisitor, Is.False);
         Assert.That(robot.InspectionPivot.position, Is.EqualTo(start));
         yield return new WaitUntil(() => robot.InspectionPivot.position.x < start.x - 1.75f,
@@ -173,6 +240,7 @@ public sealed class BorisReceptionSaveTests
         yield return new WaitForSeconds(2.3f);
         Capture("05b-aisle");
         Assert.That(title.gameObject.activeSelf, Is.False);
+        Assert.That(credit.gameObject.activeSelf, Is.False);
         yield return new WaitUntil(() => robot.Walk.RepairingTerminal, TimeSpan.FromSeconds(12),
             () => Assert.Fail("Boris missed the terminal"));
         yield return new WaitForSeconds(1.28f);
@@ -190,7 +258,9 @@ public sealed class BorisReceptionSaveTests
         Assert.That(control.GetComponent<AudioSource>().isPlaying, Is.False);
         Assert.That(session.Window.CanCallVisitor, Is.True);
         Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("A-001"));
-        yield return new WaitForSeconds(2.75f);
+        yield return new WaitUntil(() => buzzer.isPlaying, TimeSpan.FromSeconds(4), () => Assert.Fail("Reminder did not resume"));
+        yield return new WaitForSeconds(1.68f);
+        MainMenuFlowTests.AssertDialogue(label, robot.BorisSubtitle);
         Capture("06-counter");
         Assert.That(robot.BorisSubtitle, Does.Contain("Мира"));
     }
@@ -258,11 +328,18 @@ public sealed class BorisReceptionSaveTests
             () => Assert.Fail("Retry never reached curtains"));
         yield return new WaitForSeconds(5.08f);
         var night = GameObject.Find("Coast title").GetComponent<UnityEngine.UI.Text>();
+        var credit = GameObject.Find("Coast credit").GetComponent<UnityEngine.UI.Text>();
         Assert.That(night.text, Is.EqualTo("B.O.R.i.S."));
         Assert.That(night.color.r, Is.GreaterThan(.9f));
+        Assert.That(credit.color.a, Is.Zero, "Credit remained visible on retry");
         MainMenuFlowTests.SaveFrame(player.View, night, "coast-07-night", true);
+        yield return new WaitUntil(() => credit.color.a >= 1f, TimeSpan.FromSeconds(6),
+            () => Assert.Fail("Missing team credit on retry"));
+        Assert.That(credit.color, Is.EqualTo(night.color));
+        MainMenuFlowTests.SaveFrame(player.View, night, "coast-07b-team-night", true);
         yield return new WaitUntil(() => session.Companion != null, TimeSpan.FromSeconds(55),
             () => Assert.Fail("Retry never opened reception"));
+        Assert.That(credit.gameObject.activeSelf || night.gameObject.activeSelf, Is.False);
         Assert.That(player.transform.position.z, Is.EqualTo(session.Opening.CorridorStart.position.z).Within(.05f));
         Assert.That(player.View.transform.localPosition, Is.EqualTo(corridorEye));
         Assert.That(session.Companion, Is.SameAs(robot));

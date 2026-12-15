@@ -3,8 +3,8 @@ using UnityEngine.UI;
 
 namespace BORis
 {
-    // The small goal and the open journal report the same step. Never ask the
-    // hint target resolver for a diagnosis: it also knows the hidden fault.
+    // The journal summarizes visible facts. Only a stamped intake card can
+    // trigger a notice outside the journal.
     public sealed class RepairChecklistView : MonoBehaviour
     {
         [SerializeField] Text heading;
@@ -23,10 +23,10 @@ namespace BORis
         static readonly Color Rule = new(.11f, .24f, .21f, .55f);
         const float Margin = 54, Width = 452, Right = 550;
         const float ScreenWidth = 1056, ScreenHeight = 600;
-        const float NoticeSeconds = 3.5f, FadeSeconds = .5f;
+        const float NoticeSeconds = 1.7f, FadeSeconds = .3f;
         RectTransform paper, canvas;
         CanvasGroup strip;
-        Text goal, shortcut, request, observations, factsHeading, status, category, advice, source;
+        Text orderName, request, observations, factsHeading, status, category, advice, source;
         Text hintOption, close, ask;
         Text purpose;
         readonly Text[] tabs = new Text[4];
@@ -37,7 +37,6 @@ namespace BORis
         OrderDefinition order;
         int row, page, level;
         float top, changedAt;
-        string lastStep;
         public bool IsOpen => gameObject.activeSelf;
         internal bool CloseRequested { get; private set; }
 
@@ -72,11 +71,11 @@ namespace BORis
             {
                 if (!unit.Connector.IsConnected) return unit.PowerStatus;
                 if (unit.LastProbe == ArmProbe.Silent && !unit.SolderJoint.IsRepaired && unit.HasDrivePower)
-                    return "Почему рука не отвечает?";
-                if (unit.Cover.IsInstalled) return "Рука собрана · как она движется?";
+                    return "Рука не отвечает";
+                if (unit.Cover.IsInstalled) return "Крышка на месте";
                 if (drive.WasInitiallyInstalled) return unit.PowerStatus;
-                if (unit.LastProbe == ArmProbe.Response) return "Рука откликнулась · корпус открыт";
-                return unit.SolderJoint.IsRepaired ? "Контакт восстановлен · есть ли отклик?" : unit.PowerStatus;
+                if (unit.LastProbe == ArmProbe.Response) return "Рука откликнулась";
+                return unit.SolderJoint.IsRepaired ? "Контакт восстановлен" : unit.PowerStatus;
             }
             if (unit.TestResult == RobotTestResult.Faulty) return unit.ArmObservationText;
             if (unit.Cover.IsInstalled) return "Как движется рука?";
@@ -169,15 +168,15 @@ namespace BORis
             });
             WorkshopTablet.ButtonFrame(hintOption.GetComponentInParent<Button>(true));
 
-            var root = new GameObject("CurrentGoal", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+            var root = new GameObject("AcceptedOrder", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
             root.transform.SetParent(canvas, false);
             strip = root.GetComponent<CanvasGroup>();
             strip.blocksRaycasts = strip.interactable = false;
             var background = root.GetComponent<Image>();
             background.raycastTarget = false;
             background.color = new Color(.035f, .09f, .105f, .93f);
-            shortcut = Label(background.rectTransform, "JournalShortcut", 13, new(.48f, .85f, .75f), true);
-            goal = Label(background.rectTransform, "CurrentGoalText", 17, new(.99f, .96f, .84f), true);
+            orderName = Label(background.rectTransform, "OrderName", 21, new(.99f, .96f, .84f), true);
+            orderName.alignment = TextAnchor.MiddleCenter;
             Hide();
         }
 
@@ -240,39 +239,21 @@ namespace BORis
             if (strip != null) strip.gameObject.SetActive(false);
         }
 
-        internal void ShowGoal(string step, bool connected, int percent = -1, string newReading = null)
+        internal void ShowAcceptedOrder(string client)
         {
-            gameObject.SetActive(false);
-            shade.SetActive(false);
-            CloseRequested = false;
-            if (string.IsNullOrEmpty(step))
-            {
-                strip.gameObject.SetActive(false);
-                return;
-            }
-            // A measurement replaces the normal notice once. Opening Tab still gives the
-            // question under investigation without queuing a second banner on closing it.
-            bool changed = newReading != null || lastStep != step;
-            if (changed)
-            {
-                lastStep = step;
-                changedAt = Time.unscaledTime;
-                goal.text = newReading ?? step;
-            }
-            float width = Mathf.Min(338, canvas.rect.width * .44f);
-            string key = connected && RepairHUD.ShowControlHints ? "TAB    Журнал мастера" : "";
-            if (percent >= 0) key += (key.Length > 0 ? "   /   " : "") + $"Очистка  {percent}%";
-            if (changed || key != shortcut.text || !Mathf.Approximately(goal.rectTransform.rect.width, width - 28))
-            {
-                shortcut.text = key;
-                Place(shortcut.rectTransform, 14, 9, width - 28, 19);
-                float inset = key.Length > 0 ? 29 : 12;
-                Place(goal.rectTransform, 14, inset, width - 28, 80);
-                float height = Mathf.Ceil(goal.preferredHeight) + 3;
-                goal.rectTransform.sizeDelta = new Vector2(width - 28, height);
-                Place((RectTransform)strip.transform, 20, 20, width, inset + 11 + height);
-            }
-            // Looking around, reopening Tab and changing a percentage must not restart the notice.
+            if (string.IsNullOrEmpty(client)) return;
+            changedAt = Time.unscaledTime;
+            orderName.text = client;
+            strip.alpha = 1;
+            strip.gameObject.SetActive(true);
+            float width = Mathf.Ceil(orderName.preferredWidth) + 36;
+            Place((RectTransform)strip.transform, 20, 20, width, 46);
+            Place(orderName.rectTransform, 0, 0, width, 46);
+        }
+
+        internal void FadeAcceptedOrder()
+        {
+            if (!strip.gameObject.activeSelf) return;
             strip.alpha = 1f - Mathf.SmoothStep(0, 1, (Time.unscaledTime - changedAt - NoticeSeconds) / FadeSeconds);
             strip.gameObject.SetActive(strip.alpha > 0f);
         }
@@ -302,17 +283,17 @@ namespace BORis
         void DrawPage()
         {
             close.text = RepairHUD.ShowControlHints ? "Tab   Закрыть" : "Закрыть";
-            purpose.text = session == null ? "Учебный верстак" : session.IsIntroductionPending
-                ? "Вернуть мастерскую к работе" : "Помочь клиентам на побережье";
+            purpose.text = session == null ? "Учебный верстак" : "";
             for (int i = 0; i < tabs.Length; ++i) tabs[i].color = i == page ? Amber : Ink;
             selection.anchoredPosition = new Vector2(48 + 243 * page, -138);
             bool boris = page == 0 && session != null && session.IsIntroductionPending;
+            footer.gameObject.SetActive(page == 0 && !boris);
             portrait.gameObject.SetActive(boris);
             stamp.gameObject.SetActive(page == 0);
             Place(stamp, boris ? Margin : 296, boris ? 252 : 188, 206, 48);
             Place(heading.rectTransform, Margin, 158, page == 0 ? 239 : Width, 55);
             Place(category.rectTransform, Margin, 216, page == 0 ? 239 : Width, 26);
-            Place(request.rectTransform, Margin, boris ? 299 : 250, Width, boris ? 206 : 260);
+            Place(request.rectTransform, Margin, boris ? 324 : 250, Width, boris ? 178 : 260);
             row = 0;
             cleaning.gameObject.SetActive(false);
             hintOption.transform.parent.gameObject.SetActive(page == 3);
@@ -322,7 +303,7 @@ namespace BORis
             Place(advice.rectTransform, Right, 405, Width, 162);
             observations.rectTransform.sizeDelta = new Vector2(Width, page <= 1 ? 142 : page == 3 ? 273 : 344);
             request.lineSpacing = page == 2 ? 1f : 1.04f;
-            request.fontSize = page == 2 || boris ? 19 : 20;
+            request.fontSize = boris ? 23 : page == 2 ? 19 : 20;
             if (session == null && (page == 1 || page == 2))
             {
                 category.text = "УЧЕБНЫЙ ВЕРСТАК";
@@ -361,11 +342,8 @@ namespace BORis
                 : session.Window != null && session.Window.IsBusy ? "В ПУТИ" : "НА ЛЕНТЕ";
             heading.text = order != null ? order.ClientName : session == null ? "Проверка руки" : "Приём";
             string complaint = order != null ? order.Symptom : session == null ? "Осмотрите механизм и проверьте его работу." : "Заявок пока нет";
-            if (intro)
-            {
-                int header = complaint.IndexOf("\n\n", System.StringComparison.Ordinal);
-                if (header >= 0) complaint = complaint.Substring(header + 2).Replace("\n\n", " ");
-            }
+            if (intro) complaint = robot != null && robot.TestResult == RobotTestResult.Passed
+                ? robot.HasSpoken ? "Борис на связи." : "Борис проснулся." : "На вызов не отвечает. Не ходит.";
             else if (order != null && !string.IsNullOrEmpty(order.PersonalRemark))
                 complaint += "\n" + order.PersonalRemark;
             request.text = complaint;
@@ -374,12 +352,11 @@ namespace BORis
             if (robot == null)
             {
                 source.text = "ОКНО ПРИЁМА";
-                advice.text = intro ? "Пока Борис не отвечает, приём закрыт. Мира ждёт на складе."
-                    : "Посетителям нужна помощь. Карточка заказа доступна у окна после остановки ленты.";
+                advice.text = intro ? "Приём закрыт. Мира ждёт на складе." : "Карточка у окна приёма.";
                 return;
             }
             DrawAdvice();
-            top = -request.rectTransform.anchoredPosition.y + Mathf.Ceil(request.preferredHeight) + 10;
+            top = -request.rectTransform.anchoredPosition.y + Mathf.Ceil(request.preferredHeight) + (intro ? 22 : 10);
             bool showCleaning = order != null && order.RequiresCleaning && !robot.HasSpoken;
             cleaning.gameObject.SetActive(showCleaning);
             if (showCleaning)
@@ -390,16 +367,23 @@ namespace BORis
                 percentage.text = Mathf.RoundToInt(amount * 100f) + "%";
                 bool clean = robot.CheckCleaning(out _);
                 percentage.color = clean ? Mint : Ink;
-                surface.text = clean ? "Все поверхности чистые"
+                surface.text = clean ? intro ? "" : "Все поверхности чистые"
                     : robot.Cover.IsInstalled && !System.Array.Exists(robot.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean)
                         ? "Все видимые поверхности чистые" : "Осталась пыль";
-                top += 41;
+                top += intro ? 52 : 41;
             }
             if (robot.IsIntroduction && robot.HasSpoken)
             {
                 foreach (var m in robot.GetComponentsInChildren<BorisMount>(true))
                     Task(m.Label + (m.Seated && !m.Welded ? $" · {Mathf.RoundToInt(m.Progress * 100f)}%" : ""), m.Welded);
-                Task("Проверить ход", robot.Leaving);
+                if (robot.Leaving) Task("Проверка хода", true);
+            }
+            else if (robot.IsIntroduction)
+            {
+                var drive = robot.InstalledDrive;
+                if (drive != null && !drive.WasInitiallyInstalled && RobotRepair.FullyTightened(drive))
+                    Task("Новый привод", true);
+                if (robot.TestResult == RobotTestResult.Passed) Task("Проверка руки", true);
             }
             else
             {
@@ -429,16 +413,16 @@ namespace BORis
         void DrawAdvice()
         {
             bool boris = session != null && session.Companion != null;
-            source.text = boris ? "СОВЕТ БОРИСА" : "ТЕХНИЧЕСКАЯ ДОКУМЕНТАЦИЯ";
+            source.text = boris ? "СОВЕТ БОРИСА" : "ТЕХДОКУМЕНТАЦИЯ";
             Place(source.rectTransform, Right, level == 0 ? 465 : 374, Width, 27);
             Place(advice.rectTransform, Right, 402, Width, 100);
             advice.text = level == 0 ? "" : RepairHUD.AdviceFor(robot, session, level);
             FitText(advice, 21);
             ask.text = level switch
             {
-                0 => boris ? "Спросить Бориса" : "Запросить совет",
-                1 => "Как это проверить?",
-                2 => "Что конкретно сделать?",
+                0 => boris ? "Спросить Бориса" : "Куда смотреть?",
+                1 => "Как проверить?",
+                2 => "Что сделать?",
                 _ => "Скрыть совет"
             };
         }
@@ -501,12 +485,13 @@ namespace BORis
             if (row >= tasks.Length) return;
             var text = tasks[row++];
             text.gameObject.SetActive(true);
-            Place(text.rectTransform, Margin, top, Width, 23);
+            int lineHeight = robot.IsIntroduction ? 32 : 23;
+            Place(text.rectTransform, Margin, top, Width, lineHeight);
             text.text = (done ? "✓  " : "–  ") + label;
             text.color = done ? Mint : Ink;
-            text.fontSize = 18;
+            text.fontSize = robot.IsIntroduction ? 21 : 18;
             text.fontStyle = FontStyle.Bold;
-            top += 23;
+            top += lineHeight;
         }
     }
 }

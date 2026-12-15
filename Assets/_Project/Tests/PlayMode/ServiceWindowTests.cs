@@ -89,6 +89,14 @@ public sealed class ServiceWindowTests
     public IEnumerator RequestMustBeHeardAndRemarksCanBeRepeatedWithoutAccepting()
     {
         yield return WaitForVisitor();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var body = player.GetComponent<CharacterController>();
+        var from = session.VisitorRobot.InspectionPivot.position + window.transform.forward * 1.9f;
+        body.enabled = false;
+        player.transform.position = new Vector3(from.x, .05f, from.z);
+        body.enabled = true;
+        MainMenuFlowTests.LookAt(player, session.VisitorRobot.InspectionPivot.position);
+        var hint = player.GetComponentInChildren<ContextHintView>(true).GetComponentInChildren<UnityEngine.UI.Text>(true);
         Transform head = session.VisitorRobot.InspectionPivot.GetComponentsInChildren<Transform>().First(t => t.name == "Head");
         Quaternion restingHead = head.localRotation;
         Assert.That(window.TryAcceptCard(out string reason), Is.False);
@@ -97,6 +105,10 @@ public sealed class ServiceWindowTests
         Assert.That(window.SpeechText, Does.Contain(session.OfferedOrder.Symptom));
         Assert.That(window.Talk(out reason), Is.True, reason);
         Assert.That(window.SpeechText, Does.Contain(session.OfferedOrder.PersonalRemark));
+        yield return new WaitForSecondsRealtime(1.35f);
+        MainMenuFlowTests.AssertDialogue(hint, window.SpeechText);
+        Assert.That(GameObject.Find("RobotSpeech"), Is.Null);
+        MainMenuFlowTests.SaveFrame(player.View, hint, "visitor-talk", true);
         Assert.That(window.Talk(out _), Is.True);
         Assert.That(window.SpeechText, Does.Contain(session.OfferedOrder.Symptom));
         Assert.That(session.ActiveOrder, Is.Null);
@@ -106,6 +118,9 @@ public sealed class ServiceWindowTests
         Assert.That(Quaternion.Angle(head.localRotation, restingHead), Is.GreaterThan(1f), "The robot looks at its visitor during conversation.");
         Assert.That(window.TryAcceptCard(out _), Is.True);
         Assert.That(Quaternion.Angle(head.localRotation, restingHead), Is.LessThan(.01f), "Pickup restores the repair pose.");
+        yield return null;
+        yield return null;
+        Assert.That(hint.canvas.rootCanvas.transform.Find("Dialogue").gameObject.activeSelf, Is.False);
         session.Transport.CancelCarry();
     }
 

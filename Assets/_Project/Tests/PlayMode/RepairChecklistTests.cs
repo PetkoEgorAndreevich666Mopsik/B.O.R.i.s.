@@ -85,25 +85,17 @@ public sealed class RepairChecklistTests
 
     Text Label(string name) => checklist.GetComponentsInChildren<Text>(true).Single(t => t.name == name);
 
-    void CheckVisibility(bool open, bool expectNotice = true)
+    void CheckVisibility(bool open)
     {
         Assert.That(hud.IsJournalOpen, Is.EqualTo(open));
         Assert.That(checklist.IsOpen, Is.EqualTo(open));
         Assert.That(checklist.gameObject.activeInHierarchy, Is.EqualTo(open));
-        var strip = (RectTransform)canvas.transform.Find("CurrentGoal");
-        Assert.That(strip.gameObject.activeInHierarchy, Is.EqualTo(expectNotice && !open));
-        if (!strip.gameObject.activeInHierarchy) return;
-        var text = strip.Find("CurrentGoalText").GetComponent<Text>();
-        Assert.That(text.text, Is.EqualTo(hud.CurrentGoal));
-        Assert.That(text.preferredHeight, Is.LessThanOrEqualTo(text.rectTransform.rect.height + 1f));
-        var key = strip.Find("JournalShortcut").GetComponent<Text>();
-        Assert.That(key.preferredWidth, Is.LessThanOrEqualTo(key.rectTransform.rect.width + 1f), key.text);
-        var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas.transform, strip);
-        Assert.That(bounds.max.x, Is.LessThan(0f), "The goal must leave the middle of the workbench clear.");
-        Assert.That(bounds.min.y, Is.GreaterThan(0f));
+        Assert.That(canvas.transform.Find("CurrentGoal"), Is.Null);
+        Assert.That(canvas.transform.Find("AcceptedOrder").gameObject.activeInHierarchy, Is.False);
+        Assert.That(canvas.GetComponentsInChildren<Button>().Any(b => b.name == "DiagnosisButton"), Is.False);
     }
 
-    IEnumerator ToggleJournal(bool open, bool expectNotice = true)
+    IEnumerator ToggleJournal(bool open)
     {
         string goal = hud.CurrentGoal;
         Assert.That(goal, Is.Not.Null.And.Not.Empty);
@@ -117,10 +109,11 @@ public sealed class RepairChecklistTests
         input.Release(keyboard.tabKey);
         InputSystem.Update();
         yield return Refresh();
-        CheckVisibility(open, expectNotice);
+        CheckVisibility(open);
         Assert.That(hud.CurrentGoal, Is.EqualTo(goal));
         if (!open) yield break;
-        Assert.That(Label("Instruction").text, Does.Contain(goal));
+        if (robot.IsIntroduction) Assert.That(Label("Instruction").gameObject.activeInHierarchy, Is.False);
+        else Assert.That(Label("Instruction").text, Does.Contain(goal));
         CheckLayout();
     }
 
@@ -168,12 +161,14 @@ public sealed class RepairChecklistTests
             Assert.That(RepairHUD.ShowControlHints, Is.False);
             Capture("09-reference");
             yield return ToggleJournal(false);
-            Assert.That(canvas.transform.Find("CurrentGoal/JournalShortcut").GetComponent<Text>().text, Is.Empty);
             yield return ToggleJournal(true);
             string facts = Label("JournalObservations").text;
             Assert.That(Label("JournalSource").text, Does.Contain("ДОКУМЕНТАЦИЯ"));
+            Assert.That(Label("JournalAdvice").text, Is.Empty);
+            string[] prompts = { "Куда смотреть?", "Как проверить?", "Что сделать?" };
             for (int level = 1; level <= 3; ++level)
             {
+                Assert.That(Label("JournalAskText").text, Is.EqualTo(prompts[level - 1]));
                 yield return PressJournalButton("JournalAsk");
                 Assert.That(Label("JournalObservations").text, Is.EqualTo(facts));
                 if (level < 3) CheckNoSolution();
@@ -190,16 +185,16 @@ public sealed class RepairChecklistTests
     }
 
     [UnityTest, Category("RepairChecklist")]
-    public IEnumerator BenchFactsFadeButRemainAvailableInTheJournal()
+    public IEnumerator BenchFactsStayOffTheHudAndRemainAvailableOnDemand()
     {
         yield return Load(Introduction());
         Assert.That(hud.CurrentGoal, Is.EqualTo("На корпусе пыль"));
-        yield return Refresh(4.1f);
-        CheckVisibility(false, expectNotice: false);
+        CheckVisibility(false);
         Capture("14-clear-bench");
         yield return ToggleJournal(true);
-        Assert.That(Label("Instruction").text, Is.EqualTo("На корпусе пыль"));
-        yield return ToggleJournal(false, expectNotice: false);
+        Assert.That(Label("Percentage").text, Is.EqualTo("0%"));
+        Assert.That(VisibleTasks(), Is.Empty);
+        yield return ToggleJournal(false);
         foreach (var patch in robot.DirtPatches.Where(p => !p.RequiresOpenCover))
             patch.CleanStroke(Vector2.zero, Vector2.one, 10f);
         yield return Refresh();
@@ -225,7 +220,7 @@ public sealed class RepairChecklistTests
         checklist = player.GetComponentInChildren<RepairChecklistView>(true);
         canvas = checklist.GetComponentInParent<Canvas>(true);
         yield return new WaitForSecondsRealtime(.4f);
-        CheckVisibility(false, expectNotice: false);
+        CheckVisibility(false);
         keyboard.MakeCurrent();
         InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Tab));
         yield return null; yield return null;
@@ -243,7 +238,7 @@ public sealed class RepairChecklistTests
         yield return null; yield return null;
         InputSystem.QueueStateEvent(keyboard, new KeyboardState());
         yield return null;
-        CheckVisibility(false, expectNotice: false);
+        CheckVisibility(false);
         Assert.That(interaction.Session.VisitorRobot, Is.Null);
     }
 
@@ -296,7 +291,7 @@ public sealed class RepairChecklistTests
         Assert.That(robot.CheckCleaning(out _), Is.True);
         yield return ToggleJournal(true);
         Assert.That(Label("Percentage").text, Is.EqualTo("100%"));
-        Assert.That(Label("Surface").text, Is.EqualTo("Все поверхности чистые"));
+        Assert.That(Label("Surface").text, Is.Empty, "A full gauge already reports that cleaning is complete.");
         CheckNoSolution();
         var old = (GameObject)typeof(RepairHUD).GetField("questPanel", Fields).GetValue(hud);
         Assert.That(old.activeSelf, Is.False);
@@ -312,7 +307,7 @@ public sealed class RepairChecklistTests
         Assert.That(hud.CurrentGoal.ToLowerInvariant(), Does.Not.Contain("закрепите").And.Not.Contain("затяните"));
         yield return ToggleJournal(true);
         hud.Hide();
-        CheckVisibility(false, expectNotice: false);
+        CheckVisibility(false);
     }
 
     [UnityTest, Category("RepairChecklist")]
@@ -335,13 +330,14 @@ public sealed class RepairChecklistTests
         // A repeated measurement matters even when the underlying question has not changed.
         Assert.That(robot.RunTest(out string probeReason), Is.True, probeReason);
         yield return Refresh(.15f);
-        CheckVisibility(false, expectNotice: false);
+        CheckVisibility(false);
         yield return new WaitUntil(() => !robot.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("Probe timed out"));
         yield return Refresh();
-        var strip = canvas.transform.Find("CurrentGoal");
-        Assert.That(strip.gameObject.activeInHierarchy, Is.True);
-        Assert.That(strip.Find("CurrentGoalText").GetComponent<Text>().text, Does.Contain(robot.ProbeReading));
-        Assert.That(hud.CurrentGoal, Is.EqualTo("Почему рука не отвечает?"));
+        CheckVisibility(false);
+        string visible = string.Join("\n", canvas.GetComponentsInChildren<Text>().Select(t => t.text));
+        Assert.That(visible.ToLowerInvariant(), Does.Not.Contain("питание есть").And.Not.Contain("рука не отвечает"));
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Рука не отвечает"));
+        Capture("probe-without-hud");
         Assert.That(robot.JointFaultFound, Is.False);
         Assert.That(robot.InspectJoint(robot.SolderJoint), Is.True);
         yield return Refresh();
@@ -372,6 +368,7 @@ public sealed class RepairChecklistTests
         yield return Load(saved);
         yield return ToggleJournal(true);
         Assert.That(hud.CurrentGoal, Is.EqualTo("Борис проснулся"));
+        Assert.That(Label("JournalRequest").text, Is.EqualTo("Борис проснулся."));
         var tasks = VisibleTasks();
         Assert.That(tasks, Is.Not.Empty);
         foreach (string task in tasks) Assert.That(task, Does.StartWith("✓"));
@@ -382,7 +379,8 @@ public sealed class RepairChecklistTests
         Capture("05-assembly-goal");
         yield return ToggleJournal(true);
         Assert.That(Label("Task1").text, Does.Contain("Вторая рука"));
-        Assert.That(Label("Task4").text, Does.Contain("Проверить ход"));
+        Assert.That(Label("JournalRequest").text, Does.Not.Contain("не отвечает"));
+        Assert.That(VisibleTasks(), Has.Length.EqualTo(3));
         Assert.That(Label("Task1").text, Does.Not.StartWith("✓"));
         Assert.That(hud.CurrentGoal, Does.Contain("шов").IgnoreCase);
         Assert.That(Label("Percentage").gameObject.activeInHierarchy, Is.False);
@@ -393,7 +391,7 @@ public sealed class RepairChecklistTests
         yield return ToggleJournal(true);
         Assert.That(Label("Task1").text, Does.StartWith("✓"));
         Assert.That(Label("Task2").text, Does.Not.StartWith("✓"));
-        Assert.That(Label("Task4").text, Does.Not.StartWith("✓"));
+        Assert.That(Label("Task4").gameObject.activeInHierarchy, Is.False);
     }
 
 #if UNITY_EDITOR
@@ -442,12 +440,22 @@ public sealed class RepairChecklistTests
             hud.Show(interaction);
         }
         var panel = canvas.GetComponentsInChildren<Text>(true).Single(t => t.name == "DiagnosisText");
-        PressAdviceButton("DiagnosisButton");
+        void OpenObservations()
+        {
+            keyboard.MakeCurrent();
+            input.Press(keyboard.hKey);
+            InputSystem.Update();
+            hud.Show(interaction);
+            input.Release(keyboard.hKey);
+            InputSystem.Update();
+            Assert.That(panel.gameObject.activeInHierarchy, Is.True);
+        }
+        OpenObservations();
         string facts = panel.text;
         PressAdviceButton("DiagnosisHelpButton");
         Assert.That(panel.text, Does.Contain("наклейку"));
         PressAdviceButton("CloseDiagnosisButton");
-        PressAdviceButton("DiagnosisButton");
+        OpenObservations();
         Assert.That(panel.text, Is.EqualTo(facts));
         for (int i = 0; i < 3; ++i) PressAdviceButton("DiagnosisHelpButton");
         Assert.That(panel.text, Does.Contain("Борис 3/3"));

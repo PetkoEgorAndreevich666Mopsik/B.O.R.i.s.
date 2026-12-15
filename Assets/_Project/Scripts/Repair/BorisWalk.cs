@@ -73,7 +73,9 @@ namespace BORis
             }
             if (reason.Length > 0) return false;
             player = FindAnyObjectByType<PlayerController>()?.transform;
-            rest = GetComponentInParent<Workbench>().SupportedPose;
+            var bench = GetComponentInParent<Workbench>();
+            rest = bench.SupportedPose;
+            bench.BeginFollowing(reveal != null ? opening.BenchLamp : null);
             seatedRight = right.localRotation;
             seatedLeft = left.localRotation;
             if (head) seatedHead = head.localRotation;

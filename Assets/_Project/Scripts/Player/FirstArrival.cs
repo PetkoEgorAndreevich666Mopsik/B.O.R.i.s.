@@ -31,6 +31,8 @@ namespace BORis
         float fov;
         string notice;
         float noticeUntil;
+        bool masterSpeaking;
+        internal string SpokenNotice => masterSpeaking && Time.time < noticeUntil ? notice : "";
         bool moved, looked;
         public State Progress => state;
         public bool InPrelude { get; private set; }
@@ -79,7 +81,14 @@ namespace BORis
             PrepareLuggage();
             PoseCase();
             if (Riding) PlayLift();
-            if (InPrelude) Prelude();
+            if (InPrelude)
+            {
+                // End the look up at the dial in the same pose used by mouse look.
+                var cabin = session.Opening.CorridorStart;
+                player.FaceObject(player.View.transform.position + cabin.forward + cabin.right * .72f - Vector3.up * .56f);
+                rotation = player.View.transform.localRotation;
+                Prelude();
+            }
             else curtain.gameObject.SetActive(false);
         }
 
@@ -109,7 +118,7 @@ namespace BORis
             noticeUntil = 0;
             if (target == screen)
             {
-                Notify(session.Opening.HasStartedShift ? "Ручная выдача работает" : "Терминал неисправен");
+                Say(session.Opening.HasStartedShift ? "Ручная выдача ещё работает." : "Терминал не работает.");
                 return;
             }
             if (target == mailbox) { Show(Page.Letter); return; }
@@ -123,7 +132,7 @@ namespace BORis
             if (Riding)
             {
                 if (Packed) StartCoroutine(TakeCase());
-                else Notify("Сначала уберу вещи в карман.");
+                else Say("Сначала уберу вещи в карман.");
                 return;
             }
             if (!state.caseOpen)
@@ -135,6 +144,7 @@ namespace BORis
             else
             {
                 state.tabletTaken = true;
+                StopBuzz();
                 tablet.gameObject.SetActive(false);
                 WorkshopAudio.Play(WorkshopSound.ToolPickUp, .23f);
                 Save();
@@ -155,7 +165,7 @@ namespace BORis
             if (!BlocksInput && !session.IsBorisWalking)
             {
                 if (state.tabletTaken) Show(Page.Tablet);
-                else Notify(inRoom ? "Планшет в чемодане у стеллажа слева от приёма" : "Планшет в чемодане");
+                else Say(inRoom ? "Планшет остался в чемодане у стеллажа." : "Планшет в чемодане.");
             }
             return true;
         }
@@ -165,10 +175,17 @@ namespace BORis
             if (!session.SaveArrival()) Notify(session.SaveStatus);
         }
 
-        internal void RemindStand() => Notify("Рядом с кнопкой есть подставка для чемодана");
+        internal void RemindStand() => Say("Руки заняты. Оставлю чемодан у стеллажа.");
+
+        void Say(string message)
+        {
+            Notify("Мастер · " + message);
+            masterSpeaking = true;
+        }
 
         void Notify(string message)
         {
+            masterSpeaking = false;
             notice = message;
             noticeUntil = Time.time + 4f;
         }
@@ -180,7 +197,8 @@ namespace BORis
             var keys = Keyboard.current;
             if (InPrelude)
             {
-                elapsed += Time.deltaTime;
+                // Scene load can consume most of the first frame. Always show the initial darkness.
+                elapsed += Mathf.Min(Time.deltaTime, .08f);
                 if (elapsed >= 5.6f || keys?.escapeKey.wasPressedThisFrame == true ||
                     keys?.spaceKey.wasPressedThisFrame == true || keys?.wKey.isPressed == true ||
                     keys?.aKey.isPressed == true || keys?.sKey.isPressed == true || keys?.dKey.isPressed == true ||
@@ -212,7 +230,7 @@ namespace BORis
             }
             moved |= Vector3.Distance(player.transform.position, session.Opening.CorridorStart.position) > .45f;
             looked |= Vector3.Angle(player.View.transform.forward, session.Opening.CorridorStart.forward) > 8;
-            string tip = Time.time < noticeUntil ? notice
+            string tip = Time.time < noticeUntil ? masterSpeaking ? "" : notice
                 : !RepairHUD.ShowControlHints || inRoom || Riding ? ""
                 : !moved && !looked ? "WASD   ·   движение       /       Мышь   ·   обзор"
                 : !moved ? "WASD   ·   движение" : !looked ? "Мышь   ·   обзор" : "";
@@ -229,7 +247,7 @@ namespace BORis
             player.View.transform.SetLocalPositionAndRotation(eye, rotation);
             player.View.fieldOfView = fov;
             curtain.gameObject.SetActive(false);
-            if (Riding) player.FaceObject(lid.position - trolley.forward * .2f);
+            eyelids.gameObject.SetActive(false);
             Save();
         }
 
@@ -237,23 +255,24 @@ namespace BORis
         {
             var cabin = session.Opening.CorridorStart;
             var view = player.View;
-            float pan = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(2.15f, 4.4f, elapsed));
-            float settle = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(4.38f, 5.6f, elapsed));
-            var from = cabin.TransformPoint(0, 1.385f, -1.175f);
-            var focus = lid.position - trolley.forward * .2f;
-            var close = focus - trolley.forward * .43f + Vector3.up * .64f;
-            var pos = Vector3.Lerp(Vector3.Lerp(from, close, pan), player.transform.TransformPoint(eye), settle);
-            var direction = Vector3.Slerp(cabin.forward - Vector3.up * .035f, (focus - pos).normalized, pan);
-            view.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(direction));
-            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(80, 44, pan), fov, settle);
-            curtain.color = new Color(0, 0, 0, 1 - Mathf.SmoothStep(0, 1, elapsed / 1.03f));
-            subtitle.text = "Прибрежный сектор   /   Технические помещения";
-            caption.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(elapsed - .6f, 3.6f - elapsed) / .45f);
+            float gaze = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.82f, 2.48f, elapsed));
+            float settle = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(3.6f, 5.6f, elapsed));
+            var start = cabin.TransformPoint(0, 1.45f, -.79f);
+            var focus = needle.position + Vector3.up * .18f;
+            var dial = Quaternion.LookRotation(focus - start);
+            var glance = Quaternion.Slerp(cabin.rotation * Quaternion.Euler(-11, 0, 0), dial, gaze);
+            view.transform.SetPositionAndRotation(Vector3.Lerp(start, player.transform.TransformPoint(eye), settle),
+                Quaternion.Slerp(glance, player.transform.rotation * rotation, settle));
+            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(74, 27, gaze), fov, settle);
+            curtain.color = Color.Lerp(Color.black, new Color(.25f, .12f, .025f, 0),
+                Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.18f, 1.32f, elapsed)));
+            eyelids.Open(Mathf.SmoothStep(0, 1, elapsed / 1.55f));
         }
 
         Image curtain;
-        CanvasGroup caption;
-        Text subtitle, banner, heading, details, action, secondary;
+        ArrivalEyelids eyelids;
+        DialogueCaption caption;
+        Text banner, heading, details, action, secondary;
         GameObject modal;
         Button confirm;
         static readonly Color Gold = new(.98f, .74f, .35f);
@@ -271,10 +290,19 @@ namespace BORis
             scale.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scale.referenceResolution = new(1280, 720);
             scale.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
-            curtain = Block(canvas.transform, "Fade", 0, 0, 5100, 3000, Color.black);
-            var strip = Block(curtain.transform, "Subtitle", 0, -285, 674, 58, new(.038f, .064f, .06f, .91f));
-            caption = strip.gameObject.AddComponent<CanvasGroup>();
-            subtitle = Label(strip.transform, "", 0, 0, 24, Paper, 668);
+            curtain = Block(canvas.transform, "Fade", 0, 0, 0, 0, Color.black);
+            curtain.rectTransform.anchorMin = Vector2.zero;
+            curtain.rectTransform.anchorMax = Vector2.one;
+            if (InPrelude)
+            {
+                eyelids = new GameObject("Waking up", typeof(RectTransform), typeof(ArrivalEyelids)).GetComponent<ArrivalEyelids>();
+                eyelids.transform.SetParent(curtain.transform, false);
+                eyelids.rectTransform.anchorMin = Vector2.zero;
+                eyelids.rectTransform.anchorMax = Vector2.one;
+                eyelids.rectTransform.sizeDelta = Vector2.zero;
+                eyelids.raycastTarget = false;
+            }
+            caption = DialogueCaption.Create(curtain.transform, true);
             var help = Block(canvas.transform, "Arrival hint", 0, -237, 526, 43, new(.038f, .064f, .06f, .87f));
             help.raycastTarget = false;
             banner = Label(help.transform, "", 0, 0, 19, Paper, 512, 64);
@@ -338,16 +366,16 @@ namespace BORis
             bool online = session.Opening.HasStartedShift;
             bool mail = page == Page.Mail;
             bool letter = page == Page.Letter;
-            heading.text = mail || letter ? "Мира   /   склад" : "Планшет мастера";
-            details.text = mail ? "Одно новое письмо   ·   Мира\n\nПриём закрыт. Борис не отвечает.\nУ окна работает ручная выдача."
-                : letter ? "«Говорят, вы вернулись и снова открываете C-07!\nКогда можно заехать? Песок попал под крышку,\nа на плече наклейка. Я боюсь её задеть.\n\nЕсли увидите Бориса, передайте ему привет!»"
-                : online ? "Знакомая сеть   ·   C-07\nПоследнее подключение   ·   14 июня\n\nЗагрузить журнал мастерской?"
-                : "Сеть C-07 недоступна.\nВключите основной свет в мастерской.\n\n" + (RepairHUD.ShowControlHints ? "Затем нажмите Tab для подключения." : "Затем откройте планшет.");
+            heading.text = mail ? "Письмо от Миры" : letter ? "Мира   /   склад" : "Сеть C-07";
+            details.text = mail ? "Борис не отвечает.\nВыдача вручную."
+                : letter ? "«Вы вернулись! Когда можно заехать?\nПод крышкой песок. Только бы не задеть\nнаклейку на плече…\n\nБорису привет!»"
+                : online ? "Знакомая сеть\nПоследний вход   ·   14 июня"
+                : "Нет питания в мастерской";
             bool choice = mail || !letter && online;
             secondary.transform.parent.gameObject.SetActive(choice);
             ((RectTransform)confirm.transform).anchoredPosition = new(choice ? -185 : 0, -203);
-            action.text = mail ? "Прочитать" : letter ? "Закрыть" : online ? "Подключиться" : "Забрать с собой";
-            secondary.text = mail ? "Пропустить" : "Закрыть";
+            action.text = mail ? "Прочитать" : letter ? "Закрыть" : online ? "Подключиться" : "Убрать";
+            secondary.text = mail ? "Позже" : "Закрыть";
         }
 
         void Confirm()

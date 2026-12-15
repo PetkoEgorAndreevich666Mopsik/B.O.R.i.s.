@@ -27,8 +27,8 @@ namespace BORis
             lift.localRotation = Quaternion.Euler(0, 90, 0);
             var cabin = session.Opening.CorridorStart;
             needle = Group("Needle", cabin, new(0, 2.226f, .69f));
-            leftDoor = Group("Lift gate", cabin, new(-.466f, 1.17f, .88f));
-            rightDoor = Group("Lift gate", cabin, new(.466f, 1.17f, .88f));
+            leftDoor = Group("Lift gate", cabin, GatePosition(-1, 0));
+            rightDoor = Group("Lift gate", cabin, GatePosition(1, 0));
 
             trolley = Group("Porter's trolley", transform, lift.position);
             trolley.rotation = lift.rotation;
@@ -47,7 +47,7 @@ namespace BORis
             placement = stand.gameObject.AddComponent<BoxCollider>();
             placement.center = new(0, .7f, 0);
             placement.size = new(.82f, .25f, .52f);
-            var body = Group("Master's case", trolley, new(0, .79f, 0));
+            var body = Group("Master's case", trolley, RestingCase);
             var tag = Group("Case label", stand, new(0, .68f, -.225f));
             Box(tag, Vector3.zero, new(.54f, .106f, .015f), charcoal);
             Box(tag, new(0, .045f, -.01f), new(.532f, .008f, .012f), amber);
@@ -122,7 +122,7 @@ namespace BORis
             keyHit = Pickup(key, .232f, .078f);
             keyHit.center = new(.052f, .005f, 0);
             ApplyPockets();
-            tablet = Group("Personal tablet", body, new(-.09f, .157f, 0));
+            tablet = Group("Personal tablet", body, RestingTablet);
             Box(tablet, Vector3.zero, new(.365f, .028f, .259f), trim);
             Box(tablet, new(0, .014f, .006f), new(.349f, .008f, .226f), caseGreen);
             Box(tablet, new(0, .018f, .006f), new(.317f, .002f, .198f), ivory);

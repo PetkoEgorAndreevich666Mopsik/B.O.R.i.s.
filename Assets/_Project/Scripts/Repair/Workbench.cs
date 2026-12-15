@@ -45,6 +45,8 @@ namespace BORis
         float inspectionDistance, minimumDistance;
         float initialDistance, maximumDistance;
         float workYaw, workPitch;
+        float walkCameraLimit;
+        Vector3 walkLookAt;
         readonly List<GameObject> transportHidden = new();
 
         public bool IsFocused { get; private set; }
@@ -473,6 +475,15 @@ namespace BORis
             Mathf.Abs(axis.x) * extents.x + Mathf.Abs(axis.y) * extents.y + Mathf.Abs(axis.z) * extents.z;
 
         // Keep the rise and descent in frame until the player steps away. The rig alone owns the body.
+        internal void BeginFollowing(Light workLight)
+        {
+            RestoreRoom();
+            if (view == null) return;
+            walkLookAt = view.position + view.forward * Vector3.Distance(view.position, robot.InspectionPivot.position);
+            walkCameraLimit = workLight != null ? workLight.transform.position.y - .39f : float.PositiveInfinity;
+            if (workLight != null) workPitch = 31f;
+        }
+
         internal void FollowFirstSteps(Vector2 orbitDelta)
         {
             if (view == null || !LeavingBench) return;
@@ -481,17 +492,41 @@ namespace BORis
             var focus = robot.InspectionPivot.position - Vector3.up * .12f;
             // Pan to the side as he enters the narrow aisle along the tool wall.
             float aisle = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.4f, 2.6f, robotRestPose.position.z - focus.z));
-            var offset = Quaternion.Euler(workPitch - 10f, Mathf.Clamp(workYaw - 49f * aisle, -68f, 65f), 0) * Vector3.back;
-            Vector3 next = Vector3.SmoothDamp(view.position, focus + offset * 3.1f, ref cameraVelocity, .24f);
+            var travel = focus - robotRestPose.position;
+            float ramp = float.IsInfinity(walkCameraLimit) ? 0 :
+                Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0, 1.62f, travel.x)) *
+                (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.05f, 1.73f, travel.z)));
+            // Swing below the lamp as Boris stands up. Preserve the framing distance
+            // and let the camera climb again as the ramp takes him down to the floor.
+            const float distance = 3.1f;
+            float maxPitch = Mathf.Asin(Mathf.Clamp((walkCameraLimit - focus.y) / distance, -1, 1)) * Mathf.Rad2Deg;
+            var offset = Quaternion.Euler(Mathf.Min(workPitch - 10f, maxPitch),
+                Mathf.Clamp(workYaw - 49f * aisle - 37f * ramp, -68f, 65f), 0) * Vector3.back;
+            Vector3 next = Vector3.SmoothDamp(view.position, focus + offset * distance, ref cameraVelocity, .24f);
             Vector3 boom = next - focus;
             if (Physics.SphereCast(focus, .16f, boom.normalized, out var obstruction, boom.magnitude,
                 ~(1 << view.root.gameObject.layer), QueryTriggerInteraction.Ignore))
                 next = focus + boom.normalized * obstruction.distance;
             view.position = next;
-            view.rotation = Quaternion.Slerp(view.rotation, Quaternion.LookRotation(focus - view.position),
-                1f - Mathf.Exp(-11f * Time.unscaledDeltaTime));
+            // Smooth the subject, not the angle. Otherwise the camera lags behind its
+            // own descent and crops the head while moving out of the top-down view.
+            walkLookAt = Vector3.Lerp(walkLookAt, focus, 1f - Mathf.Exp(-11f * Time.unscaledDeltaTime));
+            view.rotation = Quaternion.LookRotation(walkLookAt - view.position);
             inspectionCamera.fieldOfView = Mathf.Lerp(inspectionCamera.fieldOfView, 48f,
                 1f - Mathf.Exp(-6f * Time.unscaledDeltaTime));
+        }
+
+        // Only inspection may hide the roof and work light. The player can stay seated
+        // throughout the walk, so releasing the camera and restoring the room are separate.
+        void RestoreRoom()
+        {
+            if (occluderStates == null) return;
+            for (int i = 0; i < inspectionOccluders.Length; i++)
+                if (inspectionOccluders[i] != null) inspectionOccluders[i].forceRenderingOff = occluderStates[i];
+            foreach (var collider in occluderColliders)
+                if (collider.Key != null) collider.Key.enabled = collider.Value;
+            occluderColliders.Clear();
+            occluderStates = null;
         }
 
         public void Exit(bool immediate = true)
@@ -500,11 +535,7 @@ namespace BORis
             if (robot != null) robot.CancelTest();
             ReturnToOverview(true);
             if (view == null) return;
-            for (int i = 0; i < inspectionOccluders.Length; i++)
-                if (inspectionOccluders[i] != null) inspectionOccluders[i].forceRenderingOff = occluderStates[i];
-            foreach (var collider in occluderColliders)
-                if (collider.Key != null) collider.Key.enabled = collider.Value;
-            occluderColliders.Clear();
+            RestoreRoom();
             var player = view.GetComponentInParent<PlayerController>();
             if (player != null && !immediate && LeavingBench && robot.Walk.AtCounter)
                 previousRotation = player.FaceOnReturn(previousPosition, robot.InspectionPivot.position);

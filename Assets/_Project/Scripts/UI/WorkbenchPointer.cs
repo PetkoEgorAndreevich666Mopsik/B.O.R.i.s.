@@ -53,7 +53,7 @@ namespace BORis
             if (robot == null || robot.IsTesting) return false;
             if (interaction.HeldPart != null || interaction.HeldLimb != null || interaction.PointedBoris) return true;
             if (interaction.PointedMount != null)
-                return robot.CanTalk && robot.HasSpoken && !interaction.PointedMount.Welded;
+                return robot.CanAttachLimb && !interaction.PointedMount.Welded;
             if (interaction.PointedStand != null && interaction.PointedStand.Part != null)
                 return !interaction.PointedStand.IsTesting;
             if (interaction.PointedScrew != null)

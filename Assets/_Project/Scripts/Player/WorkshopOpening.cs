@@ -99,10 +99,10 @@ namespace BORis
             // Drop the cord outside the loose parts tray. Tilt the key towards
             // the work camera so its face is also readable while seated.
             var drop = table.TransformPoint(-.92f, 1.72f, -.34f);
-            var top = new Vector3(drop.x, 2.69f, drop.z);
+            var origin = hanger.Find("TaskPendant").TransformPoint(-.71f, .042f, 0);
+            var top = new Vector3(drop.x, origin.y, drop.z);
             cable.position = top;
             var steel = benchLight.control.GetComponent<Renderer>().sharedMaterial;
-            var origin = new Vector3(.005f, 2.69f, -2.06f);
             Sleeve(origin, top, .036f);
             Sleeve(top, drop, .014f);
             Sleeve(top + Vector3.up * .034f, top - Vector3.up * .061f, .046f);

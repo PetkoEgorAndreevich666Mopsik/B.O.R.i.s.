@@ -19,8 +19,7 @@ namespace BORis
         [SerializeField] Transform[] rollers;
         [SerializeField] UnityEngine.UI.Text stateLabel;
         [SerializeField] UnityEngine.UI.Text contractLabel;
-        [SerializeField] Canvas speech;
-        [SerializeField] UnityEngine.UI.Text speechLabel;
+        [SerializeField] Canvas speech; // Legacy world-space panel in existing scenes.
         [SerializeField] Renderer indicator;
         [SerializeField] AudioSource motor;
         [SerializeField] AudioSource signal;
@@ -58,7 +57,10 @@ namespace BORis
         public float BeltDirection { get; private set; }
         public Collider SendButton => sendButton;
         public RobotRepair Robot => session != null ? session.ActiveRobot != null ? session.ActiveRobot : session.VisitorRobot : null;
-        public string SpeechText => speechLabel != null ? speechLabel.text : "";
+        public string SpeechText { get; private set; } = "";
+        internal string CurrentSpeech => isActiveAndEnabled && Robot != null && view != null &&
+            Time.unscaledTime < speechUntil && Vector3.Distance(view.transform.position, Robot.InspectionPivot.position) < 4.5f
+            ? SpeechText : "";
         public string StatusText => stateLabel != null ? stateLabel.text : "";
         public bool IsVisitor(RobotRepair robot) => robot != null && robot == session.VisitorRobot;
 
@@ -132,7 +134,7 @@ namespace BORis
             for (int i = 0; i < beltSlats.Length; i++) slatOrigins[i] = beltSlats[i].localPosition;
             lightProperties = new MaterialPropertyBlock();
             view = Camera.main;
-            speech.gameObject.SetActive(false);
+            if (speech != null) speech.gameObject.SetActive(false);
             bellClip = MakeSound(false);
             motorClip = MakeSound(true);
             signal.clip = bellClip;
@@ -180,15 +182,9 @@ namespace BORis
         void LateUpdate()
         {
             RobotRepair robot = Robot;
-            bool visible = robot != null && view != null && Time.unscaledTime < speechUntil
-                && Vector3.Distance(view.transform.position, robot.InspectionPivot.position) < 4.5f;
-            speech.gameObject.SetActive(visible);
-            if (!visible) return;
+            if (CurrentSpeech.Length == 0) return;
             if (Phase == ServiceWindowPhase.AwaitingPickup || Phase == ServiceWindowPhase.Departing || session.Transport.IsAtDelivery)
                 robot.FaceServiceVisitor(view.transform.position);
-            Bounds bounds = BodyBounds(robot);
-            speech.transform.position = new Vector3(bounds.center.x, bounds.max.y + .25f, bounds.center.z);
-            speech.transform.rotation = Quaternion.LookRotation(speech.transform.position - view.transform.position);
         }
 
         internal void OpenReception(bool justOpened)
@@ -264,7 +260,7 @@ namespace BORis
                 || Phase == ServiceWindowPhase.AwaitingPickup)) return Talk(out reason);
             else if (session.IsIntroductionPending) reason = "Верните Борису связь и ход, чтобы открыть приём";
             else if (Phase != ServiceWindowPhase.InRepair) reason = "Сначала примите и выполните заказ";
-            else if (!session.CanDeliverOrder(out reason)) { Speak(reason, 7f); return false; }
+            else if (!session.CanDeliverOrder(out reason)) { Speak(reason, 7f, true); return false; }
             if (reason.Length > 0) return false;
             displayedOrder = session.ActiveOrder;
             sequence = StartCoroutine(Dispatch());
@@ -335,7 +331,7 @@ namespace BORis
                 yield return Convey(outside, platform);
                 yield return MoveDoor(false);
                 Phase = ServiceWindowPhase.InRepair;
-                Speak(reason, 10f);
+                Speak(reason, 10f, true);
             }
             sequence = null;
         }
@@ -421,9 +417,9 @@ namespace BORis
             shutter.localPosition = shutterClosed + Vector3.up * (amount * doorTravel);
         }
 
-        void Speak(string line, float duration)
+        void Speak(string line, float duration, bool service = false)
         {
-            speechLabel.text = $"<b>{displayedOrder?.ClientName}</b>\n{line}";
+            SpeechText = (service ? "C-07" : displayedOrder?.ClientName) + " · " + line;
             speechUntil = Time.unscaledTime + duration;
         }
 
@@ -509,13 +505,6 @@ namespace BORis
             indicator.SetPropertyBlock(lightProperties);
         }
 
-        static Bounds BodyBounds(RobotRepair robot)
-        {
-            Bounds bounds = robot.InspectionPivot.GetComponentInChildren<Renderer>().bounds;
-            foreach (Renderer renderer in robot.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(renderer.bounds);
-            return bounds;
-        }
-
         static AudioClip MakeSound(bool loop)
         {
             const int rate = 16000;
@@ -553,7 +542,7 @@ namespace BORis
                     workbench.PositionRobot(platform);
             }
             if (shutter != null) SetDoor(0f);
-            if (speech != null) speech.gameObject.SetActive(false);
+            speechUntil = 0;
             if (session != null && session.ActiveOrder != null)
                 Phase = ServiceWindowPhase.InRepair;
             else if (Phase == ServiceWindowPhase.Arriving && Robot != null)

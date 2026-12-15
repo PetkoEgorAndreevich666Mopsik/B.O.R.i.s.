@@ -115,12 +115,6 @@ public static class ServiceWindowSetup
         var button = Box(root.transform, "SendRobotButton", new Vector3(1.4f, .94f, .48f), new Vector3(.5f, .19f, .12f), orange, true);
         Label(root.transform, "SendRobotLabel", new Vector3(1.4f, 1.105f, .48f), new Vector2(450, 75), "ОТПРАВИТЬ", 27, .0017f);
 
-        Canvas speech = Panel(root.transform, "RobotSpeech", new Vector3(0, 2.4f, 1f), new Vector2(650, 185), .0018f);
-        var speechText = Text(speech.transform, "RobotSpeechText", Vector2.zero, new Vector2(610, 155), "", 24, Color.white);
-        speechText.alignment = TextAnchor.MiddleLeft;
-        speechText.resizeTextForBestFit = true;
-        speechText.resizeTextMinSize = 20;
-        speechText.resizeTextMaxSize = 24;
         AudioSource motor = Audio(root, true), signal = Audio(root, false);
 
         var windowHint = PlacementHint(root.transform, "WindowPlacementHint", new Vector3(0, 1.005f, .82f), new Vector2(1.58f, .88f), cyan);
@@ -130,7 +124,6 @@ public static class ServiceWindowSetup
         Set(serializedWindow, "shutter", shutter); Set(serializedWindow, "outside", outside); Set(serializedWindow, "platform", platform);
         Set(serializedWindow, "sendButton", button.GetComponent<Collider>());
         Set(serializedWindow, "stateLabel", state); Set(serializedWindow, "contractLabel", contract);
-        Set(serializedWindow, "speech", speech); Set(serializedWindow, "speechLabel", speechText);
         Set(serializedWindow, "indicator", lamp.GetComponent<Renderer>()); Set(serializedWindow, "motor", motor); Set(serializedWindow, "signal", signal);
         SetArray(serializedWindow, "beltSlats", slats); SetArray(serializedWindow, "rollers", rollers);
         serializedWindow.ApplyModifiedProperties();

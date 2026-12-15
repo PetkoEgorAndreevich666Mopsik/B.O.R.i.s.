@@ -14,6 +14,13 @@ namespace BORis
         Transform slidingGlimpseLeft, slidingGlimpseRight, doorLever;
         WorkshopDoor swingDoor;
 
+        // The grille, rub rail and its bolt heads travel with the steel leaf.
+        // All of them fit inside the slot, from z = .862 to .991 in the cabin.
+        const float GateTrack = .962f;
+        const float GateJamb = .788f;
+        static Vector3 GatePosition(int side, float travel) =>
+            new(side * Mathf.Lerp(.466f, 1.334f, travel), 1.17f, GateTrack);
+
         void PrepareInterior()
         {
             swingDoor = session.Opening.EntryDoor;
@@ -23,6 +30,12 @@ namespace BORis
             {
                 if (child.TryGetComponent<Renderer>(out var old)) old.enabled = false;
                 if (child.TryGetComponent<Light>(out var pool)) pool.enabled = false;
+                if (child.name == "Lift jamb" && child.TryGetComponent<BoxCollider>(out var jamb))
+                {
+                    // Keep the eye clear of the return when hugging the jamb.
+                    float width = 2 * (Mathf.Abs(child.localPosition.x) - GateJamb);
+                    jamb.size = new(width / child.localScale.x, jamb.size.y, .338f / child.localScale.z);
+                }
             }
             foreach (var old in portal.GetComponentsInChildren<MeshRenderer>()) old.enabled = false;
             portal.parent.Find("Stencil workshop").gameObject.SetActive(false);
@@ -86,9 +99,11 @@ namespace BORis
             m.Panel(0, 1.42f, -1.34f, 2.66f, 2.91f, .072f, Cream);
             m.Panel(0, .55f, -1.293f, 2.66f, 1.1f, .033f, Lacquer);
             m.Panel(0, 2.853f, -.22f, 2.65f, .08f, 2.23f, Iron);
-            m.Panel(0, 2.608f, .887f, 2.65f, .54f, .15f, Lacquer);
+            m.Panel(0, 2.608f, .795f, 2.65f, .54f, .068f, Lacquer);
             m.Panel(0, 2.266f, .779f, 1.94f, .168f, .107f, Jade, .05f);
             m.Panel(0, 2.173f, .801f, 1.71f, .065f, .044f, Iron, .012f);
+            m.Panel(0, 2.444f, .919f, 3.72f, .038f, .227f, Iron);
+            m.Panel(0, 2.284f, 1.047f, 1.94f, .302f, .071f, Jade, .036f);
             m.Panel(0, .001f, -.24f, 2.69f, .016f, 2.23f, Rubber);
             for (int x = -3; x < 3; x++)
             for (int z = -3; z < 2; z++)
@@ -118,11 +133,7 @@ namespace BORis
                     m.Tube(new(side * 1.186f, 1.031f, z - .034f), new(side * 1.186f, 1.031f, z + .034f), .062f, Iron);
                 }
                 m.Tube(new(side * 1.186f, 1.031f, -1.29f), new(side * 1.186f, 1.031f, .813f), .046f, Brass, 16);
-                m.Panel(side * 1.094f, 1.396f, .919f, .453f, 2.82f, .213f, Lacquer);
-                m.Panel(side * .89f, 1.127f, .837f, .132f, 2.254f, .188f, Jade);
-                m.Panel(side * .81f, 1.099f, .817f, .045f, 2.198f, .048f, Iron);
-                m.Panel(side * .799f, 2.162f, .81f, .165f, .106f, .063f, Jade, 0,
-                    Quaternion.Euler(0, 0, -45 * side));
+                GatePocket(m, side);
                 m.Stud(.879f * side, 2.26f, .718f, .039f, Bronze);
                 var ceiling = Quaternion.Euler(90, 0, 0);
                 m.Panel(side * .962f, 2.765f, -.174f, .308f, 1.751f, .118f, Iron, .129f, ceiling);
@@ -166,12 +177,30 @@ namespace BORis
             pin.Bake(this, needle);
         }
 
+        static void GatePocket(Mould m, int side)
+        {
+            // Separate faces toward the car and the landing, with a closed
+            // end beyond the outermost edge of the fully retracted leaf.
+            m.Panel(side * 1.337f, 1.4f, .816f, 1.06f, 2.82f, .042f, Lacquer);
+            m.Panel(side * 1.337f, 1.4f, 1.039f, 1.06f, 2.82f, .048f, Lacquer);
+            m.Panel(side * 1.848f, 1.214f, .924f, .045f, 2.43f, .231f, Iron);
+            m.Panel(side * 1.337f, .007f, .924f, 1.06f, .022f, .227f, Iron);
+            m.Panel(side * .89f, 1.127f, .789f, .132f, 2.254f, .092f, Jade);
+            m.Panel(side * .89f, 1.127f, 1.052f, .132f, 2.254f, .091f, Jade);
+            m.Panel(side * .799f, 2.162f, .81f, .165f, .106f, .063f, Jade, 0,
+                Quaternion.Euler(0, 0, -45 * side));
+            m.Panel(side * (GateJamb + .022f), 1.099f, .817f, .044f, 2.198f, .048f, Iron);
+            m.Panel(side * (GateJamb + .022f), 1.099f, 1.037f, .044f, 2.198f, .063f, Iron);
+            // A recessed brush seal blocks a view down the track from the sill.
+            m.Panel(side * .841f, 1.215f, .921f, .025f, 2.43f, .214f, Dark);
+        }
+
         Transform Gate(Transform leaf, int side)
         {
             var m = new Mould();
             float x = -.054f * side;
-            m.Panel(0, 0, 0, .931f, 2.43f, .045f, Iron);
-            m.Panel(0, 0, -.018f, .922f, 2.43f, .037f, Cream, .013f);
+            m.Panel(0, 0, 0, .931f, 2.38f, .045f, Iron);
+            m.Panel(0, 0, -.004f, .922f, 2.377f, .065f, Cream, .013f);
             m.Panel(x, -.483f, -.059f, .641f, .12f, .053f, Iron, .024f);
             m.Panel(x, .346f, -.038f, .224f, .782f, .014f, Alloy, .097f);
             m.Panel(x, .346f, -.046f, .197f, .754f, .005f, Dark, .085f);
@@ -236,7 +265,7 @@ namespace BORis
                     }
                 }
             }
-            m.Panel(0, 2.64f, -4.84f, 2.631f, .453f, .24f, Iron);
+            m.Panel(0, 2.654f, -4.84f, 2.631f, .424f, .24f, Iron);
             m.Panel(0, 2.778f, -1.577f, 2.52f, .151f, .135f, Iron);
             m.Panel(0, 2.778f, -3.505f, 2.52f, .151f, .135f, Iron);
 

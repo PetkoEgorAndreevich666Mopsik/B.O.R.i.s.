@@ -13,6 +13,7 @@ namespace BORis
         float targetSince, lastWidth, lastScale;
         bool visible;
         string previousText;
+        DialogueCaption dialogue;
 
         void Awake()
         {
@@ -27,6 +28,7 @@ namespace BORis
             float amount = -1f, bool immediate = false, bool bottom = false, bool atBench = false)
         {
             if (string.IsNullOrEmpty(message)) { Hide(); return; }
+            if (dialogue != null) dialogue.gameObject.SetActive(false);
             if (target != nextTarget)
             {
                 target = nextTarget;
@@ -60,8 +62,21 @@ namespace BORis
             visible = immediate || target == null || Time.unscaledTime - targetSince >= .12f;
         }
 
+        public void PresentSpeech(string message)
+        {
+            if (string.IsNullOrEmpty(message)) { Hide(); return; }
+            if (dialogue == null) dialogue = DialogueCaption.Create(canvas);
+            if (!dialogue.gameObject.activeSelf)
+            {
+                Hide();
+                group.alpha = 0;
+            }
+            dialogue.Present(message);
+        }
+
         public void Hide()
         {
+            if (dialogue != null) dialogue.gameObject.SetActive(false);
             visible = false;
             target = null;
             targetSince = 0;

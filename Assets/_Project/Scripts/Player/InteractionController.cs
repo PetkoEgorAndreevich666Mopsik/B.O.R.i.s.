@@ -153,7 +153,7 @@ namespace BORis
 
         void ShowReceipt(OrderDefinition order, int amount)
         {
-            card ??= new IntakeCard(hint);
+            card ??= new IntakeCard(hint, repairHUD);
             StartCoroutine(card.ShowReceipt(order, amount));
         }
 
@@ -315,7 +315,7 @@ namespace BORis
                 if (arrival != null && arrival.Progress.caseCarried && (pointedSendButton || pointedRobot != null))
                 {
                     if (interact.WasPressedThisFrame()) arrival.RemindStand();
-                    if (repairHUD != null) repairHUD.ShowRoom(this, "Обе руки заняты");
+                    if (repairHUD != null) repairHUD.ShowRoom(this, arrival.SpokenNotice, arrival.SpokenNotice.Length > 0);
                     return;
                 }
                 CanInteract = !carrying && !carryingParcel && (pointedDoor != null || pointedVentilationSwitch != null
@@ -335,7 +335,7 @@ namespace BORis
                         if (window.Talk(out string reason))
                         {
                             if (repairHUD != null) repairHUD.ShowShop("");
-                            card ??= new IntakeCard(hint);
+                            card ??= new IntakeCard(hint, repairHUD);
                             card.Open(window);
                             SetCursor(true);
                         }
@@ -486,7 +486,7 @@ namespace BORis
                 if (session != null && session.IsBorisWalking && repairHUD != null)
                     repairHUD.ShowShop(session.ActiveRobot.Walk.WaitingForPlayer
                         ? "Освободите проход Борису · отойдите в сторону"
-                        : IsAtWorkbench && RepairHUD.ShowControlHints ? "Проверка хода · ПКМ — обзор · Esc — встать" : "Борис идёт открывать приём", bottom: true);
+                        : "", bottom: true);
                 else if (IsAtWorkbench && repairHUD != null) repairHUD.Show(this);
                 else
                 {
@@ -503,11 +503,16 @@ namespace BORis
                         : pointedSendButton && !string.IsNullOrEmpty(Feedback) ? Feedback
                         : carryPrompt.Length > 0 ? carryPrompt : openingPrompt.Length > 0 ? (RepairHUD.ShowControlHints ? "ЛКМ · " : "") + openingPrompt
                         : session != null && session.IntroductionCheckpointPending ? session.SaveStatus : Feedback;
-                    bool companionSpeaking = session != null && session.Companion != null && session.Companion.BorisSubtitle.Length > 0
-                        && !IsAtOrderDesk && !IsAtEquipmentShop && carryPrompt.Length == 0;
-                    if (companionSpeaking) message = session.Companion.BorisSubtitle;
-                    if (repairHUD != null && !IsAtOrderDesk && !IsAtEquipmentShop) repairHUD.ShowRoom(this, message, companionSpeaking);
-                    else if (repairHUD != null) repairHUD.ShowShop(message, companionSpeaking);
+                    string line = "";
+                    if (!IsAtOrderDesk && !IsAtEquipmentShop && carryPrompt.Length == 0 && session != null)
+                    {
+                        if (session.Companion != null) line = session.Companion.BorisSubtitle;
+                        if (line.Length == 0 && arrival != null) line = arrival.SpokenNotice;
+                        if (line.Length == 0 && session.Window != null) line = session.Window.CurrentSpeech;
+                    }
+                    if (line.Length > 0) message = line;
+                    if (repairHUD != null && !IsAtOrderDesk && !IsAtEquipmentShop) repairHUD.ShowRoom(this, message, line.Length > 0);
+                    else if (repairHUD != null) repairHUD.ShowShop(message);
                     else hint.text = message;
                 }
             }
@@ -655,8 +660,8 @@ namespace BORis
             if (PointedMount != null && !BrushSelected)
             {
                 SelectTool(null);
-                if (!robot.HasSpoken || !robot.CanTalk)
-                    LimbNotice(robot.HasSpoken ? "Дождитесь ответа Бориса" : "Сначала проверьте руку и поговорите с Борисом");
+                if (!robot.CanAttachLimb)
+                    LimbNotice("Сначала проверьте руку и поговорите с Борисом");
                 else if (PointedMount.IsPickup(hit.collider))
                 {
                     HeldLimb = PointedMount;
@@ -782,7 +787,7 @@ namespace BORis
                 bool first = robot.SeatedLimbs == 0;
                 HeldLimb.Seat();
                 WorkshopAudio.Play(WorkshopSound.PartInstall, .3f, HeldLimb.Seam.position);
-                if (first) LimbNotice(robot.SeatedLimbs == 1
+                if (first && robot.CanTalk) LimbNotice(robot.SeatedLimbs == 1
                     ? "Борис · Вот теперь смогу пожать тебе руку."
                     : "Борис · Помню, как мы бегали к последнему парому.");
             }

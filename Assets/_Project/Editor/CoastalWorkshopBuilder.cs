@@ -162,6 +162,10 @@ public sealed partial class CoastalWorkshopBuilder
         var pendant=tower.Find("InteriorFinish/Suspended bench luminaire");
         pendant.SetParent(room);
         pendant.position+=benchShift;
+        var fixture=pendant.Find("TaskPendant");
+        fixture.position+=Vector3.up*.18f;
+        // Mounting plate centres in the TaskPendant mesh, up to the 4 m ceiling.
+        float suspension=4f-(fixture.position.y+.387f);
         Remove(tower,"WorkshopTower","LivingNook","InteriorFinish","Balcony");
         Remove(opening,"City from workshop windows");
         var shell=tower.Find("Shell");
@@ -192,7 +196,7 @@ public sealed partial class CoastalWorkshopBuilder
         for(int i=0;i<2;i++)
         {
             Box(room,"Overhead conduit",new(6.14f+i*.21f,3.74f,-1.8f),new(.095f,.095f,RoomDepth),i==0?brass:enamel);
-            Box(room,"Suspension",new(.16f+i*1.11f,3.5f,-2.061f),new(.018f,1f,.018f),steel);
+            Box(room,"Suspension",new(fixture.position.x+(i==0?-.58f:.58f),4f-suspension/2,fixture.position.z),new(.018f,suspension,.018f),steel);
         }
         Box(room,"Skirting",new(East-.08f,.17f,-1.74f),new(.156f,.34f,RoomDepth-.12f),enamel);
         var storage=tower.Find("Storage");
@@ -202,7 +206,7 @@ public sealed partial class CoastalWorkshopBuilder
         var diffuser=storage.Find("Under-shelf fixture/Shelf diffuser");
         var strips=Group("Task lights",room);
         diffuser.SetParent(strips);
-        Box(strips,"Work light",new(.715f,2.629f,-2.06f),new(1.48f,.017f,.26f),glow);
+        Box(strips,"Work light",fixture.position-Vector3.up*.01f,new(1.48f,.017f,.26f),glow);
         Set(session.Opening,"benchLight.fixtureGlow",p=>p.objectReferenceValue=strips.gameObject);
         var mainStrips=Group("Ceiling diffusers",room);
         Set(session.Opening,"mainLight.fixtureGlow",p=>p.objectReferenceValue=mainStrips.gameObject);
@@ -241,6 +245,11 @@ public sealed partial class CoastalWorkshopBuilder
         }
         var bench=GameObject.Find("Workbench").transform;
         bench.position+=benchShift;
+        var task=bench.Find("TaskLight").GetComponent<Light>();
+        task.transform.position=fixture.position+Vector3.up*.076f;
+        task.intensity=2f;
+        PrefabUtility.RecordPrefabInstancePropertyModifications(task.transform);
+        PrefabUtility.RecordPrefabInstancePropertyModifications(task);
         FitToolDrawers(bench);
         // The orbit camera rises through the lamp and roof at steep work angles.
         Set(bench.GetComponent<Workbench>(),"inspectionOccluders",p=>{

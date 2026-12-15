@@ -20,7 +20,10 @@ namespace BORis
             lift.Play();
         }
         bool handling;
-        float RideSeconds, DoorSlide, stopTime, buzzAt;
+        float RideSeconds, DoorSlide, stopTime, buzzAt, buzzStart = -1;
+        AudioSource buzzer;
+        static readonly Vector3 RestingCase = new(0, .79f, 0);
+        static readonly Vector3 RestingTablet = new(-.09f, .157f, 0);
         bool Riding => !state.caseCarried && !state.casePlaced;
         bool Packed => state.photoTaken && state.leaseTaken && state.keyTaken;
         Transform Suitcase => caseHandle.transform;
@@ -54,11 +57,7 @@ namespace BORis
                 state.photoTaken = state.leaseTaken = state.keyTaken = true;
             if (state.casePlaced) state.unlocked = true;
             ApplyPockets();
-            if (state.casePlaced)
-            {
-                PutOnStand();
-                if (state.buzzPending) buzzAt = Time.time + 1;
-            }
+            if (state.casePlaced) PutOnStand();
             else if (state.caseCarried) HoldByHandle();
             else if (!InPrelude) player.FaceObject(lid.position - trolley.forward * .2f);
             foreach (var panel in new[] { leftDoor, rightDoor })
@@ -72,9 +71,9 @@ namespace BORis
         void SetGates(float fraction)
         {
             DoorSlide = fraction;
-            float x = Mathf.Lerp(.466f, 1.43f, DoorSlide);
-            leftDoor.localPosition = new(-x, 1.17f, .88f);
-            rightDoor.localPosition = new(x, 1.17f, .88f);
+            leftDoor.localPosition = GatePosition(-1, fraction);
+            rightDoor.localPosition = GatePosition(1, fraction);
+            // The leading edges clear the seals before the last frame of travel.
             leftDoor.gameObject.SetActive(fraction < 1);
             rightDoor.gameObject.SetActive(fraction < 1);
         }
@@ -106,20 +105,39 @@ namespace BORis
                     if (slow >= 1 && lift.isPlaying) lift.Stop();
                 }
             }
-            if (buzzAt > 0 && Time.time >= buzzAt)
+            if (buzzer == null || state.tabletTaken) return;
+            if (interaction.IsAtWorkbench || session.IsBorisWalking || interaction.ReadingCard)
             {
-                float t = Time.time - buzzAt;
-                if (state.buzzPending)
-                {
-                    state.buzzPending = false;
-                    WorkshopAudio.Play(WorkshopSound.TabletBuzz, .28f, state.tabletTaken ? null : Suitcase.position);
-                    Save();
-                }
-                float vibration = state.tabletTaken ? 0 : .0017f * Mathf.Sin(157 * t) * BuzzEnvelope(t);
-                lid.localPosition = new(vibration * (1 - opening), .143f, .208f);
-                tablet.localPosition = new(-.09f + vibration * opening, .157f, 0);
-                if (t >= .74f) buzzAt = 0;
+                // A player may go straight to the manual release and leave the tablet behind.
+                if (buzzStart >= 0) StopBuzz();
+                buzzAt = Time.time + 2f;
+                return;
             }
+            if (Time.time >= buzzAt)
+            {
+                state.buzzPending = false;
+                buzzStart = Time.time;
+                buzzAt = buzzStart + 4.8f;
+                buzzer.Play();
+            }
+            if (buzzStart < 0) return;
+            float t = Time.time - buzzStart;
+            // Two taps, aligned with the motor envelope in build_arrival.py.
+            float wave = BuzzEnvelope(t) * Mathf.Sin(t * 74f);
+            float shake = (1 - opening) * wave;
+            Suitcase.localPosition = RestingCase + new Vector3(.0048f * shake, Mathf.Abs(shake) * .0016f, 0);
+            Suitcase.localRotation = Quaternion.Euler(0, .48f * shake, .23f * shake);
+            tablet.localPosition = RestingTablet + Vector3.right * (.004f * opening * wave);
+            if (t >= .74f) buzzStart = -1;
+        }
+
+        void StopBuzz()
+        {
+            state.buzzPending = false;
+            if (buzzer != null) buzzer.Stop();
+            buzzStart = -1;
+            Suitcase.SetLocalPositionAndRotation(RestingCase, Quaternion.identity);
+            tablet.localPosition = RestingTablet;
         }
 
         void HoldByHandle()
@@ -132,13 +150,24 @@ namespace BORis
         void PutOnStand()
         {
             Suitcase.SetParent(stand, false);
-            Suitcase.localPosition = new(0, .79f, 0);
-            Suitcase.localRotation = Quaternion.identity;
+            Suitcase.SetLocalPositionAndRotation(RestingCase, Quaternion.identity);
             caseHandle.enabled = true;
             placement.enabled = false;
             state.caseCarried = false;
             state.casePlaced = true;
             standLabel.text = "ПЛАНШЕТ    /    C-07";
+            // Resume even a pre-reminder save that has already played its one-shot buzz.
+            state.buzzPending = !state.tabletTaken;
+            if (!state.buzzPending) return;
+            buzzAt = Time.time + 1f;
+            buzzer = tablet.gameObject.AddComponent<AudioSource>();
+            buzzer.playOnAwake = false;
+            buzzer.clip = Resources.Load<AudioClip>("WorkshopSounds/TabletBuzz");
+            buzzer.spatialBlend = .9f;
+            buzzer.dopplerLevel = 0;
+            buzzer.minDistance = 1.5f;
+            buzzer.maxDistance = 12f;
+            buzzer.volume = .28f;
         }
 
         IEnumerator TakeCase()
@@ -157,11 +186,9 @@ namespace BORis
         IEnumerator SetDown()
         {
             handling = true;
-            yield return MoveProp(Suitcase, stand.TransformPoint(0, .79f, 0), stand.rotation, .52f, .18f);
+            yield return MoveProp(Suitcase, stand.TransformPoint(RestingCase), stand.rotation, .52f, .18f);
             PutOnStand();
             WorkshopAudio.Play(WorkshopSound.RobotPlace, .23f, Suitcase.position);
-            state.buzzPending = true;
-            buzzAt = Time.time + 1;
             Save();
             handling = false;
         }
@@ -182,15 +209,15 @@ namespace BORis
             yield return MoveProp(prop, centre, spin, .42f, .043f);
             curtain.gameObject.SetActive(true);
             curtain.color = Color.clear;
-            caption.alpha = 1;
-            subtitle.text = photo ? "Здесь мы ждали последний паром."
-                : key ? "C-07… Ключ всё тот же." : "Теперь у меня своя мастерская.";
+            if (photo) caption.Say("Здесь мы", "ждали", "последний паром.");
+            else if (key) caption.Say("C-07…", "Ключ", "всё тот же.", .52f);
+            else caption.Say("Теперь", "у меня", "своя мастерская.");
             for (float t = 0; ; t += Time.deltaTime)
             {
                 if (t >= .18f && (Mouse.current?.leftButton.wasPressedThisFrame == true ||
                     Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
                     Keyboard.current?.enterKey.wasPressedThisFrame == true)) break;
-                if (t > 2.6f && RepairHUD.ShowControlHints) subtitle.text = "ЛКМ   ·   Убрать в карман";
+                caption.Animate(t);
                 yield return null;
             }
             curtain.gameObject.SetActive(false);

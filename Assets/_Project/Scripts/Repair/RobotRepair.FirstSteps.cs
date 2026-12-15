@@ -92,7 +92,6 @@ namespace BORis
             reason = "";
             if (!IsIntroduction || Walk == null || !HasSpoken) reason = "Сначала поговорите с Борисом";
             else if (Leaving) reason = "Проверка хода уже началась";
-            else if (speaking != null) reason = "Дождитесь ответа Бориса";
             else if (!CheckAssembly(true, out reason)) return false;
             else if (NextMount != null) reason = NextMount.Label + (NextMount.Seated ? " · завершите шов" : " · опора пуста");
             return reason.Length == 0;
@@ -101,6 +100,7 @@ namespace BORis
         bool TryWalk(out string reason)
         {
             if (!CanWalk(out reason) || !Walk.TryStart(out reason)) return false;
+            EndBorisSpeech();
             LeaveTools();
             return true;
         }
@@ -139,7 +139,7 @@ namespace BORis
 
         IEnumerator GreetAtCounter()
         {
-            BorisSubtitle = "Первый заказ завершён · Приём открыт";
+            BorisSubtitle = "C-07 · Первый заказ завершён. Приём открыт.";
             yield return new WaitForSecondsRealtime(2.4f);
             if (Walk.UsedCurtains) yield return InviteMira();
             else yield return StayAtCounter();
@@ -152,7 +152,7 @@ namespace BORis
             var view = Camera.main;
             var rest = serviceHead.localRotation;
             WorkshopAudio.Play(WorkshopSound.BorisServo, .15f, serviceHead.position);
-            BorisSubtitle = "Борис: Мира? Она всё ещё работает на складе?";
+            BorisSubtitle = "Борис · Мира? Она всё ещё работает на складе?";
             for (float t = 0; t < 3f; t += Time.deltaTime)
             {
                 if (t < .85f)
@@ -160,7 +160,7 @@ namespace BORis
                 else if (view != null) FaceServiceVisitor(view.transform.position);
                 yield return null;
             }
-            BorisSubtitle = "Борис: Ну что, напарник… позовём первого клиента?";
+            BorisSubtitle = "Борис · Ну что, напарник… позовём первого клиента?";
             for (float t = 0; t < 4.4f; t += Time.deltaTime)
             {
                 if (t < 3.9f && view != null) FaceServiceVisitor(view.transform.position);
@@ -177,15 +177,15 @@ namespace BORis
             speech.volume = .64f;
             ambience = FindAnyObjectByType<WorkshopAmbience>();
             if (ambience != null) ambience.BorisSpeaking = true;
-            BorisSubtitle = "Борис: До окна дошёл. Можно останусь?";
+            BorisSubtitle = "Борис · До окна дошёл. Можно останусь?";
             speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisAtCounter");
             if (speech.clip != null) speech.Play();
             yield return new WaitForSecondsRealtime(2.85f);
-            BorisSubtitle = "Борис: Один у верстака, другой на приёме.";
+            BorisSubtitle = "Борис · Один у верстака, другой на приёме.";
             yield return new WaitForSecondsRealtime(3f);
-            BorisSubtitle = "Мастер: Оставайся.";
+            BorisSubtitle = "Мастер · Оставайся.";
             yield return new WaitForSecondsRealtime(1.6f);
-            BorisSubtitle = "Борис: Договорились. Позови, если нужно второе мнение.";
+            BorisSubtitle = "Борис · Договорились. Позови, если нужно второе мнение.";
             speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisStay");
             if (speech.clip != null) speech.Play();
             yield return new WaitForSecondsRealtime(4.4f);

@@ -541,6 +541,9 @@ public sealed class MainMenuFlowTests
         yield return null;
         InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
         Assert.That(interaction.ReadingCard, Is.False);
+        var accepted = Object.FindObjectsByType<Text>(FindObjectsInactive.Include)
+            .Single(t => t.name == "OrderName" && t.transform.parent.name == "AcceptedOrder");
+        Assert.That(accepted.gameObject.activeInHierarchy, Is.False);
         Assert.That(session.Transport.TryPickUp(out _), Is.False);
         yield return PressMouse();
         Assert.That(session.Window.SpeechText, Is.Empty);
@@ -557,6 +560,11 @@ public sealed class MainMenuFlowTests
         SaveFrame(player.View, ButtonNamed("CloseCard").GetComponentInChildren<Text>(), "stamped", true);
         Click(ButtonNamed("CloseCard"));
         yield return null;
+        Assert.That(accepted.gameObject.activeInHierarchy, Is.True);
+        Assert.That(accepted.text, Is.EqualTo(session.ActiveOrder.ClientName));
+        SaveFrame(player.View, accepted, "accepted-order-name", true);
+        yield return new WaitForSecondsRealtime(2.1f);
+        Assert.That(accepted.gameObject.activeInHierarchy, Is.False);
         LookAt(player, robotBody.bounds.center);
         InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 1 });
         yield return new WaitForSecondsRealtime(.45f);
@@ -766,6 +774,17 @@ public sealed class MainMenuFlowTests
     }
 #endif
 
+    internal static void AssertDialogue(Text hint, string spoken)
+    {
+        var caption = hint.canvas.rootCanvas.transform.Find("Dialogue");
+        Assert.That(caption != null && caption.gameObject.activeInHierarchy, Is.True, spoken);
+        var words = caption.GetComponentsInChildren<Text>();
+        var parts = spoken.Split(new[] { " · " }, 2, StringSplitOptions.None);
+        Assert.That(words[0].text.Replace(" ", ""), Is.EqualTo(parts[0].ToUpperInvariant().Replace(" ", "")));
+        Assert.That(string.Join(" ", words.Skip(1).Select(word => word.text)).Trim(), Is.EqualTo(parts[1]));
+        Assert.That(hint.GetComponentInParent<CanvasGroup>().alpha, Is.Zero, "Old hint panel under the dialogue");
+    }
+
     IEnumerator RepairThroughSpeech(WorkshopProgressStore store, bool coastal)
     {
         string instance = Object.FindAnyObjectByType<WorkshopSession>().ActiveOrderId;
@@ -863,7 +882,7 @@ public sealed class MainMenuFlowTests
         Capture("02-drive");
         yield return ClickAt(Plug());
         Assert.That(robot.PowerStatus, Is.EqualTo("Питание есть"));
-        Assert.That(player.GetComponent<RepairHUD>().CurrentGoal, Does.Contain(robot.PowerStatus));
+        Assert.That(player.GetComponentsInChildren<Text>().Any(t => t.text.Contains(robot.PowerStatus)), Is.False);
         Capture("02a-connection", true);
         Assert.That(robot.CanSolder(seam, session, out _), Is.False);
         IEnumerator Probe(ArmProbe expected, string frame)
@@ -910,12 +929,41 @@ public sealed class MainMenuFlowTests
         Capture("05-awake");
         yield return ClickAt(robot.TalkAnchor.position);
         yield return new WaitForSecondsRealtime(.4f);
-        Assert.That(robot.BorisSubtitle, Does.Contain("Мастер?.. Я долго спал?"), $"Head blocked by {input.PointedObject}");
-        Assert.That(label.text, Is.EqualTo(robot.BorisSubtitle));
+        Assert.That(robot.BorisSubtitle, Does.Contain("Связь восстановлена."), $"Head blocked by {input.PointedObject}");
+        AssertDialogue(label, robot.BorisSubtitle);
+        yield return new WaitForSecondsRealtime(.53f);
         Capture("06-talk", true);
-        Assert.That(robot.TalkAnchor.GetComponent<AudioSource>().isPlaying, Is.True);
+        var speech = robot.TalkAnchor.GetComponent<AudioSource>();
+        Assert.That(speech.isPlaying, Is.True);
+        Assert.That(speech.clip.name, Is.EqualTo("BorisFirstLine"));
         Assert.That(robot.TryTalk(), Is.False);
-        yield return new WaitUntil(() => robot.CanTalk, TimeSpan.FromSeconds(9), () => Assert.Fail("Speech never ended"));
+        // The greeting must not lock the tray, even if a leg is picked before the arm.
+        var leg = robot.GetComponentsInChildren<BorisMount>().First(m => m.Label == "Левая нога");
+        var slot = leg.Handle;
+        yield return Move(slot);
+        yield return Move(slot, true);
+        Assert.That(input.HeldLimb, Is.SameAs(leg), input.LimbFeedback);
+        yield return Move(slot);
+        Assert.That(input.HeldLimb, Is.Null);
+        Assert.That(leg.Handle, Is.EqualTo(slot));
+        yield return new WaitUntil(() => robot.BorisSubtitle.Contains("Мастер?.. Это вы?"),
+            TimeSpan.FromSeconds(4), () => Assert.Fail("Boris did not recognise the player"));
+        yield return null;
+        AssertDialogue(label, robot.BorisSubtitle);
+        yield return new WaitForSecondsRealtime(1.1f);
+        Assert.That(speech.clip.name, Is.EqualTo("BorisRecognition"));
+        Assert.That(speech.isPlaying, Is.True);
+        Capture("06b-recognition", true);
+        yield return new WaitUntil(() => robot.BorisSubtitle.Contains("Приделайте мне ноги, пожалуйста."),
+            TimeSpan.FromSeconds(4), () => Assert.Fail("Missing request for legs"));
+        yield return null;
+        AssertDialogue(label, robot.BorisSubtitle);
+        yield return new WaitForSecondsRealtime(1.1f);
+        Assert.That(speech.clip.name, Is.EqualTo("BorisLegs"));
+        Assert.That(speech.isPlaying, Is.True);
+        Capture("06c-legs", true);
+        yield return new WaitUntil(() => robot.CanTalk, TimeSpan.FromSeconds(5), () => Assert.Fail("Speech never ended"));
+        Assert.That(speech.isPlaying, Is.False);
         Assert.That(robot.BorisSubtitle, Is.Empty);
         Assert.That(session.IsRepairComplete, Is.False);
         yield return FinishBoris(coastal);
@@ -1008,10 +1056,10 @@ public sealed class MainMenuFlowTests
         Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.Silent));
         SaveFrame(player.View, hint, "reading", true);
         var hud = player.GetComponent<RepairHUD>();
-        Assert.That(hud.CurrentGoal, Does.Contain("рука не отвечает"));
+        Assert.That(player.GetComponentsInChildren<Text>().Any(t => t.text.Contains("рука не отвечает")), Is.False);
         yield return KeyPress(Key.Tab);
         Assert.That(hud.IsJournalOpen, Is.True);
-        Assert.That(hud.CurrentGoal, Is.EqualTo("Почему рука не отвечает?"));
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Рука не отвечает"));
         Assert.That(Label("JournalObservations").text, Does.Contain("рука не отвечает").And.Not.Contain("разрыв"));
         SaveFrame(player.View, hint, "journal", true);
         yield return Point(robot.Connector.transform.Find("Plug").position);
@@ -1028,9 +1076,12 @@ public sealed class MainMenuFlowTests
         Assert.That(hud.IsJournalOpen, Is.False);
         Assert.That(facts.gameObject.activeInHierarchy, Is.True);
         Assert.That(facts.text, Does.Contain("рука не отвечает").And.Not.Contain("разрыв"));
+        string[] prompts = { "Куда смотреть?", "Как проверить?", "Что сделать?" };
         for (int i = 1; i <= 3; i++)
         {
-            Click(ButtonNamed("DiagnosisHelpButton"));
+            var button = ButtonNamed("DiagnosisHelpButton");
+            Assert.That(button.GetComponentInChildren<Text>().text, Is.EqualTo(prompts[i - 1]));
+            Click(button);
             yield return null;
             yield return null;
             if (i < 3) Assert.That(facts.text, Does.Not.Contain("под приводом").IgnoreCase.And.Not.Contain("паяльник"));
@@ -1067,8 +1118,10 @@ public sealed class MainMenuFlowTests
         yield return PressMouse();
         yield return Point(robot.SolderJoint.PointOnSeam(.41f));
         Assert.That(robot.SolderJoint.IsRepaired, Is.True);
+        Assert.That(player.GetComponentsInChildren<Text>().Any(t => t.text.Contains("Контакт восстановлен")), Is.False);
+        SaveFrame(player.View, hint, "repaired-before-h", true);
         yield return KeyPress(Key.H);
-        Assert.That(facts.text, Does.Not.Contain("паяльник"));
+        Assert.That(facts.text, Does.Contain("Контакт восстановлен").And.Not.Contain("паяльник"));
         SaveFrame(player.View, hint, "repaired", true);
     }
 
@@ -1171,6 +1224,13 @@ public sealed class MainMenuFlowTests
             yield return Move(mount.Seam.position, toggle);
             yield return Move(mount.Point(.01f));
             Assert.That(mount.Seated, Is.True, input.LimbFeedback);
+            if (i == 0)
+            {
+                Assert.That(input.LimbFeedback, Does.StartWith("Борис · "));
+                yield return new WaitForSecondsRealtime(1.05f);
+                AssertDialogue(label, input.LimbFeedback);
+                Capture("07b-limb");
+            }
             Assert.That(robot.RunTest(out string reason), Is.False);
             Assert.That(reason, Does.Contain(mount.Label));
             Assert.That(robot.CanTurn(robot.Cover.Screws[0], out _), Is.False);
@@ -1394,8 +1454,8 @@ public sealed class MainMenuFlowTests
         Assert.That(boris.BorisSubtitle, Does.Contain("Борис"));
         var hint = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
         yield return new WaitForSecondsRealtime(.24f);
-        Assert.That(hint.text, Is.EqualTo(boris.BorisSubtitle));
-        Assert.That(hint.GetComponentInParent<CanvasGroup>().alpha, Is.EqualTo(1f));
+        AssertDialogue(hint, boris.BorisSubtitle);
+        yield return new WaitForSecondsRealtime(.84f);
         SaveFrame(player.View, hint, "counter-talk", true);
         Assert.That(session.ActiveOrder, Is.Null);
         Assert.That(session.Window.CanCallVisitor, Is.True);
