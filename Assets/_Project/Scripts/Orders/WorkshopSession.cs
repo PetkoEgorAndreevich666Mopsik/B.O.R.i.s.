@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 namespace BORis
 {
@@ -41,6 +41,7 @@ namespace BORis
                     if (transport != null && transport.IsAtDelivery) return IsRepairComplete
                         ? "Лента готова к отправке" : "Обслуживание ещё не закончено";
                     if (IsRepairComplete) return "Заказ готов к выдаче";
+                    if (workbench.HasRobot && BobState != null) return BobGoal();
                     if (workbench.HasRobot) return RepairChecklistView.GoalFor(ActiveRobot, ActiveOrder,
                         !ActiveOrder.RequiresCleaning || ActiveRobot.CheckCleaning(out _));
                     return "Заказ принят · верстак свободен";
@@ -78,8 +79,10 @@ namespace BORis
         RobotRepair visitorRobot;
 
         string announcedRepair;
-        public bool IsRepairComplete => !IsIntroductionPending && ActiveRobot != null && ActiveRobot.TestResult == RobotTestResult.Passed
-            && (!ActiveOrder.RequiresCleaning || ActiveRobot.CheckCleaning(out _));
+        public bool IsRepairComplete => !IsIntroductionPending && ActiveRobot != null && (BobState != null
+            ? BobState.Finished && (!BobState.Replacement || SpareDriveOnBench) && !ParcelPending
+            : ActiveRobot.TestResult == RobotTestResult.Passed
+                && (!ActiveOrder.RequiresCleaning || ActiveRobot.CheckCleaning(out _)));
 
         void Update()
         {
@@ -195,6 +198,7 @@ namespace BORis
                 ActiveOrderId = data?.activeInstance;
                 ActiveOrderReward = data != null ? data.activeReward : 0;
                 RestoreSupply(data);
+                RestoreBob();
                 if (introductionKit != null) introductionKit.SetActive(UsesIntroductionProfile);
                 if (UsesIntroductionProfile) BorisRamp.Prepare(introductionKit.transform);
                 if (restoredOrder != null)
@@ -276,7 +280,7 @@ namespace BORis
             introductionCleanZones = savedCleanZones, introductionRepair = savedRepair,
             coast = this.coast, arrival = Arrival != null ? Arrival.Progress : default,
             visitorCalled = visitorCalled, completedOrderIds = CompletedOrderIds,
-            customer = savedCustomer, spareDrive = spareDrive, paymentDue = PaymentDue, parcelAtWindow = ParcelAtWindow,
+            customer = savedCustomer, spareDrive = spareDrive, paymentDue = DrivePaymentDue, parcelAtWindow = ParcelAtWindow,
             miraServiced = MiraServiced, miraStickerKept = MiraStickerKept, partsCost = PartsCost, equipmentCost = EquipmentCost
         };
 
@@ -418,6 +422,7 @@ namespace BORis
                 return false;
             }
             ActiveOrder = offeredOrder;
+            RestoreBob();
             if (!prepared) PrepareCustomer(ActiveRobot, ActiveOrder);
             visitorCalled = false;
             EquipmentOfferPending = false;
@@ -538,17 +543,21 @@ namespace BORis
             else if (IsIntroductionPending) reason = "Верните Борису связь и ход, чтобы открыть приём";
             else if (!IsProgressReady) reason = SaveStatus;
             else if (serviceWindow != null && serviceWindow.HasParcel) reason = serviceWindow.ParcelStatus;
-            else if (RequiresSpareDrive && (!SpareDriveOnBench || robot == null || robot.InstalledDrive == null
-                || robot.InstalledDrive.WasInitiallyInstalled)) reason = "Установите исправный привод ПР-2";
+            else if (BobState != null && ParcelPending) reason = "Сначала заберите коробку с ленты";
+            else if (BobState != null && !IsRepairComplete) reason = BobGoal();
             else if (!isActiveAndEnabled || workbench == null || !workbench.isActiveAndEnabled || robot == null || !robot.isActiveAndEnabled)
                 reason = "Робот недоступен для выдачи";
             else if (workbench.IsOccupied) reason = "Сначала выйдите из режима верстака и вернитесь к окну";
-            else if (!robot.CanRunTest(out reason)) return false;
-            else if (!robot.IsFunctional) reason = "Неисправность не устранена: проверьте привод и контакты";
-            else if (robot.TestResult != RobotTestResult.Passed) reason = robot.IsMira
-                ? "Осмотрите чистое плечо Миры" : "Соберите робота и завершите успешный тест руки";
-            else if (ActiveOrder.RequiresCleaning && !robot.CheckCleaning(out reason)) return false;
-            else if (transport != null && (!transport.IsAtDelivery || transport.IsCarrying)) reason = "Отнесите робота в зону выдачи на ленте окна";
+            else if (BobState == null)
+            {
+                if (!robot.CanRunTest(out reason)) return false;
+                if (!robot.IsFunctional) reason = "Неисправность не устранена: проверьте привод и контакты";
+                else if (robot.TestResult != RobotTestResult.Passed) reason = robot.IsMira
+                    ? "Осмотрите чистое плечо Миры" : "Соберите робота и завершите успешный тест руки";
+                else if (ActiveOrder.RequiresCleaning && !robot.CheckCleaning(out reason)) return false;
+            }
+            if (reason.Length == 0 && transport != null && (!transport.IsAtDelivery || transport.IsCarrying))
+                reason = "Отнесите робота в зону выдачи на ленте окна";
             return reason.Length == 0;
         }
 
@@ -572,7 +581,8 @@ namespace BORis
             snapshot.partsCost += PaymentDue;
             snapshot.paymentDue = 0;
             snapshot.customer = default;
-            if (RequiresSpareDrive) snapshot.spareDrive = SpareDriveLocation.None;
+            if (BobState != null && SpareDriveOnBench)
+                snapshot.spareDrive = BobState.Replacement ? SpareDriveLocation.None : SpareDriveLocation.Drawer;
             if (ActiveRobot.IsMira)
             {
                 snapshot.miraServiced = true;
@@ -602,6 +612,7 @@ namespace BORis
             ActiveOrder = null;
             ActiveOrderId = null;
             ActiveOrderReward = 0;
+            RestoreBob();
             nextOrder = followingOrder;
             WorkshopAudio.Play(WorkshopSound.Payment, .55f);
             return true;

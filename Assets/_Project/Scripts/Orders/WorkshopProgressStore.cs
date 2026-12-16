@@ -77,10 +77,12 @@ namespace BORis
         public bool coverParked, stickerLifted;
         public int cleanZones;
         public IntroductionRepair assembly;
+        public string bob;
 
         internal bool Matches(CustomerRepair other) =>
             location == other.location && coverParked == other.coverParked && stickerLifted == other.stickerLifted
-            && cleanZones == other.cleanZones && assembly.Matches(other.assembly);
+            && cleanZones == other.cleanZones && assembly.Matches(other.assembly)
+            && (bob ?? "") == (other.bob ?? "");
 
         internal bool IsValid(string order) => location == CustomerLocation.Reception ? Matches(default)
             : location is CustomerLocation.Workbench or CustomerLocation.Return
@@ -116,14 +118,25 @@ namespace BORis
         // Missing fields in older v1/v2 files mean no shipment, no credit and a fresh robot on the belt.
         public CustomerRepair customer;
         public SpareDriveLocation spareDrive;
+        // Only deferred shipping stock goes here. The fitted gear is tracked once in customer.bob.
         public int paymentDue;
         public bool parcelAtWindow, miraServiced, miraStickerKept;
         public long partsCost, equipmentCost;
 
+        bool ValidBob()
+        {
+            if (string.IsNullOrEmpty(customer.bob)) return true; // Legacy repair or another customer.
+            if (version != 2 || activeOrder != "B-001" || customer.coverParked || customer.cleanZones != 0
+                || !customer.assembly.Matches(default) || !BobBenchState.TryRestore(customer.bob, false, out var bob))
+                return false;
+            return (!bob.Replacement || spareDrive == SpareDriveLocation.Bench)
+                && (!bob.GearUsed || activeReward - paymentDue >= WorkshopSession.BobGearPrice);
+        }
+
         public bool IsValid => (version == 1 || version == 2) && balance >= 0 && completedOrders >= 0 && activeReward >= 0
             && !(hasSolderingStation && solderingStationOrdered)
             && (!visitorCalled || version == 2 && string.IsNullOrEmpty(activeOrder))
-            && customer.IsValid(activeOrder)
+            && customer.IsValid(activeOrder) && ValidBob()
             && spareDrive >= SpareDriveLocation.None && spareDrive <= SpareDriveLocation.Bench
             && (spareDrive == SpareDriveLocation.None || version == 2)
             && (spareDrive != SpareDriveLocation.Ordered || !solderingStationOrdered)
@@ -163,7 +176,20 @@ namespace BORis
         public static string DefaultPath => Environment.GetEnvironmentVariable("BORIS_SAVE_PATH")
             ?? Path.Combine(Application.persistentDataPath, "workshop.json");
         public static string IntroductionPath => Path.ChangeExtension(DefaultPath, "intro.json");
-        public static string CoastalPath => Path.ChangeExtension(DefaultPath, "coastal.json");
+        public static string CoastalPath
+        {
+            get
+            {
+                string path = Path.ChangeExtension(DefaultPath, "coastal.json");
+#if UNITY_EDITOR
+                if (Application.isPlaying) return UnityEditor.SessionState.GetString(TrialPathKey, path);
+#endif
+                return path;
+            }
+        }
+#if UNITY_EDITOR
+        public const string TrialPathKey = "BORis.Workshop.TrialProfile";
+#endif
 
         WorkshopProgress Read(string path)
         {

@@ -4,6 +4,42 @@ namespace BORis
 {
     public sealed partial class WorkshopSession
     {
+        public const int BobGearPrice = 10;
+        public BobBenchState BobState { get; private set; }
+        string bobRepair;
+
+        void RestoreBob()
+        {
+            bobRepair = RequiresSpareDrive ? savedCustomer.bob : null;
+            BobState = !RequiresSpareDrive ? null : string.IsNullOrEmpty(bobRepair)
+                ? BobBenchState.FromLegacy(savedCustomer) : BobBenchState.Restore(bobRepair, false);
+        }
+
+        // Serialize on discrete actions only. Keep the pending string across an I/O failure,
+        // so the regular customer checkpoint can retry without touching the live rig.
+        public bool SaveBob(BobBenchState state)
+        {
+            if (state == null || state != BobState || !workbench.HasRobot || transport.IsCarrying
+                || state.Replacement && !SpareDriveOnBench) return false;
+            bobRepair = state.Save();
+            return SaveCustomerIfChanged(true);
+        }
+
+        string BobGoal()
+        {
+            if (BobState.Complete)
+            {
+                if (BobState.Fixed) return "Проверьте поднос с обедом";
+                return BobState.SawFault ? "Осмотрите привод подноса" : "Сравните подъём с чашкой и обедом";
+            }
+            if (BobState.Off(BobBenchState.Part.DriveLid))
+                return BobState.Fixed ? "Закройте редуктор" : "Осмотрите зубья шестерни";
+            if (BobState.Fixed) return "Соберите Боба для проверки подноса";
+            if (!BobState.Off(BobBenchState.Part.Drive)) return "Перенесите привод на стенд";
+            if (SpareDriveDelivered && !SpareDriveOnBench) return "Осмотрите редуктор или возьмите ПР-2 из А-02";
+            return "Отремонтируйте родной привод или замените ПР-2";
+        }
+
         public const int SpareDrivePrice = 35;
         public const int DeferredDrivePrice = 45;
         SpareDriveLocation spareDrive;
@@ -21,7 +57,9 @@ namespace BORis
             : CustomerCheckpointPending ? "Ремонт пока не сохранён. Повторяем запись."
             : ParcelPending && !ParcelAtWindow && serviceWindow?.Phase == ServiceWindowPhase.ParcelReady
                 ? "Коробка у окна. Повторяем сохранение." : "";
-        public int PaymentDue { get; private set; }
+        public int DrivePaymentDue { get; private set; }
+        public int GearPaymentDue => BobState?.GearUsed == true ? BobGearPrice : 0;
+        public int PaymentDue => DrivePaymentDue + GearPaymentDue;
         public int NetReward => ActiveOrderReward - PaymentDue;
         public long PartsCost { get; private set; }
         public long EquipmentCost { get; private set; }
@@ -34,7 +72,7 @@ namespace BORis
         {
             savedCustomer = data?.customer ?? default;
             spareDrive = data?.spareDrive ?? SpareDriveLocation.None;
-            PaymentDue = data?.paymentDue ?? 0;
+            DrivePaymentDue = data?.paymentDue ?? 0;
             ParcelAtWindow = data?.parcelAtWindow ?? false;
             PartsCost = data?.partsCost ?? 0;
             EquipmentCost = data?.equipmentCost ?? 0;
@@ -53,7 +91,7 @@ namespace BORis
             else if (ParcelPending) reason = serviceWindow.ParcelStatus;
             else if (SpareDriveDelivered) reason = SpareDriveOnBench ? "ПР-2 уже на верстаке" : "ПР-2 в ящике A-02";
             else if (deferred && !RequiresSpareDrive) reason = "Вычет доступен после принятия заказа Боба";
-            else if (deferred && ActiveOrderReward < DeferredDrivePrice) reason = "Оплата заказа не покроет поставку";
+            else if (deferred && NetReward < DeferredDrivePrice) reason = "Оплата заказа не покроет поставку";
             else if (!deferred && Balance < SpareDrivePrice) reason = $"Не хватает {SpareDrivePrice - Balance} ед.";
             else if (serviceWindow.IsBusy) reason = "Дождитесь остановки ленты";
             return reason.Length == 0;
@@ -108,7 +146,8 @@ namespace BORis
             else if (!SpareDriveDelivered) reason = SpareDriveOrdered ? serviceWindow.ParcelStatus : "Закажите ПР-2 в магазине";
             else if (SpareDriveOnBench == toBench) reason = toBench ? "Привод уже на верстаке" : "Привод уже в ящике";
             else if (!TryCaptureCustomer(out var repair)) reason = "Завершите действие с деталью";
-            else if (!toBench && repair.assembly.drive == IntroductionDrive.Replacement) reason = "Привод установлен";
+            else if (!toBench && (BobState.Replacement || repair.assembly.drive == IntroductionDrive.Replacement))
+                reason = "Привод установлен";
             else
             {
                 var state = Snapshot();
@@ -124,15 +163,21 @@ namespace BORis
         void PrepareCustomer(RobotRepair robot, OrderDefinition order)
         {
             if (standaloneIntroduction && order.OrderId == "A-001") robot.PrepareMira();
+            if (standaloneIntroduction && order.OrderId == "B-001") BobCustomer.Prepare(robot, this, workbench, order.ServiceModel);
         }
 
         void RestoreCustomer()
         {
             var robot = ActiveRobot;
             PrepareCustomer(robot, ActiveOrder);
-            robot.RestoreIntroductionCleaning(savedCustomer.cleanZones, savedCustomer.coverParked);
-            if (robot.IsMira) robot.RestoreSticker(savedCustomer.stickerLifted);
-            robot.RestoreIntroductionRepair(savedCustomer.assembly);
+            // Legacy saves retain their original observations until the first
+            // action on Bob's new bench, when SaveBob commits the migrated state.
+            if (string.IsNullOrEmpty(bobRepair))
+            {
+                robot.RestoreIntroductionCleaning(savedCustomer.cleanZones, savedCustomer.coverParked);
+                if (robot.IsMira) robot.RestoreSticker(savedCustomer.stickerLifted);
+                robot.RestoreIntroductionRepair(savedCustomer.assembly);
+            }
             if (savedCustomer.location == CustomerLocation.Return) transport.RestoreReturn();
         }
 
@@ -142,30 +187,36 @@ namespace BORis
             if (transport == null || transport.IsCarrying || ActiveRobot == null
                 || !workbench.HasRobot && !transport.IsAtDelivery || serviceWindow?.Phase == ServiceWindowPhase.Departing)
                 return false;
+            repair.location = workbench.HasRobot ? CustomerLocation.Workbench : CustomerLocation.Return;
+            if (!string.IsNullOrEmpty(bobRepair))
+            {
+                repair.bob = bobRepair;
+                return true;
+            }
             var robot = ActiveRobot;
             if (!robot.TryCaptureIntroductionRepair(out repair.assembly)) return false;
-            repair.location = workbench.HasRobot ? CustomerLocation.Workbench : CustomerLocation.Return;
             repair.coverParked = !robot.Cover.IsInstalled;
             repair.cleanZones = robot.CompletedIntroductionZones;
             repair.stickerLifted = robot.IsMira && robot.StickerLifted;
             return true;
         }
 
-        void SaveCustomerIfChanged()
+        bool SaveCustomerIfChanged(bool immediately = false)
         {
             // Keep the legacy prototype's fresh-repair rule except while a parcel shares the window.
             if (ActiveOrder == null || !standaloneIntroduction && !ParcelPending && savedCustomer.location == CustomerLocation.Reception
-                || Time.unscaledTime < nextRepairSave || !TryCaptureCustomer(out var repair)) return;
+                || !immediately && Time.unscaledTime < nextRepairSave || !TryCaptureCustomer(out var repair)) return false;
             if (savedCustomer.Matches(repair))
             {
                 CustomerCheckpointPending = false;
-                return;
+                return true;
             }
             var state = Snapshot();
             state.customer = repair;
             CustomerCheckpointPending = !Save(state, "Ремонт сохранён.", out _);
             if (CustomerCheckpointPending) nextRepairSave = Time.unscaledTime + 3f;
             else savedCustomer = repair;
+            return !CustomerCheckpointPending;
         }
     }
 }

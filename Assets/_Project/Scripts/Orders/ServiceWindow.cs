@@ -506,7 +506,8 @@ namespace BORis
             }
             else if (Phase == ServiceWindowPhase.ParcelArriving || Phase == ServiceWindowPhase.ParcelReady || IsCarryingParcel)
             {
-                state = session.PaymentDue > 0 ? $"СНАБЖЕНИЕ · ВЫЧЕТ {session.PaymentDue}" : "СНАБЖЕНИЕ · ОПЛАЧЕНО";
+                state = session.SpareDriveOrdered && session.DrivePaymentDue > 0
+                    ? $"СНАБЖЕНИЕ · ВЫЧЕТ {session.DrivePaymentDue}" : "СНАБЖЕНИЕ · ОПЛАЧЕНО";
                 details = ParcelStatus;
                 light = new Color(1f, .65f, .22f);
             }

@@ -12,6 +12,8 @@ namespace BORis
         [SerializeField, TextArea] string farewell;
         [SerializeField, Min(0)] int reward;
         [SerializeField] RobotRepair robotPrefab;
+        [SerializeField] GameObject serviceModel;
+        public GameObject ServiceModel => serviceModel;
         [SerializeField] bool requiresCleaning;
         [SerializeField] bool requiresSolderingStation;
         [SerializeField] bool independentDiagnosis;
@@ -28,6 +30,8 @@ namespace BORis
         public bool IndependentDiagnosis => independentDiagnosis;
         public string RequirementsFor(bool coastal) => coastal && orderId == "A-001"
             ? "Очистить корпус снаружи и внутри. После сборки осмотреть плечо с корабликом."
+            : coastal && orderId == "B-001"
+            ? "Проверьте поднос под нагрузкой. Восстановите привод или поставьте новый ПР-2. Боб должен сам поднять обед."
             : Requirements;
         public string Requirements => independentDiagnosis
             ? "Проверить работу руки, устранить причину отказа и вернуть собранного робота с успешным тестом."

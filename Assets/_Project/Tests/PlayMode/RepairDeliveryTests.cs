@@ -1,6 +1,6 @@
 using System.Collections;
 using System.IO;
-using System.Linq;
+using Part = BORis.BobBenchState.Part;
 using BORis;
 using NUnit.Framework;
 using UnityEngine;
@@ -13,7 +13,7 @@ public sealed class RepairDeliveryTests
     Workbench bench;
     WorkshopProgressStore store;
     ServiceWindow Window => session.Window;
-    RobotRepair Bob => session.ActiveRobot;
+    BobBenchState Bob => session.BobState;
 
     IEnumerator Reload()
     {
@@ -59,34 +59,16 @@ public sealed class RepairDeliveryTests
         Assert.That(reason, Does.Contain("коробку"));
     }
 
-    void Remove(RepairPart part)
-    {
-        foreach (var screw in part.Screws) Bob.Turn(screw, -10000f);
-        Assert.That(Bob.TryPlace(part, false, out var reason), Is.True, reason);
-    }
-
-    void Install(RepairPart part)
-    {
-        Assert.That(Bob.TryPlace(part, true, out var reason), Is.True, reason);
-        foreach (var screw in part.Screws)
-        {
-            Assert.That(Bob.TryInsertScrew(screw, out reason), Is.True, reason);
-            Bob.Turn(screw, 10000f);
-        }
-    }
-
     IEnumerator RepairAndReturn()
     {
         Assert.That(session.TryMoveSpareDrive(true, out var reason), Is.True, reason);
         yield return null;
-        if (Bob.Cover.IsInstalled) Remove(Bob.Cover);
-        Assert.That(Bob.ToggleConnection(Bob.Connector, out reason), Is.True, reason);
-        Remove(Bob.InstalledDrive);
-        Install(Bob.GetComponentsInChildren<RepairPart>().Single(p => p.Kind == RepairPartKind.Drive && !p.WasInitiallyInstalled));
-        Assert.That(Bob.ToggleConnection(Bob.Connector, out reason), Is.True, reason);
-        Install(Bob.Cover);
-        Assert.That(Bob.RunTest(out reason), Is.True, reason);
-        yield return new WaitUntil(() => !Bob.IsTesting, System.TimeSpan.FromSeconds(5), () => Assert.Fail("Test stalled"));
+        BobOrderTests.PutOnStand(Bob);
+        Assert.That(Bob.ExchangeDrive(), Is.Null);
+        Assert.That(session.SaveBob(Bob), Is.True, session.SaveStatus);
+        Assert.That(session.TryMoveSpareDrive(false, out _), Is.False);
+        BobOrderTests.Reassemble(Bob);
+        BobOrderTests.ConfirmTray(session);
         RobotTransportTestFlow.Deliver(session);
         yield return null;
         yield return Reload();
@@ -115,15 +97,16 @@ public sealed class RepairDeliveryTests
         Assert.That(Window.HasParcel, Is.False);
         PutOnBench();
         yield return null;
-        Remove(Bob.Cover);
+        BobOrderTests.PutOnStand(Bob, Part.Vest);
+        Assert.That(session.SaveBob(Bob), Is.True, session.SaveStatus);
         yield return WaitForParcel();
         Assert.That(Window.TrySend(out reason), Is.False);
         Assert.That(reason, Does.Contain("коробку"));
         yield return Reload();
         Assert.That(Window.Phase, Is.EqualTo(ServiceWindowPhase.ParcelReady));
         Assert.That(Window.IsBusy, Is.False);
-        Assert.That(bench.HasRobot && !Bob.Cover.IsInstalled, Is.True);
-        Assert.That(Bob.ScrewTray.Count, Is.EqualTo(4));
+        Assert.That(bench.HasRobot && Bob.Off(Part.Vest), Is.True);
+        Assert.That(Bob.Off(Part.StudLow) && Bob.Off(Part.StudTop), Is.True);
         Assert.That(session.ActiveOrderId, Is.EqualTo(contract));
         var box = GameObject.Find("SpareDriveParcel").GetComponent<Collider>();
         using (new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))

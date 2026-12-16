@@ -226,13 +226,18 @@ namespace BORis
             heading.text = "Привод ПР-2";
             var robot = session.RequiresSpareDrive ? session.ActiveRobot : null;
             var replacement = robot != null ? robot.InstalledDrive : null;
-            bool installed = replacement != null && !replacement.WasInitiallyInstalled;
+            var bob = session.BobState;
+            bool installed = bob != null ? bob.Replacement && !bob.Off(BobBenchState.Part.Drive)
+                : replacement != null && !replacement.WasInitiallyInstalled;
             var tested = robot != null ? robot.ActiveDriveStand?.Part : null;
-            string location = installed ? "В корпусе клиента" : tested != null && !tested.WasInitiallyInstalled ? "На стенде"
+            bool onStand = bob != null ? bob.Replacement && bob.Off(BobBenchState.Part.Drive)
+                : tested != null && !tested.WasInitiallyInstalled;
+            string location = installed ? "В корпусе клиента" : onStand ? "На стенде"
                 : session.SpareDriveOnBench ? "На верстаке" : "Ящик А-02   /   Справа под верстаком";
             description.text = session.SpareDriveDelivered ? $"<b>1 шт.</b>     /     Исправен\n{location}"
                 : "Ящик А-02     /     <b>0 шт.</b>\n" + (session.SpareDriveOrdered ? "Ожидается поставка." : "Сменного привода нет.");
-            if (robot != null && robot.DriveFaultFound)
+            if (bob != null ? !bob.Replacement && bob.TestedDrive && bob.Installed == BobBenchState.GearKind.Worn
+                            : robot != null && robot.DriveFaultFound)
                 description.text += "\n\nИсходный привод   /   Заедает на стенде.\nВ запас не входит.";
             Preview(driveModel);
         }
@@ -246,12 +251,12 @@ namespace BORis
             deferredButton.interactable = session.CanOrderSpareDrive(true, out string deferredReason);
             buyLabel.text = $"Оплатить сейчас  ·  {cash} ед.";
             if (session.SpareDriveDelivered) description.text += "Деталь получена. Место указано на складе.";
-            else if (session.SpareDriveOrdered) description.text += session.PaymentDue > 0
-                ? $"Заказано под ремонт. При выдаче удержим {session.PaymentDue} ед." : "Оплачено. Повторного списания не будет.";
+            else if (session.SpareDriveOrdered) description.text += session.DrivePaymentDue > 0
+                ? $"Заказано под ремонт. При выдаче удержим {session.DrivePaymentDue} ед." : "Оплачено. Повторного списания не будет.";
             else
             {
                 if (session.RequiresSpareDrive)
-                    description.text += $"С вычетом при выдаче   /   {later} ед.\nК получению   <b>{session.ActiveOrderReward - later} ед.</b> из {session.ActiveOrderReward} ед.";
+                    description.text += $"С вычетом при выдаче   /   {later} ед.\nК получению   <b>{session.NetReward - later} ед.</b> из {session.ActiveOrderReward} ед.";
                 else description.text += "Можно купить заранее для ящика А-02.";
                 if (!buyButton.interactable) status.text = deferredButton.interactable
                     ? "На покупку сразу средств не хватает. Можно вычесть стоимость из оплаты заказа." : reason;
@@ -287,6 +292,9 @@ namespace BORis
                 description.text += $"\n\n<b>{session.ActiveOrder.ClientName}</b>   /   {session.ActiveOrderReward} ед.\n"
                     + $"Удержание   {session.PaymentDue} ед.     •     К получению   {session.NetReward} ед.";
             else if (session.Companion != null) status.text = "Борис   /   Внутренняя работа без оплаты.";
+            if (session.GearPaymentDue > 0)
+                status.text = $"Шестерня   /   {session.GearPaymentDue} ед."
+                    + (session.DrivePaymentDue > 0 ? $"     ПР-2   /   {session.DrivePaymentDue} ед." : "");
         }
 
         void Close()

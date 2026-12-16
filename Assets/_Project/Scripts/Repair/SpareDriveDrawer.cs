@@ -97,10 +97,13 @@ namespace BORis
             text.text = "А-02";
         }
 
+        internal bool InTransit => movingPart;
+        bool Fitted => session.BobState?.Replacement ?? (spare != null && spare.IsInstalled);
+
         internal bool CanInteract(Collider target) => !movingPart && (target == pull ||
             target == well && well.enabled && open && bench.HasRobot && !bench.IsOccupied
             && session.RequiresSpareDrive && session.SpareDriveDelivered && spare != null
-            && !spare.IsInstalled && !spare.IsDragging && !spare.IsStowing && !owner.IsOnDriveStand);
+            && !Fitted && !spare.IsDragging && !spare.IsStowing && !owner.IsOnDriveStand);
 
         internal string ActionFor(Collider target)
         {
@@ -109,7 +112,7 @@ namespace BORis
             if (!session.SpareDriveDelivered) return session.SpareDriveOrdered ? "ПР-2 в пути" : "Ящик А-02 пуст";
             if (!session.RequiresSpareDrive) return "Привод ПР-2 · 1 шт.";
             if (!bench.HasRobot) return "Поставьте Боба на верстак";
-            if (spare != null && spare.IsInstalled) return "ПР-2 установлен";
+            if (Fitted) return "ПР-2 установлен";
             return session.SpareDriveOnBench ? "Убрать ПР-2 в ящик А-02" : "Выложить ПР-2 на верстак";
         }
 
@@ -136,7 +139,9 @@ namespace BORis
         IEnumerator Transfer(bool take)
         {
             if (take) SyncDrive();
-            var onTable = new Pose(spare.transform.position, spare.transform.rotation);
+            var onTable = session.BobState != null
+                ? new Pose(bench.transform.TransformPoint(BobServiceRig.StockPlace), bench.transform.rotation * Quaternion.Euler(90,0,0))
+                : new Pose(spare.transform.position, spare.transform.rotation);
             var inDrawer = new Pose(stock.transform.position, stock.transform.rotation);
             movingPart = true;
             spare.gameObject.SetActive(false);

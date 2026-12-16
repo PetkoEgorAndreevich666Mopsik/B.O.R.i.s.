@@ -94,7 +94,8 @@ public class OutlineFeature : ScriptableRendererFeature
 
         private static bool CanRender(Renderer targetRenderer, int cameraCullingMask)
         {
-            if (targetRenderer == null || !targetRenderer.enabled || !targetRenderer.gameObject.activeInHierarchy)
+            if (targetRenderer == null || !targetRenderer.enabled || targetRenderer.forceRenderingOff
+                || !targetRenderer.gameObject.activeInHierarchy)
                 return false;
 
             return (cameraCullingMask & (1 << targetRenderer.gameObject.layer)) != 0;

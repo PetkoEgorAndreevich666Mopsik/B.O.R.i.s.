@@ -12,6 +12,7 @@ namespace BORis
         [SerializeField] GameObject windowPlacementHint;
         readonly List<Collider> heldColliders = new();
         Transform previousPlace;
+        bool fromDelivery;
         Vector3 carryVelocity;
         Collider serviceMat;
         WorkshopSession session;
@@ -62,9 +63,18 @@ namespace BORis
                 reason = "Борис сам идёт к стойке";
             else if (!isActiveAndEnabled || Robot == null || !Robot.isActiveAndEnabled || workbench.IsOccupied || IsCarrying)
                 reason = "Робот недоступен для переноса";
+            else if (session != null && session.BobState != null)
+            {
+                // Reception and a legacy return can always go back to the bench.
+                if (workbench.RobotOnTable && !session.IsRepairComplete)
+                    reason = session.ParcelPending ? "Сначала заберите коробку с ленты"
+                        : session.BobState.Complete ? "Проверьте поднос с обедом" : "Сначала соберите Боба";
+            }
             else if (!(Robot.IsMira || session != null && session.IsIntroductionPending
                 ? Robot.CanTransport(out reason) : Robot.CanRunTest(out reason))) return false;
             if (reason.Length > 0) return false;
+            // On the coast, reception and delivery share the same physical platform.
+            fromDelivery = IsAtDelivery;
             previousPlace = workbench.RobotOnTable ? null : IsAtDelivery ? deliveryZone.transform : reception;
             workbench.PositionRobot(previousPlace != null ? previousPlace : reception);
             WorkshopAudio.Play(WorkshopSound.RobotPickUp, .3f);
@@ -120,6 +130,8 @@ namespace BORis
                 return onTable ? workbench.transform : null;
             }
             onTable = hit && target.collider.GetComponentInParent<Workbench>() == workbench;
+            if (session != null && session.BobState != null && !session.IsRepairComplete)
+                return onTable ? workbench.transform : null;
             bool onDelivery = deliveryZone != null && deliveryZone.Raycast(ray, out RaycastHit zoneHit, reach)
                 && (!hit || target.collider == deliveryZone || zoneHit.distance <= target.distance + .05f);
             return onTable ? workbench.transform : onDelivery ? deliveryZone.transform : null;
@@ -141,7 +153,7 @@ namespace BORis
                 return true;
             }
             workbench.PositionRobot(previousPlace);
-            IsAtDelivery = deliveryZone != null && previousPlace == deliveryZone.transform;
+            IsAtDelivery = fromDelivery;
             return false;
         }
 
@@ -158,7 +170,7 @@ namespace BORis
             RestoreColliders();
             IsCarrying = false;
             if (workbench != null) workbench.PositionRobot(previousPlace);
-            IsAtDelivery = deliveryZone != null && previousPlace == deliveryZone.transform;
+            IsAtDelivery = fromDelivery;
         }
 
         void ClearPlacementHints()

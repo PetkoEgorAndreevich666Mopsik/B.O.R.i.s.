@@ -168,6 +168,7 @@ namespace BORis
                 robot.transform.position += destination.position - new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
             }
             SynchronizeRobotPhysics();
+            if (robot.TryGetComponent<BobCustomer>(out var bob)) bob.Position(destination);
             if (emptyIndicator != null) emptyIndicator.SetActive(!RobotOnTable);
             Physics.SyncTransforms();
         }
@@ -190,12 +191,13 @@ namespace BORis
             SpawnRobot();
             if (oldRobot.IsIntroduction) PrepareIntroduction(introductionKit);
             else if (oldRobot.IsMira) robot.PrepareMira();
+            else if (oldRobot.TryGetComponent<BobCustomer>(out var bob)) bob.RestoreOn(robot);
             Destroy(oldRobot.gameObject);
             Focus(null);
             return robot;
         }
 
-        public bool Enter(Camera camera)
+        public bool Enter(Camera camera, bool focusRobot = true)
         {
             if (!HasRobot || IsOccupied || LeavingBench || cameraAnchor == null || camera == null) return false;
             view = camera.transform;
@@ -225,7 +227,7 @@ namespace BORis
                 }
             IsFocused = false;
             liftedPart = null;
-            Focus(null);
+            if (focusRobot) Focus(null);
             // Frame the supported body once, before the player starts rotating it.
             // Later changes to the assembly must not steer the camera during a stroke.
             if (robot.IsIntroduction && hasRobotDisplayPosition)

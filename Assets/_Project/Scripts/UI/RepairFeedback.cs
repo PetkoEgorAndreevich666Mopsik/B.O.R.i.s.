@@ -49,7 +49,7 @@ namespace BORis
 
         void LateUpdate()
         {
-            if (!interaction.IsAtWorkbench || interaction.ReadingJournal || interaction.IsViewMoving
+            if (!interaction.IsAtWorkbench || interaction.AtBobBench || interaction.ReadingJournal || interaction.IsViewMoving
                 || interaction.Robot != null && interaction.Robot.IsProbing)
             { group.alpha = 0f; Highlight(null); previousScrew = null; previousHeld = null; previousConnector = null; return; }
             var driver = interaction.Screwdriver;

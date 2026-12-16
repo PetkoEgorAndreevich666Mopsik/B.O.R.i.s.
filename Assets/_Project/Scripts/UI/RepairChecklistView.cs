@@ -354,7 +354,8 @@ namespace BORis
                 complaint += "\n" + order.PersonalRemark;
             request.text = complaint;
             factsHeading.text = "Наблюдения";
-            observations.text = RepairHUD.ObservationsFor(robot, order);
+            var bob = session != null ? session.BobState : null;
+            observations.text = bob != null ? BobObservation(bob) : RepairHUD.ObservationsFor(robot, order);
             if (robot == null)
             {
                 source.text = "ОКНО ПРИЁМА";
@@ -378,7 +379,14 @@ namespace BORis
                         ? "Все видимые поверхности чистые" : "Осталась пыль";
                 top += intro ? 52 : 41;
             }
-            if (robot.IsIntroduction && robot.HasSpoken)
+            if (bob != null)
+            {
+                if (bob.Replacement) Task("Сменный ПР-2", !bob.Off(BobBenchState.Part.Drive));
+                else if (bob.GearUsed) Task("Шестерня родного ПР-2", bob.Installed == BobBenchState.GearKind.New);
+                if (!bob.Complete || bob.Fixed) Task("Собрать корпус", bob.Complete);
+                Task("Поднять обед", bob.Finished);
+            }
+            else if (robot.IsIntroduction && robot.HasSpoken)
             {
                 foreach (var m in robot.GetComponentsInChildren<BorisMount>(true))
                     Task(m.Label + (m.Seated && !m.Welded ? $" · {Mathf.RoundToInt(m.Progress * 100f)}%" : ""), m.Welded);
@@ -409,6 +417,39 @@ namespace BORis
             }
         }
 
+        static string BobObservation(BobBenchState bob)
+        {
+            if (bob.Finished) return "Поднос поднялся ровно. Обед на месте.";
+            if (bob.TestedDrive) return bob.Installed == BobBenchState.GearKind.Worn
+                ? "На стенде вал заедает даже без ремня." : "На стенде вал вращается без рывков.";
+            if (bob.Off(BobBenchState.Part.Gear)) return "Ось в редукторе свободна.";
+            if (bob.Replacement) return "Вместо родного привода выбран сменный ПР-2.";
+            if (bob.GearUsed && bob.Fixed) return "В родном приводе новая шестерня.";
+            return bob.SawFault ? "При подъёме обеда поднос дёрнулся." : "Боб принёс поднос, чашку и обед.";
+        }
+
+        static string BobAdvice(BobBenchState bob, int level)
+        {
+            if (bob.Finished) return "Теперь Боба можно отнести к окну выдачи.";
+            if (bob.Fixed) return bob.Complete ? "Поднимите обед. С одной чашкой поднос и раньше держался ровно."
+                : "Соберите привод и закройте корпус. Затем повторите пробу с обедом.";
+            if (!bob.SawFault && bob.Complete) return level switch
+            {
+                1 => "Когда Боб уронил обед, поднос был тяжёлым.",
+                2 => "Сравните подъём чашки и обеда.",
+                _ => "Выберите чашку клавишей 2 и нажмите пробел. Повторите с обедом на 3."
+            };
+            if (!bob.Off(BobBenchState.Part.Drive)) return level switch
+            {
+                1 => "Рывок под нагрузкой. Посмотрим, как вращается привод?",
+                2 => "Проверьте ПР-2 без ремня на стенде.",
+                _ => "Отключите вилку и отведите ролик. Снимите ремень, малый шкив и два винта привода."
+            };
+            if (level == 1) return "Проверьте, на каком участке заедает вал.";
+            if (level == 2) return "Под крышкой редуктора поверните шестерни клавишами A и D.";
+            return $"Можно сменить шестерню в родном приводе за {WorkshopSession.BobGearPrice} ед. или взять целый ПР-2 из ящика А-02.";
+        }
+
         void RequestAdvice()
         {
             level = (level + 1) % 4;
@@ -422,7 +463,8 @@ namespace BORis
             source.text = boris ? "СОВЕТ БОРИСА" : "ТЕХДОКУМЕНТАЦИЯ";
             Place(source.rectTransform, Right, level == 0 ? 465 : 374, Width, 27);
             Place(advice.rectTransform, Right, 402, Width, 100);
-            advice.text = level == 0 ? "" : RepairHUD.AdviceFor(robot, session, level);
+            advice.text = level == 0 ? "" : session != null && session.BobState != null
+                ? BobAdvice(session.BobState, level) : RepairHUD.AdviceFor(robot, session, level);
             FitText(advice, 21);
             ask.text = level switch
             {
@@ -477,16 +519,25 @@ namespace BORis
         void ShowReference()
         {
             category.text = "РУКОВОДСТВО МАСТЕРА";
+            factsHeading.text = "У верстака";
+            hintOption.text = "Подсказки клавиш    /    " + (RepairHUD.ShowControlHints ? "Включены" : "Выключены");
+            if (session != null && session.BobState != null)
+            {
+                heading.text = "Поднос Боба";
+                request.text = "1   ·   Пустой поднос\n2   ·   Чашка\n3   ·   Обед\nПробел   ·   Поднять поднос\nB   ·   Поднос или верстак\nEsc   ·   Выйти в мастерскую";
+                observations.text = (SettingsMenu.ToggleHoldEnabled ? "Крепёж   ·   Нажмите ЛКМ" : "Крепёж   ·   Удерживайте ЛКМ")
+                    + "\nПКМ   ·   Повернуть\nКолесо   ·   Масштаб\nE   ·   Фокус\nF   ·   Сбросить ракурс"
+                    + "\nПробел   ·   Пуск на стенде\nA и D   ·   Вращать передачу вручную\nX   ·   Сменить привод на стенде";
+                return;
+            }
             heading.text = SettingsMenu.ToggleHoldEnabled ? "Два нажатия" : "Удержание";
             request.text = (SettingsMenu.ToggleHoldEnabled ? "Нажмите ЛКМ, чтобы взять предмет. Нажмите ещё раз, чтобы отпустить."
                 : "Удерживайте ЛКМ на предмете. Отпустите, когда метки совпадут.")
                 + "\n\nПКМ   ·   Повернуть предмет\nКолесо   ·   Приблизить или отдалить\nR   ·   Выровнять\n1   ·   Взять или убрать щётку\nEsc   ·   Отменить действие или выйти";
-            factsHeading.text = "У верстака";
             observations.text = "Очистка   /   Ведите щёткой по пыли. Поверните корпус, чтобы достать до краёв.\n\n"
                 + "Крепёж   /   Нажмите на силуэт винта и затяните его до упора.\n\n"
                 + "Проверка   /   Треугольник запускает пробу. Для снятого привода есть стенд.\n\n"
                 + "H   ·   Наблюдения и совет\nF1   ·   Доступное действие";
-            hintOption.text = "Подсказки клавиш    /    " + (RepairHUD.ShowControlHints ? "Включены" : "Выключены");
         }
         void Task(string label, bool done)
         {
