@@ -34,7 +34,7 @@ namespace BORis
             applying = false;
             hoveredPin = pressing = previousSector = -1;
             heat = pressure = workedUntil = 0;
-            if (hiss) { hiss.Stop(); hiss.volume = 0; }
+            if (hiss) { hiss.Stop(); WorkshopMix.Set(hiss, 0); }
             if (flux && flux.isEmitting) flux.Stop();
             if (station == null) return;
             station.Iron.gameObject.SetActive(false);
@@ -119,9 +119,9 @@ namespace BORis
             }
             float volume = contact && (heat < 1 || workedUntil > Time.unscaledTime) ? .16f : 0;
             hiss.pitch = .84f+.24f*heat;
-            hiss.volume = Mathf.MoveTowards(hiss.volume,volume,Delta*1.7f);
+            float level = WorkshopMix.Fade(hiss, volume, Delta * 1.7f);
             if (volume > 0 && !hiss.isPlaying) hiss.Play();
-            if (hiss.volume == 0 && hiss.isPlaying) hiss.Stop();
+            if (level == 0 && hiss.isPlaying) hiss.Stop();
             if (flux)
             {
                 flux.transform.position = station.Iron.position + Pcb.up*.001f;

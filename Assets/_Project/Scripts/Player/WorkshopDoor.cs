@@ -58,7 +58,7 @@ namespace BORis
                 hinge.spatialBlend = .8f;
                 hinge.minDistance = 1.5f;
                 hinge.maxDistance = 12f;
-                hinge.volume = 0;
+                WorkshopMix.Set(hinge, 0);
             }
             travelBounds.Expand(.02f);
         }
@@ -89,12 +89,12 @@ namespace BORis
         {
             float prior = travel;
             Advance();
-            if (hinge == null) return;
+            if (hinge == null || AudioListener.pause) return;
             // A blocked leaf stops rubbing. Only actual contact with the frame catches the latch.
             float speed = travel == prior ? 0f : 4f * travel * (1f - travel);
-            hinge.volume = Mathf.MoveTowards(hinge.volume, .16f * speed, 5f * Time.unscaledDeltaTime);
-            if (hinge.volume > 0f && !hinge.isPlaying && hinge.clip != null) hinge.Play();
-            else if (hinge.volume == 0f && hinge.isPlaying) hinge.Stop();
+            float level = WorkshopMix.Fade(hinge, .16f * speed, 5f * Time.unscaledDeltaTime);
+            if (level > 0f && !hinge.isPlaying && hinge.clip != null) hinge.Play();
+            else if (level == 0f && hinge.isPlaying) hinge.Stop();
             if (travel == 0f && prior > 0f) WorkshopAudio.Play(WorkshopSound.FrameCatch, .31f, Latch);
         }
 

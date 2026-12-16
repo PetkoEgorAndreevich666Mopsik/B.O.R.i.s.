@@ -128,6 +128,21 @@ namespace BORis
             AtCounter = true;
         }
 
+        // Menu Boris starts turned towards the camera, already on his feet.
+        // Use the same two planted steps as the final turn of the opening.
+        internal IEnumerator FaceWorkshopFromMenu()
+        {
+            if (!AtCounter || IsWalking) yield break;
+            for (int i = 0; i < 2; i++)
+            {
+                scale[i] = legs[i].localScale;
+                planted[i] = CurrentSole(i);
+                feet[i].SetParent(legs[i].parent, true);
+            }
+            yield return Turn(ramp.Counter, WorkshopFacing);
+            for (int i = 0; i < 2; i++) ResetLeg(i, Quaternion.identity);
+        }
+
         // The coast route uses the clear aisle on the sea side of the bench.
         // Reserve both legs before launching, so a broken path never strands him.
         bool PrepareFloor()

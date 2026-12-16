@@ -16,7 +16,7 @@ namespace BORis
             lift.clip = Resources.Load<AudioClip>("WorkshopSounds/FreightLift");
             lift.playOnAwake = false;
             lift.loop = true;
-            lift.volume = .15f;
+            WorkshopMix.Set(lift, .15f);
             lift.Play();
         }
         bool handling;
@@ -101,7 +101,7 @@ namespace BORis
                 if (!Riding)
                 {
                     SetGates(Mathf.SmoothStep(0, 1, (stopTime - 1.45f) / 1.47f));
-                    lift.volume = .15f * (1 - slow);
+                    WorkshopMix.Set(lift, .15f * (1 - slow));
                     if (slow >= 1 && lift.isPlaying) lift.Stop();
                 }
             }
@@ -167,7 +167,7 @@ namespace BORis
             buzzer.dopplerLevel = 0;
             buzzer.minDistance = 1.5f;
             buzzer.maxDistance = 12f;
-            buzzer.volume = .28f;
+            WorkshopMix.Set(buzzer, .28f);
         }
 
         IEnumerator TakeCase()

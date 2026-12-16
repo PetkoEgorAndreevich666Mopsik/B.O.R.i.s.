@@ -78,6 +78,7 @@ namespace BORis
             body.solverIterations = 10;
             audioSource = GetComponent<AudioSource>();
             if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
+            WorkshopMix.Set(audioSource, 1f);
             audioSource.playOnAwake = false;
             var bench = GetComponentInParent<Workbench>();
             if (bench != null)

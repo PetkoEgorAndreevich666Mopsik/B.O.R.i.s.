@@ -148,7 +148,7 @@ namespace BORis
                 if (!wasClean && Target.IsClean) WorkshopAudio.Play(WorkshopSound.CleanComplete, .16f);
                 if (scrubSound != null && !audioSource.isPlaying)
                 {
-                    audioSource.volume = 0f;
+                    WorkshopMix.Set(audioSource, 0f);
                     audioSource.Play();
                 }
                 UpdateDust(true, hit.point, hitNormal);
@@ -157,8 +157,8 @@ namespace BORis
             {
                 UpdateDust(false, hit.point, hitNormal);
             }
-            audioSource.volume = Mathf.MoveTowards(audioSource.volume, Time.unscaledTime < scrubUntil ? .18f : 0f, Time.unscaledDeltaTime * 1.5f);
-            if (audioSource.volume <= 0f) audioSource.Stop();
+            float level = WorkshopMix.Fade(audioSource, Time.unscaledTime < scrubUntil ? .18f : 0f, Time.unscaledDeltaTime * 1.5f);
+            if (level <= 0f) audioSource.Stop();
             surfaceAnchorPoint = hit.point;
             surfaceAnchorNormal = hitNormal;
             hasSurfaceAnchor = true;

@@ -20,12 +20,13 @@ namespace BORis
 
         void LateUpdate()
         {
+            if (Time.timeScale == 0) return;
             canvasRenderer.SetAlpha(IsVisible ? 1f : 0f);
             bool active = IsVisible && interaction.CanInteract;
-            float next = Mathf.SmoothDamp(spread, active ? 10f : 6f, ref velocity, .09f, Mathf.Infinity, Time.unscaledDeltaTime);
+            float next = Mathf.SmoothDamp(spread, active ? 10f : 6f, ref velocity, .09f, Mathf.Infinity, Time.deltaTime);
             if (!Mathf.Approximately(next, spread)) { spread = next; SetVerticesDirty(); }
             color = Color.Lerp(color, active ? new Color(1f, .85f, .58f) : new Color(.87f, .92f, .9f, .8f),
-                1f - Mathf.Exp(-Time.unscaledDeltaTime * 16f));
+                1f - Mathf.Exp(-Time.deltaTime * 16f));
         }
 
         protected override void OnPopulateMesh(VertexHelper mesh)

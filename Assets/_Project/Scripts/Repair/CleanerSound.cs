@@ -41,7 +41,7 @@ namespace BORis
                 voice.playOnAwake = false;
                 voice.loop = true;
                 voice.panStereo = pan;
-                voice.volume = 0;
+                WorkshopMix.Set(voice, 0);
                 return voice;
             }
             rush = Make("Bristles", wind);
@@ -56,7 +56,10 @@ namespace BORis
         public void Reset()
         {
             previousAngle = previousPull = 0;
-            left.volume = right.volume = motor.volume = friction.volume = 0;
+            WorkshopMix.Set(left, 0);
+            WorkshopMix.Set(right, 0);
+            WorkshopMix.Set(motor, 0);
+            WorkshopMix.Set(friction, 0);
         }
 
         public void Draw(CleanerDrive a, CleanerDrive b, bool loaded, float pull, float dt)
@@ -64,9 +67,9 @@ namespace BORis
             void Mix(AudioSource source, float level, float pitch)
             {
                 source.pitch = pitch;
-                source.volume = Mathf.MoveTowards(source.volume, level, dt * 1.5f);
-                if (source.volume > 0 && !source.isPlaying) source.Play();
-                else if (source.volume == 0 && source.isPlaying) source.Stop();
+                float current = WorkshopMix.Fade(source, level, dt * 1.5f);
+                if (current > 0 && !source.isPlaying) source.Play();
+                else if (current == 0 && source.isPlaying) source.Stop();
             }
             float lhs = Mathf.Clamp01(Mathf.Abs(a.Speed) / 360f), rhs = Mathf.Clamp01(Mathf.Abs(b.Speed) / 360f);
             float driven = b.MotorSpeed / 256f;

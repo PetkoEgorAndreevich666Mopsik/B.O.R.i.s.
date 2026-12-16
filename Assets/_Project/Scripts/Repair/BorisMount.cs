@@ -207,7 +207,7 @@ namespace BORis
                 beads[i].transform.localScale = new Vector3(Length / beads.Length, .02f, .012f);
                 Cool();
                 Paint(beads[i], silent ? Cooled : new Color(2.6f, .88f, .2f));
-                if (!silent) { hot = i; coolAt = Time.unscaledTime + .28f; }
+                if (!silent) { hot = i; coolAt = Time.time + .28f; }
             }
             if (!Welded) return;
             ShowSocket(false);
@@ -223,10 +223,10 @@ namespace BORis
 
         void Update()
         {
-            if (Time.unscaledTime < coolAt) return;
+            if (Time.time < coolAt) return;
             if (hot >= 0) Cool();
             if (!Welded || !guide.gameObject.activeSelf) return;
-            float t = Mathf.SmoothStep(0, 1, (Time.unscaledTime - coolAt) / .24f);
+            float t = Mathf.SmoothStep(0, 1, (Time.time - coolAt) / .24f);
             guide.position = Vector3.Lerp(Seam.position, transform.position, t);
             guide.localScale = Vector3.one * (1f - .65f * t);
             if (t >= 1) guide.gameObject.SetActive(false);

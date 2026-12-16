@@ -210,6 +210,7 @@ namespace BORis
 
         void OnDestroy()
         {
+            GameplaySettings.ScaleChanged -= ApplyScale;
             if (harbourPrint != null) Destroy(harbourPrint);
             DisposeInterior();
             foreach (var mat in palette) Destroy(mat);

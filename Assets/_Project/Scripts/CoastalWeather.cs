@@ -64,7 +64,7 @@ namespace BORis
 
         void Update()
         {
-            if (!session.IsProgressReady || !session.Opening.HasStartedShift || Time.timeScale==0) return;
+            if (!session.isActiveAndEnabled || !session.IsProgressReady || !session.Opening.HasStartedShift || Time.timeScale==0) return;
             bool checkpoint = !started;
             started = true;
             hour=Mathf.Min(23.98f,hour+Time.deltaTime/secondsPerHour);

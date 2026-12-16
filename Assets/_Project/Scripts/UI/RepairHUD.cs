@@ -52,6 +52,8 @@ namespace BORis
 
         void Awake()
         {
+            ApplyScale();
+            GameplaySettings.ScaleChanged += ApplyScale;
             if (checklist != null) checklist.Configure();
             if (diagnosisButton != null) diagnosisButton.gameObject.SetActive(false);
             if (diagnosisHelpButton != null)
@@ -70,6 +72,11 @@ namespace BORis
             }
             StyleDiagnosis();
             Hide();
+        }
+
+        void ApplyScale()
+        {
+            if (hint != null) GameplaySettings.ScaleHud(hint.GetComponentInParent<UnityEngine.UI.CanvasScaler>(true));
         }
 
         void StyleDiagnosis()
@@ -151,7 +158,7 @@ namespace BORis
             if (introduction && !introducedCamera)
             {
                 introducedCamera = true;
-                cameraHintUntil = Time.unscaledTime + 7f;
+                cameraHintUntil = Time.time + 7f;
             }
             bool ready = robot != null && robot.TestResult == RobotTestResult.Passed && clean;
             if (toolsGroup != null) toolsGroup.alpha = robot != null && (robot.IsTesting || robot.IsOnDriveStand) ? .4f : 1f;
@@ -187,7 +194,7 @@ namespace BORis
             if (cleaningProgress != null)
             {
                 cleaningProgress.transform.parent.gameObject.SetActive(cleaning);
-                cleaningProgress.fillAmount = Mathf.MoveTowards(cleaningProgress.fillAmount, cleanliness, Time.unscaledDeltaTime * 1.2f);
+                cleaningProgress.fillAmount = Mathf.MoveTowards(cleaningProgress.fillAmount, cleanliness, Time.deltaTime * 1.2f);
                 cleaningProgress.rectTransform.anchorMax = new Vector2(cleaningProgress.fillAmount, 1f);
             }
 
@@ -340,7 +347,7 @@ namespace BORis
                 if (context != null)
                 {
                     if (showDiagnosis || IsJournalOpen) context.Hide();
-                    else if (speaking) context.PresentSpeech(robot.BorisSubtitle);
+                    else if (speaking) context.PresentSpeech(robot.VisibleSubtitle);
                     else if (contextText?.StartsWith("Борис · ", System.StringComparison.Ordinal) == true) context.PresentSpeech(contextText);
                     else if (interaction.IsViewMoving) context.Hide();
                     else context.Present(contextText, solderTarget ?? cleaningTarget,
@@ -349,7 +356,7 @@ namespace BORis
                                 ? interaction.Brush.Target.Cleanliness : -1f,
                         working || feedback, atBench: true);
                 }
-                else hint.text = speaking ? robot.BorisSubtitle : contextText;
+                else hint.text = speaking ? robot.VisibleSubtitle : contextText;
             }
             if (toolSlots != null)
                 for (int i = 0; i < toolSlots.Length; i++)
@@ -365,7 +372,7 @@ namespace BORis
             if (cameraHints != null)
             {
                 cameraHints.gameObject.SetActive(ShowControlHints && robot != null && !IsJournalOpen && !showDiagnosis && !working && !speaking
-                    && Time.unscaledTime < cameraHintUntil);
+                    && Time.time < cameraHintUntil);
                 cameraHints.text = interaction.HeldPart != null
                     ? "ПКМ — вращать деталь · Колесо — зум · R — сброс"
                     : "ПКМ — вращать объект · Колесо — зум · R — сброс";
@@ -511,7 +518,9 @@ namespace BORis
             {
                 var part = input.HeldPart;
                 if (!robot.CanPlace(part, true, out string reason)) return reason;
-                return input.DropAnchor == null ? "Перетащите деталь в отмеченное гнездо" : "Гнездо совпадает";
+                if (input.DropAnchor != null) return "Гнездо совпадает";
+                return !ShowControlHints ? "" : SettingsMenu.ToggleHoldEnabled
+                    ? "Выберите отмеченное гнездо" : "Перетащите деталь в отмеченное гнездо";
             }
             if (input.HeldLimb != null)
             {
@@ -526,6 +535,7 @@ namespace BORis
                 if (mount == null) return "";
                 target = mount.Seated ? mount.Seam : mount.Part;
                 if (mount.Welded) return mount.Label + " · шов готов";
+                if (!mount.Seated && !ShowControlHints) return mount.Label;
                 if (!mount.Seated) return SettingsMenu.ToggleHoldEnabled
                     ? mount.Label + " · ЛКМ взять, ещё раз — поставить" : mount.Label + " · перетащите из лотка в опору";
                 if (robot.WeldedLimbs != 0) return mount.Label + " · сварите стык";
@@ -641,6 +651,7 @@ namespace BORis
 
         void OnDestroy()
         {
+            GameplaySettings.ScaleChanged -= ApplyScale;
             if (diagnosisHelpButton != null) diagnosisHelpButton.onClick.RemoveListener(RevealDiagnosisHelp);
             if (closeDiagnosisButton != null) closeDiagnosisButton.onClick.RemoveListener(CloseDiagnosisPanel);
         }

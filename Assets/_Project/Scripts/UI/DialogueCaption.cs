@@ -59,7 +59,7 @@ namespace BORis
             if (current != message || !gameObject.activeSelf)
             {
                 current = message;
-                began = Time.unscaledTime;
+                began = Time.time;
                 int split = message.IndexOf(" · ", System.StringComparison.Ordinal);
                 string name = split < 0 ? "Мастер" : message[..split];
                 speaker.text = string.Join(" ", name.ToUpperInvariant().ToCharArray());
@@ -83,7 +83,7 @@ namespace BORis
                 Say(first, middle, end, first.EndsWith("..") || first.EndsWith("…") ? .54f : .32f,
                     string.Join(" ", parts, c, parts.Length - c));
             }
-            Animate(Time.unscaledTime - began);
+            Animate(Time.time - began);
         }
 
         internal void Say(string first, string middle, string end, float secondBeat = .31f, string tail = "")

@@ -392,7 +392,7 @@ namespace BORis
                 orbitDelta = new Vector2(
                     float.IsFinite(orbitDelta.x) ? orbitDelta.x : 0f,
                     float.IsFinite(orbitDelta.y) ? orbitDelta.y : 0f);
-                orbitDelta = Vector2.ClampMagnitude(orbitDelta, maximumPointerDelta);
+                orbitDelta = Vector2.ClampMagnitude(orbitDelta * GameplaySettings.TurnMultiplier, maximumPointerDelta);
                 if (orbitDelta.sqrMagnitude > 0f)
                 {
                     // Screen-relative axes make horizontal, vertical and diagonal
@@ -493,6 +493,7 @@ namespace BORis
         internal void FollowFirstSteps(Vector2 orbitDelta)
         {
             if (view == null || !LeavingBench) return;
+            orbitDelta *= GameplaySettings.TurnMultiplier;
             workYaw = Mathf.Clamp(workYaw + orbitDelta.x * .27f, -65f, 65f);
             workPitch = Mathf.Clamp(workPitch - orbitDelta.y * .24f, 12f, 50f);
             var focus = robot.InspectionPivot.position - Vector3.up * .12f;

@@ -32,6 +32,7 @@ namespace BORis
 
         string AssemblyHint()
         {
+            if (!RepairHUD.ShowControlHints) return "";
             if (State.LidOff)
             {
                 if (Within(station.Lid,.125f,.046f,.013f)) return "ЛКМ   ·   Вернуть крышку блока";
@@ -49,6 +50,11 @@ namespace BORis
 
         string BoardHint()
         {
+            if (!RepairHUD.ShowControlHints)
+            {
+                if (!applying) return hoveredPin >= 0 ? "Вывод " + (hoveredPin + 1) : "";
+                return heat <= 0 ? "Нет касания" : heat < 1 ? "Прогрев" : "Пайка";
+            }
             if (reading == 1 && (iron || hoveredPin < 0)) return "Цепь исправна   ·   E   Вернуть плату в корпус";
             if (!iron)
             {
@@ -63,11 +69,12 @@ namespace BORis
 
         void BoardIndicators()
         {
-            BenchKey(1,"E   Вернуть плату");
-            BenchKey(2,"Пробел   Прозвонка");
-            BenchKey(3,magnified ? "F   Вся плата" : "F   Лупа",magnified);
-            BenchKey(4,"1   Осмотр",!iron);
-            BenchKey(5,"2   Паяльник",iron);
+            bool hints = RepairHUD.ShowControlHints;
+            BenchKey(1,hints ? "E   Вернуть плату" : "Вернуть плату");
+            BenchKey(2,hints ? "Пробел   Прозвонка" : "Прозвонка");
+            BenchKey(3,magnified ? hints ? "F   Вся плата" : "Вся плата" : hints ? "F   Лупа" : "Лупа",magnified);
+            BenchKey(4,hints ? "1   Осмотр" : "Осмотр",!iron);
+            BenchKey(5,hints ? "2   Паяльник" : "Паяльник",iron);
 
             if (hoveredPin >= 0 && !iron)
             {
@@ -106,7 +113,7 @@ namespace BORis
                 "Защёлки   ·   " + ((State.Unlatched(0)?0:1)+(State.Unlatched(1)?0:1)) + " / 2";
             Label(new Rect(144,14,220,51),status,16,board && reading != 0 ? reading > 0 ? Teal : Gold : Paper,true,true);
             Fill(new Rect(W-(board?580:198),14,board?566:184,51),Ink,9);
-            BenchKey(0,"Esc   К Мире");
+            BenchKey(0,RepairHUD.ShowControlHints ? "Esc   К Мире" : "К Мире");
             Fill(new Rect(14,H-62,W-28,53),Ink,9);
             if (board) BoardIndicators();
             else if (!State.LidOff)

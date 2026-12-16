@@ -13,7 +13,7 @@ namespace BORis
         static readonly Color Wine = new(.48f,.13f,.18f);
         static readonly Color Mint = new(.45f,.865f,.78f);
         GUIStyle label;
-        float Scale => Mathf.Min(Screen.width / 1000f, Screen.height / 710f);
+        float Scale => GameplaySettings.BenchScale(1000, 710);
         float W => Screen.width / Scale;
         float H => Screen.height / Scale;
         Vector2 MouseGUI => new(pointer.x/Scale,H-pointer.y/Scale);
@@ -41,7 +41,8 @@ namespace BORis
             }
             string name = NameOf(hover);
             bool off = State.Off(hover);
-            if (Bolt(hover)) return name + (SettingsMenu.ToggleHoldEnabled ? "   ·   ЛКМ" : "   ·   держите ЛКМ");
+            if (Bolt(hover)) return !RepairHUD.ShowControlHints ? name
+                : name + (SettingsMenu.ToggleHoldEnabled ? "   ·   ЛКМ" : "   ·   держите ЛКМ");
             if (hover == Part.Tension) return name + (off ? "   ·   прижать" : "   ·   отвести");
             if (hover == Part.Drive) return name + (off ? "   ·   вернуть в корпус" : "   ·   на стенд");
             return name + (off ? "   ·   вернуть" : "   ·   снять");
@@ -111,41 +112,44 @@ namespace BORis
             Text(new Rect(35,24,250,24),Demo ? $"БОБ     /     ПРОБА   0{index+1}" : "БОБ     /     B-001",Brass,14,false,true);
             string where = service ? stand ? "Стенд ПР-2" : "Ремонт на верстаке" : "Проверка подноса";
             Text(new Rect(35,46,250,28),State.Finished ? "Обед подан" : where,State.Finished ? Mint : Paper,20,false,true);
-            Control(Button.View,service ? "B    К подносу" : "B    На верстак");
+            bool hints = RepairHUD.ShowControlHints;
+            Control(Button.View,service ? hints ? "B    К подносу" : "К подносу" : hints ? "B    На верстак" : "На верстак");
             Fill(new Rect(0,H-66,W,66),Ink);
             if (!service)
             {
-                Control(Button.Empty,"1    Пустой",load == Load.Empty);
-                Control(Button.Cup,"2    Чашка",load == Load.Cup);
-                Control(Button.Meal,"3    Обед",load == Load.Meal);
-                Control(Button.Test,lift > 0 ? "Пробел    Повторить" : "Пробел    Поднять",true);
+                Control(Button.Empty,hints ? "1    Пустой" : "Пустой",load == Load.Empty);
+                Control(Button.Cup,hints ? "2    Чашка" : "Чашка",load == Load.Cup);
+                Control(Button.Meal,hints ? "3    Обед" : "Обед",load == Load.Meal);
+                Control(Button.Test,lift > 0 ? hints ? "Пробел    Повторить" : "Повторить" : hints ? "Пробел    Поднять" : "Поднять",true);
             }
             else if (OnPad)
             {
-                Control(Button.Focus,stand ? "E    Общий план" : "E    Стенд");
+                Control(Button.Focus,stand ? hints ? "E    Общий план" : "Общий план" : hints ? "E    Стенд" : "Стенд");
                 if (stand)
                 {
                     if (!State.Replacement) Control(Button.Lid,OpenLid ? "Закрыть редуктор" : "Открыть редуктор");
                     if (!OpenLid)
                     {
-                        if (!Demo) Control(Button.Exchange,State.Replacement ? "X    Вернуть родной" : "X    Сменить ПР-2");
+                        if (!Demo) Control(Button.Exchange,State.Replacement
+                            ? hints ? "X    Вернуть родной" : "Вернуть родной"
+                            : hints ? "X    Сменить ПР-2" : "Сменить ПР-2");
                         Control(Button.Drive,"Вернуть в корпус");
-                        Control(Button.Test,"Пробел    Пуск",true);
+                        Control(Button.Test,hints ? "Пробел    Пуск" : "Пуск",true);
                     }
-                    else Text(new Rect(W-290,H-53,270,40),"A / D    Вращать вручную",Brass,16,true);
+                    else if (hints) Text(new Rect(W-290,H-53,270,40),"A / D    Вращать вручную",Brass,16,true);
                 }
             }
-            else
+            else if (hints)
             {
                 Text(new Rect(24,H-53,650,40),"ЛКМ    Выбрать деталь       ПКМ    Обзор       Колесо    Ближе       F    Центр",Paper);
             }
-            string help = Demo ? "Tab   Случай     R   Сброс" : "Esc   Выйти";
+            string help = hints ? "Tab   Случай     R   Сброс" : "";
             if (OnPad && Demo) Text(new Rect(W-230,67,212,26),help,Mint,14,true);
             if (!OnPad && Demo) Text(new Rect(service ? W-242 : 400,H-53,service ? 225 : W-660,40),help,Mint,15,true);
             if (!Demo)
             {
                 Fill(new Rect(18,82,283,36),Ink);
-                Text(new Rect(35,82,260,36),$"К выплате   {session.NetReward}     ·     Esc   Выйти",Mint,16);
+                Text(new Rect(35,82,260,36),$"К выплате   {session.NetReward}" + (hints ? "     ·     Esc   Выйти" : ""),Mint,16);
                 if (session.CustomerCheckpointPending || stand && OpenLid && !State.GearUsed)
                 {
                     Fill(new Rect(18,118,476,39),Ink);
@@ -162,7 +166,7 @@ namespace BORis
                 Fill(new Rect(x,y,318,40),Ink);
                 Text(new Rect(x,y,318,40),hint,Paper,16,true);
             }
-            if (Time.unscaledTime < noteUntil && !Busy)
+            if (Time.time < noteUntil && !Busy)
             {
                 Fill(new Rect(W/2-344,H-121,688,40),Ink);
                 Text(new Rect(W/2-344,H-121,688,40),note,Paper,16,true);

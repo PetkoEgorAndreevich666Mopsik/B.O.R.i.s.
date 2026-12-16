@@ -76,10 +76,9 @@ namespace BORis
             remark.text = internalOrder ? "Вторая рука и обе ноги." : order.PersonalRemark;
             error.text = internalOrder ? "Вернуть Борису связь и ход,\nчтобы вместе открыть приём." : order.RequirementsFor(service.Robot.IsMira);
             error.color = Ink;
-            closeLabel.text = RepairHUD.ShowControlHints ? "Esc   Закрыть" : "Закрыть";
             stamp.gameObject.SetActive(false);
             accept.gameObject.SetActive(true);
-            openedAt = Time.unscaledTime;
+            openedAt = Time.time;
             root.SetAsLastSibling();
             root.gameObject.SetActive(true);
             Canvas.willRenderCanvases += UpdateLayout;
@@ -96,13 +95,11 @@ namespace BORis
                 error.color = new Color(.62f,.19f,.07f);
                 return;
             }
-            stampedAt = Time.unscaledTime;
+            stampedAt = Time.time;
             accept.gameObject.SetActive(false);
             stamp.gameObject.SetActive(true);
             error.color = Seal;
-            error.text = RepairHUD.ShowControlHints
-                ? SettingsMenu.ToggleHoldEnabled ? "Нажмите на корпус, затем на опору верстака." : "Удерживайте ЛКМ на корпусе и отпустите над опорой верстака."
-                : "Перенесите робота на верстак.";
+            UpdateLayout();
             WorkshopAudio.Play(WorkshopSound.ConnectorOn, .25f);
         }
 
@@ -133,7 +130,7 @@ namespace BORis
             imprint.GetComponentInChildren<Text>(true).text = "ВЫПОЛНЕНО";
             imprint.gameObject.SetActive(true);
             Object.Destroy(slip.gameObject, 3.5f);
-            for (float t = 0; t < 3f && slip != null; t += Time.unscaledDeltaTime)
+            for (float t = 0; t < 3f && slip != null; t += Time.deltaTime)
             {
                 group.alpha = Mathf.Clamp01((3 - t) * 3);
                 imprint.localScale = Vector3.one * (1 + .25f * Mathf.Exp(-t * 19) * Mathf.Cos(t * 32));
@@ -144,12 +141,16 @@ namespace BORis
 
         void UpdateLayout()
         {
-            float scale = Mathf.Min(root.rect.width / 1150f, root.rect.height / 706f);
-            float t = Mathf.SmoothStep(0, 1, (Time.unscaledTime - openedAt) / .22f);
+            closeLabel.text = RepairHUD.ShowControlHints ? "Esc   Закрыть" : "Закрыть";
+            float scale = GameplaySettings.DocumentScale * Mathf.Min(root.rect.width / 1150f, root.rect.height / 706f);
+            float t = Mathf.SmoothStep(0, 1, (Time.time - openedAt) / .22f);
             sheet.localScale = Vector3.one * scale;
             sheet.anchoredPosition = new Vector2((left ? 1 : -1) * (8 + 30 * t), -14 * (1 - t)) * scale;
             if (!stamp.gameObject.activeSelf) return;
-            float age = Time.unscaledTime - stampedAt;
+            error.text = RepairHUD.ShowControlHints
+                ? SettingsMenu.ToggleHoldEnabled ? "Нажмите на корпус, затем на опору верстака." : "Удерживайте ЛКМ на корпусе и отпустите над опорой верстака."
+                : "Перенесите робота на верстак.";
+            float age = Time.time - stampedAt;
             stamp.localScale = Vector3.one * (1 + .25f * Mathf.Exp(-age * 19) * Mathf.Cos(age * 32));
         }
 

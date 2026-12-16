@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -8,24 +9,26 @@ using UnityEngine.UI;
 namespace BORis
 {
     [DefaultExecutionOrder(-500)]
-    public sealed class WorkshopSaveMenu : MonoBehaviour
+    public sealed class WorkshopSaveMenu : MenuPage
     {
-        static readonly Color Cream = new(.98f, .94f, .84f);
-        static readonly Color Amber = new(1f, .74f, .35f);
-        static readonly Color Ink = new(.055f, .12f, .12f, .99f);
         WorkshopSession session;
-        GameObject panel, toast, previousFocus;
-        Button resume, save, exit;
-        Text status, notice, summary, shortcuts;
+        InteractionController interaction;
+        SettingsMenu settings;
+        RectTransform veil, home, sheet;
+        GameObject toast, previousFocus;
+        Button resume, save, options, load, controls, exit, quit, returnTo, first;
+        Text status, notice, summary, order, stamp, shortcuts, error;
         CursorLockMode previousCursor;
         bool previousVisibility, previousAudioPause, closing, leaving;
         float previousScale, dismissAt;
+        Action back;
 
         public bool IsOpen { get; private set; }
 
         internal void Bind(WorkshopSession owner)
         {
             session = owner;
+            interaction = GetComponent<InteractionController>();
             var canvas = new GameObject("SaveCanvas", typeof(RectTransform), typeof(Canvas),
                 typeof(CanvasScaler), typeof(GraphicRaycaster));
             canvas.transform.SetParent(transform, false);
@@ -35,29 +38,63 @@ namespace BORis
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1600, 900);
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
-
-            var veil = Box(canvas.transform, "Pause", 0, 0, 0, new Color(.01f, .04f, .04f, .69f));
+            settings = canvas.AddComponent<SettingsMenu>();
+            var shade = Box(canvas.transform, "Pause", 0, 0, 0, 0, new Color(.012f, .048f, .048f, .86f));
+            shade.raycastTarget = true;
+            veil = shade.rectTransform;
             veil.anchorMin = Vector2.zero;
             veil.anchorMax = Vector2.one;
-            panel = veil.gameObject;
-            var page = Box(veil, "C-07", 0, 600, 510, Ink);
-            Box(page, "Rule", 253, 600, 4, Amber);
-            Line(page, "Header", 205, 20, Amber).text = "М А С Т Е Р С К А Я    C-07      /      П А У З А";
-            summary = Line(page, "Shift", 146, 30, Cream);
-            resume = Action(page, "ResumeWorkshop", 64, "Продолжить", Resume);
-            save = Action(page, "SaveWorkshop", -4, "Сохранить", () => Save(false));
-            exit = Action(page, "SaveAndLeave", -72, "Сохранить и выйти в меню", () => Save(true));
-            Link(save, resume, exit);
-            status = Line(page, "SaveStatus", -144, 19, Amber);
-            shortcuts = Line(page, "Shortcuts", -210, 17, Cream);
-            panel.SetActive(false);
-
-            var banner = Box(canvas.transform, "QuickSave", -65, 604, 76, Ink);
-            banner.anchorMin = banner.anchorMax = new Vector2(.5f, 1f);
-            banner.GetComponent<Image>().raycastTarget = false;
+            home = Page("C-07", "Пауза");
+            Box(home, "MenuPaper", 77, 222, 525, 510, new Color(.038f, .105f, .105f, .88f));
+            resume = Item(home, "ResumeWorkshop", "Продолжить", 248, Resume);
+            save = Item(home, "SaveWorkshop", "Сохранить", 311, Save);
+            load = Item(home, "LoadWorkshop", "Загрузить игру", 374, Slots);
+            options = Item(home, "WorkshopSettings", "Настройки", 437,
+                () => settings.OpenFrom(home.gameObject, veil, options.gameObject));
+            controls = Item(home, "WorkshopControls", "Управление", 500, Controls);
+            exit = Item(home, "SaveAndLeave", "Главное меню", 585, () => Leave(false));
+            quit = Item(home, "QuitWorkshop", "Выход из игры", 648, () =>
+                Confirm("Выйти из игры?", session.IsProgressReady ? "Перед выходом мастерская будет сохранена."
+                    : "Файл мастерской останется без изменений.", "Выйти", quit, () => Leave(true)));
+            Box(home, "Rule", 115, 571, 335, 1, Muted);
+            Box(home, "Record", 785, 245, 664, 422, new Color(.067f, .152f, .15f, .94f));
+            Box(home, "Accent", 785, 245, 664, 4, Gold);
+            summary = Field(292, "Shift", "С М Е Н А");
+            order = Field(403, "Order", "З А К А З");
+            stamp = Field(514, "LastSave", "П О С Л Е Д Н Я Я    З А П И С Ь");
+            status = Label(home, "SaveStatus", "", 785, 679, 670, 96, 23, Gold);
+            shortcuts = Label(home, "Shortcuts", "", 115, 790, 925, 52, 21, Muted);
+            veil.gameObject.SetActive(false);
+            var banner = Box(canvas.transform, "QuickSave", 0, 0, 720, 76, Ink);
+            banner.rectTransform.anchorMin = banner.rectTransform.anchorMax = new Vector2(.5f, 1f);
+            banner.rectTransform.anchoredPosition = Vector2.down * 65;
             toast = banner.gameObject;
-            notice = Line(banner, "QuickSaveStatus", 0, 20, Cream);
+            notice = Label(toast.transform, "QuickSaveStatus", "", 14, 0, 692, 76, 22, Cream, false, TextAnchor.MiddleCenter);
             toast.SetActive(false);
+        }
+
+        RectTransform Page(string name, string title)
+        {
+            var page = Frame(veil, name, 0, 0, 1600, 900);
+            Center(page);
+            Fit(page);
+            Mark(page);
+            Label(page, "Heading", title, 110, 114, 1370, 94, 61, Cream, true);
+            return page;
+        }
+
+        Text Field(int y, string name, string title)
+        {
+            Label(home, name + "Label", title, 841, y, 510, 30, 17, Gold, true);
+            return Label(home, name, "", 840, y + 30, 563, 64, 28, Cream);
+        }
+
+        Button Item(Transform root, string name, string title, int y, UnityEngine.Events.UnityAction action, int x = 96)
+        {
+            var button = Control(root, name, x, y, 450, 54, action);
+            Style(button, title, 29);
+
+            return button;
         }
 
         void Update()
@@ -66,15 +103,28 @@ namespace BORis
             if (toast.activeSelf && Time.unscaledTime >= dismissAt) toast.SetActive(false);
             var keys = Keyboard.current;
             if (keys == null) return;
-            if (IsOpen && (keys.escapeKey.wasPressedThisFrame || keys.pKey.wasPressedThisFrame)) Resume();
-            else if (!IsOpen && keys.pKey.wasPressedThisFrame) Open();
-            else if (keys.f5Key.wasPressedThisFrame) Save(false);
+            bool escape = keys.escapeKey.wasPressedThisFrame;
+            if (!IsOpen)
+            {
+                if (keys.pKey.wasPressedThisFrame || escape && interaction.CanPauseWithEscape) Open();
+                else if (keys.f5Key.wasPressedThisFrame) Save();
+                return;
+            }
+            if (keys.pKey.wasPressedThisFrame) Resume();
+            else if (settings.IsOpen) return;
+            else if (escape)
+            {
+                if (sheet != null) back();
+                else Resume();
+            }
+            else if (keys.f5Key.wasPressedThisFrame && sheet == null) Save();
+            else if (EventSystem.current?.currentSelectedGameObject == null) Focus(first);
         }
 
         void Open()
         {
             IsOpen = true;
-            GetComponent<InteractionController>().InterruptGesture();
+            interaction.InterruptGesture();
             previousCursor = Cursor.lockState;
             previousVisibility = Cursor.visible;
             previousFocus = EventSystem.current?.currentSelectedGameObject;
@@ -85,30 +135,199 @@ namespace BORis
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             toast.SetActive(false);
+            veil.gameObject.SetActive(true);
             bool ready = session.IsProgressReady;
             save.interactable = ready;
-            shortcuts.text = ready ? "P / Esc   Продолжить           F5   Сохранить" : "P / Esc   Продолжить";
-            exit.GetComponentInChildren<Text>().text = ready ? "Сохранить и выйти в меню" : "В меню без сохранения";
-            Link(resume, exit, ready ? save : exit);
-            Link(exit, ready ? save : resume, resume);
-            summary.text = ready ? $"День {session.Day}    /    {session.ActiveOrder?.ClientName ?? "Мастерская"}" : "Ошибка загрузки";
-            status.text = !ready ? "Мастерская не загружена. При выходе файл останется без изменений."
-                : session.LastSavedUtcTicks > 0
-                ? $"Последняя запись   {new DateTime(session.LastSavedUtcTicks, DateTimeKind.Utc).ToLocalTime():dd.MM   HH:mm:ss}"
-                : "Первая смена";
-            panel.SetActive(true);
-            resume.Select();
+            shortcuts.text = ready ? "P  /  Esc     Продолжить             F5     Сохранить" : "P  /  Esc     Продолжить";
+            ((Text)exit.targetGraphic).text = ready ? "Главное меню" : "В меню без сохранения";
+            status.text = ready ? "При выходе в меню игра сохранится." : "Ошибка загрузки. Файл останется без изменений.";
+            var buttons = new List<Button> { resume, save, load, options, controls, exit, quit };
+            buttons.RemoveAll(button => !button.interactable);
+            for (int i = 0; i < buttons.Count; i++)
+                Link(buttons[i], buttons[(i + buttons.Count - 1) % buttons.Count], buttons[(i + 1) % buttons.Count]);
+            var weather = FindAnyObjectByType<CoastalWeather>();
+            int mins = weather == null ? 0 : (int)(weather.Hour * 60);
+            summary.text = ready ? $"День {session.Day}     /     {mins / 60:00}:{mins % 60:00}     /     Выполнено  {session.CompletedOrders}" : "Ошибка загрузки";
+            order.text = !ready ? "—" : session.ActiveOrder != null ? session.ActiveOrder.ClientName + "    ·    " + (session.IsIntroductionPending ? "C-07" : session.ActiveOrder.OrderId)
+                : session.IsIntroductionPending ? "Первая смена" : "Приём открыт";
+            RefreshStamp();
+            returnTo = resume;
+            Home();
             WorkshopAudio.Play(WorkshopSound.UiClick, .15f);
         }
 
-        void Resume() => closing = !leaving;
+        void RefreshStamp() => stamp.text = session.LastSavedUtcTicks > 0
+            ? new DateTime(session.LastSavedUtcTicks, DateTimeKind.Utc).ToLocalTime().ToString("dd.MM.yyyy     /     HH:mm:ss")
+            : "Записей пока нет";
 
-        // Keep gameplay and every input reader suspended through the click/key event.
+        void Home()
+        {
+            ClearSheet();
+            Fit(home);
+            home.gameObject.SetActive(true);
+            Focus(first = returnTo);
+        }
+
+        void ClearSheet()
+        {
+            if (sheet == null) return;
+            sheet.gameObject.SetActive(false);
+            Destroy(sheet.gameObject);
+            sheet = null;
+        }
+
+        void Begin(string title, Button source, Action cancel = null)
+        {
+            ClearSheet();
+            returnTo = source;
+            back = cancel ?? Home;
+            home.gameObject.SetActive(false);
+            sheet = Page("PausePage", title);
+            error = Label(sheet, "Problem", "", 112, 525, 1152, 76, 22, Gold);
+        }
+
+        void Controls()
+        {
+            Begin("Управление", controls);
+            bool bob = session.BobState != null;
+            Section(115, "В МАСТЕРСКОЙ", new[]
+            {
+                ("W A S D", "Двигаться"), ("Мышь", "Осмотреться"), ("ЛКМ", "Взаимодействовать"),
+                ("Tab", "Планшет и журнал"), ("F5", "Сохранить"), ("P", "Пауза в любой момент")
+            });
+            if (bob) Section(812, "ПОДНОС БОБА", new[]
+            {
+                ("ЛКМ", SettingsMenu.ToggleHoldEnabled ? "Нажать для крепежа" : "Удерживать для крепежа"),
+                ("ПКМ", "Повернуть, колесо — приблизить"), ("B  /  E", "Поднос и верстак  /  Стенд"),
+                ("1  2  3", "Пустой поднос, чашка, обед"), ("Пробел", "Поднять поднос или пустить привод"),
+                ("A  /  D", "Вращать передачу вручную")
+            });
+            else Section(812, "ЗА ВЕРСТАКОМ", new[]
+            {
+                ("ЛКМ", SettingsMenu.ToggleHoldEnabled ? "Взять и отпустить за два нажатия" : "Удерживать для захвата"),
+                ("ПКМ", "Повернуть"), ("Колесо", "Приблизить или отдалить"),
+                ("1", "Взять или убрать щётку"),
+                ("R", "Выровнять"),
+                ("Esc", "Отменить действие или выйти")
+            });
+            Focus(first = Item(sheet, "BackToPause", "Esc     Назад", 790, Home));
+        }
+
+        void Section(int x, string heading, (string key, string action)[] lines)
+        {
+            Box(sheet, "Paper", x - 22, 223, 664, 516, new Color(.038f, .105f, .105f, .9f));
+            Label(sheet, "Title", heading, x, 247, 630, 42, 22, Gold, true);
+            int y = 309;
+            foreach (var (key, action) in lines)
+            {
+                Box(sheet, "Line", x, y, 620, 1, new Color(1, 1, 1, .26f));
+                Label(sheet, "Key", key, x, y, 156, 64, 22, Gold, true);
+                Label(sheet, "Action", action, x + 161, y, 456, 64, 23, Cream);
+                y += 68;
+            }
+        }
+
+        void Slots()
+        {
+            Begin("Загрузить игру", load);
+            var cancel = Item(sheet, "BackToPause", "Esc     Назад", 790, Home);
+            var choices = new List<Button>();
+            for (int i = 1; i <= WorkshopProfiles.Count; i++)
+            {
+                int slot = i;
+                var store = new WorkshopProgressStore(WorkshopProfiles.PathFor(i), 2);
+                store.TryLoad(out var data, out var note);
+                bool current = session.SavePath == store.FilePath;
+                var card = Control(sheet, "Slot" + i, 0, 0, 392, 490, () =>
+                {
+                    if (data == null) { Slots(); return; }
+                    string message = current ? "Изменения после этой записи будут потеряны."
+                        : session.IsProgressReady ? "Перед переходом текущая мастерская будет сохранена."
+                        : "Недоступная мастерская останется без изменений.";
+                    Confirm($"Загрузить мастерскую {slot:00}?", message, "Загрузить", load,
+                        () => Load(slot, data), Slots);
+                });
+                DrawCard(card, slot, data, note.Length > 0, current ? "Заново из записи" : "Загрузить");
+                if (data == null && note.Length == 0)
+                {
+                    ((Text)card.targetGraphic).text = "";
+                    card.interactable = false;
+                }
+                else choices.Add(card);
+            }
+            for (int i = 0; i < choices.Count; i++)
+                Link(choices[i], cancel, cancel, choices[(i+choices.Count-1)%choices.Count], choices[(i+1)%choices.Count]);
+            first = choices.Count > 0 ? choices[0] : cancel;
+            Link(cancel, first, first);
+            Focus(first);
+        }
+
+        void Confirm(string title, string message, string verb, Button source, UnityEngine.Events.UnityAction confirm, Action cancel = null)
+        {
+            Begin(title, source, cancel);
+            Box(sheet, "Document", 114, 280, 1152, 225, Ink);
+            Label(sheet, "Warning", message, 161, 313, 1040, 148, 30, Cream);
+            var no = Item(sheet, "CancelButton", "Отмена", 775, () => back());
+            var yes = Item(sheet, "ConfirmButton", verb, 775, confirm, 571);
+            Link(no, yes, yes, yes, yes);
+            Link(yes, no, no, no, no);
+            Focus(first = no);
+        }
+
+        void Load(int slot, WorkshopProgress expected)
+        {
+            if (leaving || closing) return;
+            var store = new WorkshopProgressStore(WorkshopProfiles.PathFor(slot), 2);
+            if (!Application.CanStreamedLevelBeLoaded("CoastalWorkshop") || !store.TryLoad(out var data, out _)
+                || data == null || JsonUtility.ToJson(data) != JsonUtility.ToJson(expected))
+            {
+                error.text = "Запись изменилась или недоступна. Выберите мастерскую заново.";
+                return;
+            }
+            if (!session.TryLoadSlot(slot, out var reason))
+            {
+                RefreshStamp();
+                error.text = reason;
+                return;
+            }
+            leaving = true;
+            SceneManager.LoadSceneAsync("CoastalWorkshop");
+        }
+
+        void Leave(bool application)
+        {
+            if (leaving || closing) return;
+            Text feedback = application ? error : status;
+            if (!application && !Application.CanStreamedLevelBeLoaded("main_menu"))
+            {
+                feedback.text = "Главное меню недоступно.";
+                return;
+            }
+            if (session.IsProgressReady && !session.TrySaveNow(out var reason, true))
+            {
+                feedback.text = reason;
+                WorkshopAudio.Play(WorkshopSound.Hint, .19f);
+                return;
+            }
+            leaving = true;
+            if (application) MainMenu.Exit();
+            else SceneManager.LoadSceneAsync("main_menu");
+        }
+
+        void Resume()
+        {
+            if (leaving) return;
+            if (settings.IsOpen) settings.Close();
+            ClearSheet();
+            closing = true;
+        }
+
+        // Keep gameplay suspended through the entire press, including release.
         void LateUpdate()
         {
             if (!closing || Mouse.current?.leftButton.isPressed == true) return;
             closing = false;
-            panel.SetActive(false);
+            veil.gameObject.SetActive(false);
             Restore();
             EventSystem.current?.SetSelectedGameObject(previousFocus);
         }
@@ -127,77 +346,24 @@ namespace BORis
             if (IsOpen) Restore();
         }
 
-        void Save(bool leave)
+        void Save()
         {
             if (leaving || closing) return;
-            if (leave && !Application.CanStreamedLevelBeLoaded("main_menu"))
-            {
-                status.text = "Главное меню недоступно.";
-                return;
-            }
-            string message = session.SaveStatus;
-            bool saved = session.IsProgressReady && session.TrySaveNow(out message, leave);
-            if (leave && (saved || !session.IsProgressReady))
-            {
-                leaving = true;
-                SceneManager.LoadSceneAsync("main_menu");
-                return;
-            }
+            bool saved = session.TrySaveNow(out string message);
             if (saved) message = "Мастерская сохранена.";
             WorkshopAudio.Play(saved ? WorkshopSound.PaperLift : WorkshopSound.Hint, .19f);
-            if (IsOpen) status.text = message;
+            if (IsOpen)
+            {
+                status.text = message;
+                RefreshStamp();
+            }
             else
             {
                 notice.text = message;
-                notice.color = saved ? Cream : Amber;
+                notice.color = saved ? Cream : Gold;
                 dismissAt = Time.unscaledTime + (saved ? 2f : 5f);
                 toast.SetActive(true);
             }
         }
-
-        static RectTransform Box(Transform parent, string name, float y, float width, float height, Color color)
-        {
-            var box = new GameObject(name, typeof(RectTransform)).AddComponent<Image>();
-            box.transform.SetParent(parent, false);
-            box.rectTransform.anchoredPosition = Vector2.up * y;
-            box.rectTransform.sizeDelta = new Vector2(width, height);
-            box.color = color;
-            return box.rectTransform;
-        }
-
-        static Text Line(Transform parent, string name, float y, int size, Color color)
-        {
-            var text = new GameObject(name, typeof(RectTransform)).AddComponent<Text>();
-            text.transform.SetParent(parent, false);
-            text.rectTransform.anchoredPosition = Vector2.up * y;
-            text.rectTransform.sizeDelta = new Vector2(530, 66);
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            text.fontSize = size;
-            text.alignment = TextAnchor.MiddleCenter;
-            text.color = color;
-            text.raycastTarget = false;
-            return text;
-        }
-
-        static Button Action(Transform page, string name, float y, string label, UnityEngine.Events.UnityAction action)
-        {
-            var root = Box(page, name, y, 512, 58, Color.white);
-            var button = root.gameObject.AddComponent<Button>();
-            button.targetGraphic = root.GetComponent<Image>();
-            var palette = button.colors;
-            palette.normalColor = new Color(.1f, .21f, .2f);
-            palette.selectedColor = palette.highlightedColor = new Color(.35f, .27f, .15f);
-            palette.pressedColor = new Color(.25f, .18f, .1f);
-            button.colors = palette;
-            button.onClick.AddListener(action);
-            root.gameObject.AddComponent<UiSoundFeedback>();
-            Line(root, "Caption", 0, 24, Cream).text = label;
-            return button;
-        }
-
-        static void Link(Button button, Button up, Button down) => button.navigation = new Navigation
-        {
-            mode = Navigation.Mode.Explicit, selectOnUp = up, selectOnDown = down
-        };
     }
 }

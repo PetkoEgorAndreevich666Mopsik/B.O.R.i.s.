@@ -3,7 +3,6 @@ using BORis;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
@@ -152,9 +151,9 @@ public sealed class WorkshopControlsTests
         Assert.That(reticle.rectTransform.anchoredPosition, Is.EqualTo(Vector2.zero));
         Assert.That(reticle.raycastTarget, Is.False);
         Assert.That(reticle.canvasRenderer.GetMesh().vertexCount, Is.GreaterThan(0));
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.E));
+        PlayInput.Set(keyboard[Key.E], true);
         yield return null;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        PlayInput.Set(keyboard[Key.E], false);
         yield return null;
         Assert.That(control.IsOn, Is.False);
         yield return PressInteract();
@@ -207,7 +206,8 @@ public sealed class WorkshopControlsTests
 
     IEnumerator PressInteract()
     {
-        yield return WorkshopTestInput.Interact(.65f);
+        yield return PlayInput.Click();
+        yield return new WaitForSeconds(.65f);
         Physics.SyncTransforms();
     }
 

@@ -136,6 +136,10 @@ public sealed class MainMenuFlowTests
     {
         yield return new WaitForSecondsRealtime(.52f);
         var canvas = GameObject.Find("MenuCanvas").GetComponent<Canvas>();
+        var backdrop = GameObject.Find("Illustration").GetComponent<RawImage>();
+        if (backdrop.texture.name is "room" or "morning")
+            yield return new WaitUntil(() => backdrop.color.a == 0,
+                TimeSpan.FromSeconds(2), () => Assert.Fail("The workshop backdrop did not fade in"));
         Canvas.ForceUpdateCanvases();
         foreach (var text in canvas.GetComponentsInChildren<Text>())
         {
@@ -149,7 +153,7 @@ public sealed class MainMenuFlowTests
         {
             // This camera normally shows only a clear colour behind the overlay.
             camera.cullingMask = ~0;
-            SaveFrame(camera, GameObject.Find("Status").GetComponent<Text>(), name, true);
+            SaveFrame(camera, canvas.GetComponentInChildren<Text>(), name, true);
         }
         finally { camera.cullingMask = mask; }
     }
@@ -288,98 +292,69 @@ public sealed class MainMenuFlowTests
     }
 
     [UnityTest]
-    public IEnumerator SettingsDropdownRowsAreReadableAndSelectAnOption()
+    public IEnumerator SettingsRowsAreReadableAndSelectAnOption()
     {
+        using var preferences = new SettingsSnapshot();
         Click(ButtonNamed("SettingsButton"));
-        yield return null;
-        foreach (var dropdown in Object.FindObjectsByType<Dropdown>())
+        yield return MenuCapture("11-display");
+        foreach (string name in new[] { "ScreenMode", "Resolution", "Quality", "FrameRate", "VSync" })
         {
-            ExecuteEvents.Execute(dropdown.gameObject,
-                new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerClickHandler);
-            yield return new WaitForSecondsRealtime(.2f);
-            var list = GameObject.Find("Dropdown List");
-            Assert.That(list, Is.Not.Null);
-            var rows = list.GetComponentsInChildren<Toggle>();
-            Assert.That(rows.Length, Is.EqualTo(dropdown.options.Count));
-            var scroll = list.GetComponent<ScrollRect>();
-            if (scroll.content.rect.height > scroll.viewport.rect.height + 96f)
-            {
-                scroll.verticalNormalizedPosition = 1f;
-                Canvas.ForceUpdateCanvases();
-                float before = scroll.content.anchoredPosition.y;
-                ExecuteEvents.Execute(scroll.gameObject,
-                    new PointerEventData(EventSystem.current) { scrollDelta = new Vector2(0f, -6f) }, ExecuteEvents.scrollHandler);
-                Assert.That(scroll.content.anchoredPosition.y - before, Is.InRange(64f, 128f),
-                    "One wheel notch should move two to four rows.");
-            }
-            foreach (var row in rows)
-            {
-                var label = row.GetComponentInChildren<Text>();
-                Assert.That(label.text, Is.Not.Empty);
-                Assert.That(label.font, Is.Not.Null);
-                Assert.That(label.preferredHeight, Is.LessThanOrEqualTo(label.rectTransform.rect.height));
-                var selection = row.graphic.rectTransform;
-                Assert.That(selection.rect.width, Is.EqualTo(((RectTransform)row.transform).rect.width).Within(.1f));
-                Assert.That(selection.rect.height, Is.EqualTo(((RectTransform)row.transform).rect.height).Within(.1f));
-                Assert.That(row.graphic.transform.GetSiblingIndex(), Is.LessThan(label.transform.GetSiblingIndex()));
-            }
-            int selected = dropdown.value == 0 && rows.Length > 1 ? 1 : 0;
-            ExecuteEvents.Execute(rows[selected].gameObject,
-                new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerClickHandler);
-            float deadline = Time.realtimeSinceStartup + 1f;
-            while (GameObject.Find("Dropdown List") != null && Time.realtimeSinceStartup < deadline) yield return null;
-            Assert.That(dropdown.value, Is.EqualTo(selected));
-            Assert.That(GameObject.Find("Dropdown List"), Is.Null);
+            var row = ButtonNamed(name);
+            var value = row.transform.Find("Value").GetComponent<Text>();
+            string previous = value.text;
+            Click(row);
+            Assert.That(value.text, Is.Not.Empty);
+            if (name != "Resolution" || Screen.resolutions.Any(r => r.width != Screen.width || r.height != Screen.height))
+                Assert.That(value.text, Is.Not.EqualTo(previous), name);
+            ExecuteEvents.Execute(row.gameObject, new AxisEventData(EventSystem.current) { moveDir = MoveDirection.Left },
+                ExecuteEvents.moveHandler);
+            Assert.That(value.text, Is.EqualTo(previous), name);
         }
+        Click(ButtonNamed("SoundTab"));
+        yield return MenuCapture("12-audio");
+        Assert.That(Object.FindObjectsByType<Slider>().Length, Is.EqualTo(5));
+        Click(ButtonNamed("GameTab"));
+        yield return MenuCapture("13-game");
+        Click(ButtonNamed("BackButton"));
     }
 
     [UnityTest]
     public IEnumerator SettingsPreviewCancelAndApplyRememberVolume()
     {
+        using var preferences = new SettingsSnapshot();
         const string key = "BORis.Audio.Volume";
-        bool hadVolume = PlayerPrefs.HasKey(key);
         float originalVolume = PlayerPrefs.GetFloat(key, 1f);
-        float listenerVolume = AudioListener.volume;
-        string[] displayKeys = { "BORis.Display.Width", "BORis.Display.Height", "BORis.Display.Mode" };
-        bool[] existed = displayKeys.Select(PlayerPrefs.HasKey).ToArray();
-        int[] previous = displayKeys.Select(k => PlayerPrefs.GetInt(k)).ToArray();
-        try
+        void OpenSound()
         {
             Click(ButtonNamed("SettingsButton"));
-            yield return null;
-            var slider = Object.FindAnyObjectByType<Slider>();
-            Assert.That(slider, Is.Not.Null);
-            Assert.That(Object.FindObjectsByType<Dropdown>().Length, Is.EqualTo(2));
-            slider.value = .35f;
-            Assert.That(AudioListener.volume, Is.EqualTo(.35f).Within(.001f));
-            Click(ButtonNamed("BackButton"));
-            Assert.That(AudioListener.volume, Is.EqualTo(originalVolume).Within(.001f));
-            Click(ButtonNamed("SettingsButton"));
-            slider.value = .6f;
-            Click(ButtonNamed("ApplyButton"));
-            Assert.That(PlayerPrefs.GetFloat(key), Is.EqualTo(.6f).Within(.001f));
-            Click(ButtonNamed("SettingsButton"));
-            Assert.That(slider.value, Is.EqualTo(.6f).Within(.001f));
-            Click(ButtonNamed("BackButton"));
+            Click(ButtonNamed("SoundTab"));
         }
-        finally
-        {
-            if (hadVolume) PlayerPrefs.SetFloat(key, originalVolume); else PlayerPrefs.DeleteKey(key);
-            for (int i = 0; i < displayKeys.Length; i++)
-                if (existed[i]) PlayerPrefs.SetInt(displayKeys[i], previous[i]); else PlayerPrefs.DeleteKey(displayKeys[i]);
-            PlayerPrefs.Save();
-            AudioListener.volume = listenerVolume;
-        }
+        OpenSound();
+        yield return null;
+        GameObject.Find("Volume0").GetComponentInChildren<Slider>().value = 35;
+        Assert.That(AudioListener.volume, Is.EqualTo(.35f).Within(.001f));
+        Click(ButtonNamed("BackButton"));
+        Assert.That(AudioListener.volume, Is.EqualTo(originalVolume).Within(.001f));
+        OpenSound();
+        GameObject.Find("Volume0").GetComponentInChildren<Slider>().value = 60;
+        Click(ButtonNamed("ApplyButton"));
+        Assert.That(PlayerPrefs.GetFloat(key), Is.EqualTo(.6f).Within(.001f));
+        OpenSound();
+        Assert.That(GameObject.Find("Volume0").GetComponentInChildren<Slider>().value, Is.EqualTo(60));
+        Click(ButtonNamed("BackButton"));
     }
 
     [UnityTest]
     public IEnumerator SettingsHoldModeChangesOnlyAfterApply()
     {
+        using var preferences = new SettingsSnapshot();
         Click(ButtonNamed("SettingsButton"));
+        Click(ButtonNamed("GameTab"));
         Click(ButtonNamed("HoldModeButton"));
         Assert.That(SettingsMenu.ToggleHoldEnabled, Is.False);
         Click(ButtonNamed("BackButton"));
         Click(ButtonNamed("SettingsButton"));
+        Click(ButtonNamed("GameTab"));
         Click(ButtonNamed("HoldModeButton"));
         Click(ButtonNamed("ApplyButton"));
         Assert.That(SettingsMenu.ToggleHoldEnabled, Is.True);

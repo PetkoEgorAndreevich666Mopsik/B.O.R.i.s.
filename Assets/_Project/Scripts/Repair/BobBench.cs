@@ -50,9 +50,9 @@ namespace BORis
         {
             if (!session.SpareDriveOnBench)
             {
-                Say(session.SpareDriveDelivered ? "Esc   ·   Возьмите ПР-2 из правого ящика А-02." :
-                    session.SpareDriveOrdered ? "Esc   ·   Заберите коробку у окна." :
-                    "Esc   ·   Закажите привод на терминале или восстановите родной блок.");
+                Say((RepairHUD.ShowControlHints ? "Esc   ·   " : "") + (session.SpareDriveDelivered
+                    ? "Возьмите ПР-2 из правого ящика А-02." : session.SpareDriveOrdered
+                    ? "Заберите коробку у окна." : "Закажите привод на терминале или восстановите родной блок."));
                 return;
             }
             Run(Exchange());
@@ -127,7 +127,7 @@ namespace BORis
         void Say(string message, float duration = 3)
         {
             note = message;
-            noteUntil = Time.unscaledTime + duration;
+            noteUntil = Time.time + duration;
         }
 
         void Commit()
@@ -168,8 +168,9 @@ namespace BORis
                 service = !service;
                 lift = 0;
                 if (!service && State.Fixed) load = Load.Meal;
-                Say(service ? "ЛКМ по детали  ·  удерживайте на крепеже" :
-                              "Выберите нагрузку и поднимите поднос");
+                if (!service) Say("Выберите нагрузку и поднимите поднос");
+                else if (RepairHUD.ShowControlHints) Say(SettingsMenu.ToggleHoldEnabled
+                    ? "ЛКМ по детали или крепежу" : "ЛКМ по детали  ·  удерживайте на крепеже");
             }));
         }
 
@@ -280,6 +281,7 @@ namespace BORis
         IEnumerator Transfer(Part p, GearKind gear)
         {
             bool loose = State.Off(p), bolt = Bolt(p);
+            bool requiresHold = bolt && !SettingsMenu.ToggleHoldEnabled;
             var node = rig.Node(p.ToString());
             float duration = bolt ? .87f : p is Part.Tension or Part.Plug ? .41f : p == Part.Drive ? .85f : .61f;
             if (p == Part.Drive && loose && stand) yield return Focus(false);
@@ -289,11 +291,11 @@ namespace BORis
                 float u = loose ? 1-t : t;
                 if (bolt)
                 {
-                    if (Time.timeScale != 0 && !SettingsMenu.ToggleHoldEnabled && Mouse.current?.leftButton.isPressed != true && t < (loose ? .98f : .68f))
+                    if (Time.timeScale != 0 && requiresHold && Mouse.current?.leftButton.isPressed != true && t < (loose ? .98f : .68f))
                     {
                         ResetTool();
                         Pose();
-                        Say("Удерживайте ЛКМ, до конца вращения");
+                        Say(RepairHUD.ShowControlHints ? "Удерживайте ЛКМ до конца вращения" : "Вращение прервано");
                         yield break;
                     }
                     screw = Mathf.Clamp01(t/(loose ? 1 : .68f));

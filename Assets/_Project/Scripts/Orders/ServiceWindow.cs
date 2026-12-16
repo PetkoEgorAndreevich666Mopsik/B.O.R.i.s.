@@ -160,6 +160,8 @@ namespace BORis
             motorClip = MakeSound(true);
             signal.clip = bellClip;
             motor.clip = motorClip;
+            WorkshopMix.Set(signal, signal.volume);
+            WorkshopMix.Set(motor, motor.volume);
             motor.loop = true;
             nextArrival = Time.time + .7f;
         }
@@ -301,7 +303,7 @@ namespace BORis
         IEnumerator Arrive()
         {
             Phase = ServiceWindowPhase.Arriving;
-            yield return null;
+            do { yield return null; } while (Time.timeScale == 0);
             HasHeardRequest = false;
             dialoguePage = 0;
             speechUntil = 0f;

@@ -49,7 +49,8 @@ public static class BobRepairPlay
             // A separate profile per launch. Never overwrite a player's workshop.
             string path = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments),
                 "Codex","BORis","temp","BobRepair","Trials",System.Guid.NewGuid().ToString("N")+".json");
-            var store = new WorkshopProgressStore(path,2);
+            string slot = Path.ChangeExtension(path, "coastal.slot1.json");
+            var store = new WorkshopProgressStore(slot,2);
             if (!store.TryReset(new WorkshopProgress
             {
                 version = 2, nextOrder = "B-001", visitorCalled = true,
@@ -59,7 +60,9 @@ public static class BobRepairPlay
                 Debug.LogError(reason);
                 return;
             }
-            SessionState.SetString(WorkshopProgressStore.TrialPathKey,path);
+            // Loading from pause or returning to main_menu stays inside this trial.
+            SessionState.SetString(WorkshopProgressStore.MenuTrialKey, path);
+            SessionState.SetString(WorkshopProgressStore.TrialPathKey, slot);
         }
         var previous = EditorSceneManager.playModeStartScene;
         SessionState.SetString(Pending, previous ? AssetDatabase.GetAssetPath(previous) : "-");

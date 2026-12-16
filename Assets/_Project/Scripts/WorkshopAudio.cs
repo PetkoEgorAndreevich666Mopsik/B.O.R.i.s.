@@ -58,7 +58,7 @@ namespace BORis
             if (voice.isPlaying && voice.time < .07f) return;
             voice.spatialBlend = position.HasValue ? .8f : 0f;
             if (position.HasValue) voice.transform.position = position.Value;
-            voice.volume = Mathf.Clamp01(volume);
+            WorkshopMix.Set(voice, volume);
             voice.pitch = cue == WorkshopSound.RepairComplete || cue == WorkshopSound.Payment
                 ? 1f : Random.Range(.97f, 1.03f);
             voice.Play();

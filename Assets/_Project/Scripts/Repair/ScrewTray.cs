@@ -21,6 +21,7 @@ namespace BORis
             body.useGravity = false;
             audioSource = GetComponent<AudioSource>();
             if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
+            WorkshopMix.Set(audioSource, 1f);
             audioSource.playOnAwake = false;
             audioSource.spatialBlend = .65f;
         }

@@ -74,8 +74,10 @@ namespace BORis
         void Preview(Transform model)
         {
             projection.Show(model);
-            previewHint.text = model == null ? "" : RepairHUD.ShowControlHints ? "ЛКМ  ·  Вращать модель" : "Объёмная модель";
+            previewHint.text = model == null ? "" : PreviewHint;
         }
+
+        static string PreviewHint => RepairHUD.ShowControlHints ? "ЛКМ  ·  Вращать модель" : "Объёмная модель";
 
         void ShowNote(string note)
         {
@@ -89,7 +91,10 @@ namespace BORis
         {
             if (screen == null || frame == null) return;
             var size = screen.rect.size;
-            float scale = Mathf.Min((size.x - 48f) / frame.rect.width, (size.y - 48f) / frame.rect.height);
+            if (previewHint.text.Length != 0) previewHint.text = PreviewHint;
+            float margin = 48f * 100f / GameplaySettings.UiScale;
+            float scale = GameplaySettings.DocumentScale *
+                Mathf.Min((size.x - margin) / frame.rect.width, (size.y - margin) / frame.rect.height);
             if (scale > 0 && !Mathf.Approximately(frame.localScale.x, scale))
                 frame.localScale = Vector3.one * scale;
         }

@@ -469,7 +469,7 @@ namespace BORis
             get
             {
                 if (IsTesting) return "Проверка руки…";
-                if (speaking != null) return BorisSubtitle;
+                if (speaking != null) return VisibleSubtitle;
                 if (HasSpoken) return AssemblyPrompt;
                 if (CanTalk) return "ЛКМ по голове · Поговорить";
                 if (!CheckCleaning(out string cleaning)) return cleaning;

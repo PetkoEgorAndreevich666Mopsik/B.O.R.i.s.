@@ -9772,6 +9772,7 @@ GameObject:
   - component: {fileID: 129766047}
   - component: {fileID: 8700000020}
   - component: {fileID: 8700000021}
+  - component: {fileID: 8700000022}
   m_Layer: 0
   m_Name: WorkshopSession
   m_TagString: Untagged
@@ -9779,6 +9780,22 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
+--- !u!114 &8700000022
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 129766046}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2f32ca35ca2447fb8a8bd55082fa2643, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: BORis.Runtime::BORis.MenuWorkshopView
+  player: {fileID: 1639666792}
+  input: {fileID: 585079247}
+  ambience: {fileID: 1008093853}
+  threshold: {fileID: 1675265303}
 --- !u!114 &129766047
 MonoBehaviour:
   m_ObjectHideFlags: 0

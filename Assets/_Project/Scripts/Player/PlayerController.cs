@@ -43,6 +43,7 @@ namespace BORis
         public void Tick(Vector2 move, Vector2 look)
         {
             if (IsReturning) return;
+            look *= GameplaySettings.TurnMultiplier;
             transform.Rotate(0f, look.x * mouseSensitivity, 0f);
             pitch = Mathf.Clamp(pitch - look.y * mouseSensitivity, -80f, 80f);
             view.transform.localRotation = Quaternion.Euler(pitch, 0f, 0f);

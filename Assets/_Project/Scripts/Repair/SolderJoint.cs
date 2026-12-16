@@ -54,7 +54,7 @@ namespace BORis
                 var material = segments[i].sharedMaterial;
                 if (material == null || !material.HasProperty("_BaseColor")) continue;
                 seamTint.SetColor("_BaseColor", Color.Lerp(material.GetColor("_BaseColor"), new Color(1f, .65f, .22f),
-                    .35f + Mathf.Sin(Time.unscaledTime * 3f) * .15f));
+                    .35f + Mathf.Sin(Time.time * 3f) * .15f));
                 segments[i].SetPropertyBlock(seamTint);
             }
         }

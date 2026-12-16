@@ -57,7 +57,8 @@ namespace BORis
             source.transform.SetParent(transform, false);
             source.transform.position = anchor.position;
             source.clip = Resources.Load<AudioClip>("WorkshopSounds/" + clip);
-            source.volume = 0;
+            source.ignoreListenerPause = true;
+            WorkshopMix.Set(source, 0, WorkshopMix.Channel.Ambience);
             source.playOnAwake = false;
             source.loop = true;
             source.spatialBlend = 1;
@@ -79,7 +80,7 @@ namespace BORis
 
         static void Fade(AudioSource source, float target)
         {
-            source.volume = Mathf.MoveTowards(source.volume, target, Time.unscaledDeltaTime * .16f);
+            WorkshopMix.Fade(source, target, Time.unscaledDeltaTime * .16f, WorkshopMix.Channel.Ambience);
         }
 
         static void Loop(AudioSource source, string label, float[] samples, int rate)
@@ -87,7 +88,7 @@ namespace BORis
             var clip = AudioClip.Create(label, samples.Length, 1, rate, false);
             clip.SetData(samples, 0);
             // Start at silence, even before WorkshopAmbience has sampled the closed door.
-            source.volume = 0f;
+            WorkshopMix.Set(source, 0, WorkshopMix.Channel.Ambience);
             source.clip = clip;
             source.loop = true;
             source.Play();

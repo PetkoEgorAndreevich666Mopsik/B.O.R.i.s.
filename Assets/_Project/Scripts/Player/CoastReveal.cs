@@ -43,13 +43,13 @@ namespace BORis
             motor.clip = Resources.Load<AudioClip>("WorkshopSounds/CurtainMotor");
             motor.spatialBlend = .74f;
             motor.minDistance = 2;
-            motor.volume = .24f;
+            WorkshopMix.Set(motor, .24f);
             motor.playOnAwake = false;
             if (opening.AwaitingBoris)
             {
                 theme = gameObject.AddComponent<AudioSource>();
                 theme.clip = Resources.Load<AudioClip>("WorkshopSounds/FirstLight");
-                theme.volume = .26f;
+                WorkshopMix.Set(theme, .26f, WorkshopMix.Channel.Music);
                 theme.playOnAwake = false;
             }
             var coast = FindAnyObjectByType<CoastalWeather>();

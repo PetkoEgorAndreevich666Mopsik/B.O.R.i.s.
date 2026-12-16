@@ -26,6 +26,9 @@ namespace BORis
 
         public bool HasSpoken { get; private set; }
         public string BorisSubtitle { get; private set; } = "";
+        // Muting captions must never skip the dialogue or erase text-only replies.
+        bool recordedLine;
+        internal string VisibleSubtitle => recordedLine && !GameplaySettings.Subtitles ? "" : BorisSubtitle;
         public Transform TalkAnchor => serviceHead;
         bool AwakeAtBench => IsIntroduction && isActiveAndEnabled && serviceHead != null
             && TestResult == RobotTestResult.Passed && !IsTesting && !Leaving;
@@ -129,7 +132,7 @@ namespace BORis
             {
                 speech = serviceHead.gameObject.AddComponent<AudioSource>();
                 speech.playOnAwake = false;
-                speech.volume = .64f;
+                WorkshopMix.Set(speech, .64f, WorkshopMix.Channel.Voices);
             }
             ambience = FindAnyObjectByType<WorkshopAmbience>();
             speaking = StartCoroutine(Speak());
@@ -155,6 +158,7 @@ namespace BORis
             IEnumerator SayLine(string clip, string text, float pause)
             {
                 speech.clip = Resources.Load<AudioClip>("WorkshopSounds/" + clip);
+                recordedLine = speech.clip != null;
                 BorisSubtitle = "Борис · " + text;
                 if (speech.clip != null) speech.Play();
                 float duration = speech.clip != null ? speech.clip.length : Mathf.Max(2f, text.Length * .1f);
@@ -171,6 +175,7 @@ namespace BORis
             if (speaking != null) StopCoroutine(speaking);
             speaking = null;
             if (speech != null) speech.Stop();
+            recordedLine = false;
             BorisSubtitle = "";
             if (ambience != null) ambience.BorisSpeaking = false;
         }

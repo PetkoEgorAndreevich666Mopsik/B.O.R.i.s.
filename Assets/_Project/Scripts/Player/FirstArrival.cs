@@ -276,6 +276,7 @@ namespace BORis
         Text banner, heading, details, action, secondary;
         GameObject modal;
         Button confirm;
+        CanvasScaler arrivalScale;
         static readonly Color Gold = new(.98f, .74f, .35f);
         static readonly Color Paper = new(.94f, .89f, .78f);
         static readonly Color Ink = new(.067f, .137f, .125f);
@@ -287,10 +288,10 @@ namespace BORis
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.pixelPerfect = true;
             canvas.sortingOrder = 40;
-            var scale = canvas.GetComponent<CanvasScaler>();
-            scale.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scale.referenceResolution = new(1280, 720);
-            scale.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+            arrivalScale = canvas.GetComponent<CanvasScaler>();
+            arrivalScale.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            GameplaySettings.ScaleChanged += ApplyScale;
+            ApplyScale();
             curtain = Block(canvas.transform, "Fade", 0, 0, 0, 0, Color.black);
             curtain.rectTransform.anchorMin = Vector2.zero;
             curtain.rectTransform.anchorMax = Vector2.one;
@@ -305,6 +306,8 @@ namespace BORis
             }
             caption = DialogueCaption.Create(curtain.transform, true);
             var help = Block(canvas.transform, "Arrival hint", 0, -237, 526, 43, new(.038f, .064f, .06f, .87f));
+            help.rectTransform.anchorMin = help.rectTransform.anchorMax = new Vector2(.5f, .17f);
+            help.rectTransform.anchoredPosition = Vector2.zero;
             help.raycastTarget = false;
             banner = Label(help.transform, "", 0, 0, 19, Paper, 512, 64);
             help.gameObject.SetActive(false);
@@ -325,6 +328,8 @@ namespace BORis
             close.onClick.AddListener(Close);
             modal.SetActive(false);
         }
+
+        void ApplyScale() => GameplaySettings.ScaleHud(arrivalScale);
 
         static Image Block(Transform parent, string name, float x, float y, float w, float h, Color color)
         {

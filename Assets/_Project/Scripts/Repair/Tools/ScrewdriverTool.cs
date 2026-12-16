@@ -101,8 +101,8 @@ namespace BORis
                 if (reachedEnd || !audioSource.loop) audioSource.Stop();
                 audioSource.loop = !reachedEnd;
                 audioSource.clip = reachedEnd ? stopSound : turnSound;
-                audioSource.volume = reachedEnd ? .65f
-                    : Mathf.Clamp(Mathf.Abs(applied) / Mathf.Max(Time.unscaledDeltaTime, .001f) / 360f, .12f, .45f);
+                WorkshopMix.Set(audioSource, reachedEnd ? .65f
+                    : Mathf.Clamp(Mathf.Abs(applied) / Mathf.Max(Time.unscaledDeltaTime, .001f) / 360f, .12f, .45f));
                 if (audioSource.clip != null && !audioSource.isPlaying) audioSource.Play();
             }
             else if (audioSource.loop) audioSource.Stop();

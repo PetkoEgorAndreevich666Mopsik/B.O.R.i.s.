@@ -36,6 +36,8 @@ namespace BORis
         WorkshopSession session;
         OrderDefinition order;
         int row, page, level;
+        bool lastHints, lastToggle;
+        int lastScale;
         float top, changedAt;
         public bool IsOpen => gameObject.activeSelf;
         internal bool CloseRequested { get; private set; }
@@ -244,7 +246,7 @@ namespace BORis
         internal void ShowAcceptedOrder(string client)
         {
             if (string.IsNullOrEmpty(client)) return;
-            changedAt = Time.unscaledTime;
+            changedAt = Time.time;
             orderName.text = client;
             strip.alpha = 1;
             strip.gameObject.SetActive(true);
@@ -256,7 +258,7 @@ namespace BORis
         internal void FadeAcceptedOrder()
         {
             if (!strip.gameObject.activeSelf) return;
-            strip.alpha = 1f - Mathf.SmoothStep(0, 1, (Time.unscaledTime - changedAt - NoticeSeconds) / FadeSeconds);
+            strip.alpha = 1f - Mathf.SmoothStep(0, 1, (Time.time - changedAt - NoticeSeconds) / FadeSeconds);
             strip.gameObject.SetActive(strip.alpha > 0f);
         }
 
@@ -264,6 +266,8 @@ namespace BORis
         {
             var current = workshop != null ? workshop.ActiveRobot : benchRobot;
             if (IsOpen && session == workshop && robot == current && nextStep.text == step
+                && lastHints == RepairHUD.ShowControlHints && lastToggle == SettingsMenu.ToggleHoldEnabled
+                && lastScale == GameplaySettings.UiScale
                 && (robot == null || !robot.IsOnDriveStand)) return;
             if (!IsOpen || robot != current)
             {
@@ -284,7 +288,10 @@ namespace BORis
 
         void DrawPage()
         {
-            close.text = RepairHUD.ShowControlHints ? "Tab   Закрыть" : "Закрыть";
+            lastHints = RepairHUD.ShowControlHints;
+            lastToggle = SettingsMenu.ToggleHoldEnabled;
+            lastScale = GameplaySettings.UiScale;
+            close.text = lastHints ? "Tab   Закрыть" : "Закрыть";
             purpose.text = session == null ? "Учебный верстак"
                 : page == 0 && session.ActiveOrder != null && !session.IsIntroductionPending
                     ? session.PaymentDue > 0 ? $"К выплате {session.NetReward} ед.  /  Вычет {session.PaymentDue}"

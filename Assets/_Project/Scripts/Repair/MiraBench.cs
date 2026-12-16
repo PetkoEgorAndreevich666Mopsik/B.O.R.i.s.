@@ -85,7 +85,7 @@ namespace BORis
         {
             var source = gameObject.AddComponent<AudioSource>();
             source.clip = clip;
-            source.volume = volume;
+            WorkshopMix.Set(source, volume);
             source.playOnAwake = false;
             source.loop = true;
             return source;
@@ -191,7 +191,7 @@ namespace BORis
             if (mouse == null) return;
             if (mouse.rightButton.isPressed)
             {
-                var delta = mouse.delta.ReadValue();
+                var delta = mouse.delta.ReadValue() * GameplaySettings.TurnMultiplier;
                 yaw = Mathf.Clamp(yaw + delta.x * .18f, -32, 32);
                 pitch = Mathf.Clamp(pitch - delta.y * .16f, -22, 17);
                 return;
@@ -362,7 +362,7 @@ namespace BORis
                     Quaternion.Slerp(block.rotation, view.transform.rotation, 1-Mathf.Exp(-16 * Delta)));
             }
 
-            if ((startPointer - pointer).magnitude > 9 * Scale) drag = true;
+            if ((startPointer - pointer).magnitude > 9 * PointerScale) drag = true;
             if (clickToPlace)
             {
                 if (mouse.leftButton.wasPressedThisFrame) PutDown();

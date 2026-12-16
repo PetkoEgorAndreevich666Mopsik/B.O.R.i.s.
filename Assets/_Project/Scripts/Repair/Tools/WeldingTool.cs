@@ -22,7 +22,7 @@ namespace BORis
             hiss = GetComponent<AudioSource>();
             hiss.playOnAwake = false;
             hiss.loop = true;
-            hiss.volume = .12f;
+            WorkshopMix.Set(hiss, .12f);
             hiss.clip = Resources.Load<AudioClip>("WorkshopSounds/WeldLoop");
             var ink = new Color(.13f, .18f, .23f);
             var gold = new Color(1f, .55f, .12f);

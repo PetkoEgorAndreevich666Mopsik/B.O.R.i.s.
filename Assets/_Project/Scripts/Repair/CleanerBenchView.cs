@@ -211,6 +211,9 @@ namespace BORis
 
         public void ResetPose(bool second)
         {
+            // Leave room for the two status fields above the rollers.
+            var scale = number.canvas.GetComponent<CanvasScaler>();
+            scale.referenceResolution = new Vector2(1280, 720) * (100f / Mathf.Min(GameplaySettings.UiScale, 104));
             sound.Reset();
             left.lift = right.lift = 0;
             travel = 0;
@@ -253,7 +256,7 @@ namespace BORis
                 line.SetPosition(91, tip);
             }
             hint.text = prompt;
-            shortcuts.text = held == null
+            shortcuts.text = !RepairHUD.ShowControlHints ? "" : held == null
                 ? "Пробел   Привод      /      N   Нагрузка      /      Tab   Другая проба      /      R   Сначала      /      Esc   В меню"
                 : SettingsMenu.ToggleHoldEnabled ? "ЛКМ   Завершить жест      /      Esc   Отменить"
                 : "Отпустите ЛКМ, чтобы закончить      /      Esc   Отменить";

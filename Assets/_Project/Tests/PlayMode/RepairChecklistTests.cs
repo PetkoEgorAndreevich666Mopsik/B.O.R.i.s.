@@ -137,6 +137,28 @@ public sealed class RepairChecklistTests
     }
 
     [UnityTest, Category("RepairChecklist")]
+    public IEnumerator OpenJournalReflectsNewInputModeAndScaleWithoutChangingThePage()
+    {
+        using var previous = new SettingsSnapshot();
+        yield return Load(Introduction());
+        yield return ToggleJournal(true);
+        yield return PressJournalButton("JournalTab3");
+        foreach (var (scale, toggle) in new[] { (80, true), (150, false) })
+        {
+            PlayerPrefs.SetInt("BORis.Input.ToggleHold", toggle ? 1 : 0);
+            GameplaySettings.UiScale = scale;
+            RepairHUD.ShowControlHints = !toggle;
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            yield return Refresh();
+            Assert.That(Label("Heading").text, Is.EqualTo(toggle ? "Два нажатия" : "Удержание"));
+            Assert.That(Label("CloseJournalText").text.Contains("Tab"), Is.EqualTo(!toggle));
+            CheckLayout();
+            Capture("journal-scale-" + scale);
+        }
+    }
+
+    [UnityTest, Category("RepairChecklist")]
     public IEnumerator AdviceWithoutKeyPromptsKeepsTheObservedFacts()
     {
         const string key = "BORis.Input.ControlHints";

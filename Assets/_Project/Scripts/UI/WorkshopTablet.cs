@@ -85,7 +85,8 @@ namespace BORis
                 var pixels = display.worldCamera.pixelRect;
                 if (pixels.width > 0) size.y = size.x * pixels.height / pixels.width;
             }
-            float scale = Mathf.Min(size.x / (screen.rect.width * 1.24f), size.y / (screen.rect.height * 1.51f));
+            float scale = GameplaySettings.DocumentScale *
+                Mathf.Min(size.x / (screen.rect.width * 1.24f), size.y / (screen.rect.height * 1.51f));
             if (scale > 0 && !Mathf.Approximately(screen.localScale.x, scale))
                 screen.localScale = Vector3.one * scale;
         }

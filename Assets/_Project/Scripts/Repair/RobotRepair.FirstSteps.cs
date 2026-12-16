@@ -174,19 +174,22 @@ namespace BORis
         {
             if (speech == null) speech = serviceHead.gameObject.AddComponent<AudioSource>();
             speech.playOnAwake = false;
-            speech.volume = .64f;
+            WorkshopMix.Set(speech, .64f, WorkshopMix.Channel.Voices);
             ambience = FindAnyObjectByType<WorkshopAmbience>();
             if (ambience != null) ambience.BorisSpeaking = true;
             BorisSubtitle = "Борис · До окна дошёл. Можно останусь?";
             speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisAtCounter");
+            recordedLine = speech.clip != null; // One recording spans both of Boris's lines.
             if (speech.clip != null) speech.Play();
             yield return new WaitForSeconds(2.85f);
             BorisSubtitle = "Борис · Один у верстака, другой на приёме.";
             yield return new WaitForSeconds(3f);
+            recordedLine = false;
             BorisSubtitle = "Мастер · Оставайся.";
             yield return new WaitForSeconds(1.6f);
             BorisSubtitle = "Борис · Договорились. Позови, если нужно второе мнение.";
             speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisStay");
+            recordedLine = speech.clip != null;
             if (speech.clip != null) speech.Play();
             yield return new WaitForSeconds(4.4f);
         }

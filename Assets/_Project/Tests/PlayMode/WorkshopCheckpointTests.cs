@@ -103,10 +103,10 @@ public sealed class WorkshopCheckpointTests
         {
             version = 2, day = 4, playSeconds = 120, nextOrder = "A-001", hasSolderingStation = true
         });
-        input.Press(Keyboard.current.nKey, queueEventOnly: true);
+        PlayInput.Set(Keyboard.current.nKey, true);
         yield return new WaitUntil(() => session.Day == 5, System.TimeSpan.FromSeconds(6),
             () => Assert.Fail("The next shift did not start."));
-        input.Release(Keyboard.current.nKey, queueEventOnly: true);
+        PlayInput.Set(Keyboard.current.nKey, false);
         yield return null;
         var morning = Read();
         Assert.That(morning.day, Is.EqualTo(5));

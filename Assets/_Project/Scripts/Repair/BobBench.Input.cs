@@ -162,7 +162,7 @@ namespace BORis
             reset = 0;
             if (mouse.rightButton.isPressed)
             {
-                var delta = mouse.delta.ReadValue();
+                var delta = mouse.delta.ReadValue() * GameplaySettings.TurnMultiplier;
                 yaw = Mathf.Clamp(yaw+delta.x*.22f,-65,65);
                 pitch = Mathf.Clamp(pitch-delta.y*.17f,-33,27);
             }

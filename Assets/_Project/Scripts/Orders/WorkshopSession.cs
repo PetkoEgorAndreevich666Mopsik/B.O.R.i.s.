@@ -169,13 +169,31 @@ namespace BORis
                 ? WorkshopProgressStore.CoastalPath
                 : UsesIntroductionProfile ? WorkshopProgressStore.IntroductionPath : WorkshopProgressStore.DefaultPath;
             progressStore = new WorkshopProgressStore(path, UsesIntroductionProfile ? 2 : 1);
+            PrepareBench();
+            TryReloadProgress(out _);
+        }
+
+        void PrepareBench()
+        {
             if (workbench != null)
             {
                 foreach (var tool in workbench.GetComponentsInChildren<SolderingTool>(true)) tool.Bind(this);
                 workbench.ClearRobot();
                 if (standaloneIntroduction) SpareDriveDrawer.Prepare(this, workbench);
             }
-            TryReloadProgress(out _);
+        }
+
+        // The menu stages one already-validated snapshot. It never owns a save file.
+        internal bool StageMenu(WorkshopProgress data)
+        {
+            if (enabled || progressStore != null || data == null || data.nextOrder == introductionOrder.OrderId)
+                return false;
+            leavingWorkshop = true;
+            UsesIntroductionProfile = true;
+            weather = FindAnyObjectByType<CoastalWeather>();
+            PrepareBench();
+            string reason = "";
+            return RestoreSnapshot(data, ref reason);
         }
 
         public bool TryReloadProgress(out string reason)
@@ -198,6 +216,11 @@ namespace BORis
                 SaveStatus = reason;
                 return false;
             }
+            return RestoreSnapshot(data, ref reason);
+        }
+
+        bool RestoreSnapshot(WorkshopProgress data, ref string reason)
+        {
             bool introduction = UsesIntroductionProfile && introductionOrder != null
                 && (data == null || data.nextOrder == introductionOrder.OrderId);
             int restoredNext = introduction ? -1 : data != null && orders != null
@@ -376,6 +399,20 @@ namespace BORis
                 return false;
             }
             leavingWorkshop = leaving;
+            return true;
+        }
+
+        internal bool TryLoadSlot(int slot, out string reason)
+        {
+            // Reloading the current slot discards unsaved changes only after explicit
+            // confirmation. When switching, checkpoint the workshop we are leaving.
+            bool same = SavePath == WorkshopProfiles.PathFor(slot);
+            if (!same && IsProgressReady && !TrySaveNow(out reason)) return false;
+            if (!WorkshopProfiles.TrySelect(slot, out reason)) return false;
+#if UNITY_EDITOR
+            UnityEditor.SessionState.EraseString(WorkshopProgressStore.TrialPathKey);
+#endif
+            leavingWorkshop = true;
             return true;
         }
 

@@ -7,7 +7,6 @@ using BORis;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -42,17 +41,18 @@ public sealed class CleanerBenchTests
 
     IEnumerator Press(Key key)
     {
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+        PlayInput.Set(keyboard[key], true);
         yield return null;
         yield return null;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        PlayInput.Set(keyboard[key], false);
         yield return null;
         yield return null;
     }
 
     IEnumerator Point(Vector2 position, bool down = false)
     {
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = position, buttons = (ushort)(down ? 1 : 0) });
+        PlayInput.Move(mouse, position);
+        PlayInput.Set(mouse.leftButton, down);
         yield return null;
         yield return null;
     }

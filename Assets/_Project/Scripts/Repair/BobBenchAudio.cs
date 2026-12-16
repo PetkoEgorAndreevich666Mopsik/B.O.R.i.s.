@@ -19,6 +19,7 @@ namespace BORis
             root = new GameObject("Bob bench audio");
             root.transform.SetParent(parent, false);
             taps = Voice(null);
+            WorkshopMix.Set(taps, 1f);
             for (int i = 0; i < contacts.Length; i++)
                 contacts[i] = Make(((Cue)i).ToString(), Contact((Cue)i));
             motor = Voice(windings = Make("Windings", Rotation(false)));
@@ -59,7 +60,7 @@ namespace BORis
                 return;
             }
             voice.pitch = .62f + .51f * speed;
-            voice.volume = gain * Mathf.Sqrt(speed);
+            WorkshopMix.Set(voice, gain * Mathf.Sqrt(speed));
             if (!voice.isPlaying) voice.Play();
         }
 

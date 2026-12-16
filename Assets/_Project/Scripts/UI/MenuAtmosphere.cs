@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace BORis
@@ -11,6 +12,11 @@ namespace BORis
         AudioSource surf, factory;
         AudioClip breakers, motors;
         float gain, exposure;
+        internal WorkshopProgress Snapshot { get; private set; }
+        internal MenuWorkshopView View { get; set; }
+        internal bool Live => showRoom && View != null && View.Ready;
+        AsyncOperation staging;
+        bool showRoom;
 
         public void Bind(Canvas canvas)
         {
@@ -56,11 +62,20 @@ namespace BORis
             return data.coast.started && data.coast.hour < 17f && data.coast.storm <= .4f ? "morning" : "room";
         }
 
-        public Texture Photo(WorkshopProgress data) => Resources.Load<Texture2D>("Menu/" + Picture(data));
+        public static Texture SlotPhoto(WorkshopProgress data) => Resources.Load<Texture2D>("Menu/" + Picture(data));
 
         public void Show(WorkshopProgress data, bool mat = false)
         {
             string view = mat ? "mat" : Picture(data);
+            bool opened = view is "morning" or "room";
+            if (opened && Snapshot == null && gameObject.scene.name == "main_menu"
+                && Application.CanStreamedLevelBeLoaded("CoastalWorkshop"))
+            {
+                Snapshot = data;
+                staging = SceneManager.LoadSceneAsync("CoastalWorkshop", LoadSceneMode.Additive);
+            }
+            showRoom = opened && Snapshot != null && data.savedUtcTicks == Snapshot.savedUtcTicks
+                && data.activeInstance == Snapshot.activeInstance && data.nextOrder == Snapshot.nextOrder;
             var texture = Resources.Load<Texture2D>("Menu/" + view);
             if (texture == image.texture) return;
             // Replace immediately, then fade up. A cross-fade could show another slot's coast.
@@ -102,16 +117,18 @@ namespace BORis
         void Update()
         {
             if (image == null) return;
-            if (exposure < 1f)
+            // Fade from black once. Blending the illustration and the real room
+            // would show a second Boris until the camera comes up.
+            if (exposure < 1f && (!showRoom || Live || staging == null || staging.isDone))
             {
-                exposure = Mathf.MoveTowards(exposure, 1f, Time.unscaledDeltaTime / .32f);
-                image.color = Color.Lerp(Color.black, Color.white, Mathf.SmoothStep(0, 1, exposure));
+                exposure = Mathf.MoveTowards(exposure, 1f, Mathf.Min(Time.unscaledDeltaTime, .05f) / .32f);
+                image.color = Color.Lerp(Color.black, Live ? Color.clear : Color.white, Mathf.SmoothStep(0, 1, exposure));
             }
             if (gain < 1f)
             {
                 gain = Mathf.MoveTowards(gain, 1f, Time.unscaledDeltaTime * .7f);
-                surf.volume = gain * .105f;
-                factory.volume = gain * .046f;
+                WorkshopMix.Set(surf, gain * .105f, WorkshopMix.Channel.Ambience);
+                WorkshopMix.Set(factory, gain * .046f, WorkshopMix.Channel.Ambience);
             }
         }
 

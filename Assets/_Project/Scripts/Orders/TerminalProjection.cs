@@ -47,10 +47,10 @@ namespace BORis
 
         void Rotate(BaseEventData data)
         {
-            if (data is not PointerEventData pointer || pointer.button != PointerEventData.InputButton.Left) return;
+            if (Time.timeScale == 0 || data is not PointerEventData pointer || pointer.button != PointerEventData.InputButton.Left) return;
             RectTransform rect = image.rectTransform;
             float width = rect.rect.width * rect.lossyScale.x;
-            turntable.Rotate(Vector3.up, -270f * pointer.delta.x / Mathf.Max(1f, width), Space.World);
+            turntable.Rotate(Vector3.up, -270f * pointer.delta.x * GameplaySettings.TurnMultiplier / Mathf.Max(1f, width), Space.World);
         }
 
         public void Show(Transform target)

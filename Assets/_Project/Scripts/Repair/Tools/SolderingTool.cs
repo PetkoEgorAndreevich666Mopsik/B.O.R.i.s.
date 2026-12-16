@@ -34,7 +34,7 @@ namespace BORis
             if (solderSound == null) solderSound = Resources.Load<AudioClip>("WorkshopSounds/SolderLoop");
             audioSource.clip = solderSound;
             if (smoke != null) smoke.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            audioSource.volume = .22f;
+            WorkshopMix.Set(audioSource, .22f);
         }
 
         public bool Begin(SolderJoint joint, Camera camera, Vector2 pointer)
@@ -95,9 +95,9 @@ namespace BORis
             if (Target.IsRepaired) { End(); return; }
             if (added > 0) workedUntil = Time.unscaledTime + .12f;
             bool heating = IsHeating;
-            audioSource.volume = Mathf.MoveTowards(audioSource.volume, heating ? .18f : 0f, Time.unscaledDeltaTime * 2f);
+            float level = WorkshopMix.Fade(audioSource, heating ? .18f : 0f, Time.unscaledDeltaTime * 2f);
             if (heating && solderSound != null && !audioSource.isPlaying) audioSource.Play();
-            if (!heating && audioSource.volume <= 0f) audioSource.Stop();
+            if (!heating && level <= 0f) audioSource.Stop();
             if (smoke != null)
             {
                 smoke.transform.position = tip + hit.normal * .004f;

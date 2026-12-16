@@ -16,6 +16,7 @@ namespace BORis
 
         GameObject station, menu;
         Button entry;
+        Text note;
         CleanerBenchView view;
         bool second;
         Grip grip;
@@ -29,7 +30,7 @@ namespace BORis
         {
             entry = newGame;
             menu = entry.GetComponentInParent<Canvas>().gameObject;
-            var note = CleanerBenchView.Label(entry.transform.parent, "F9    Стенд уборщика", 17, new Vector2(220, 36));
+            note = CleanerBenchView.Label(entry.transform.parent, "F9    Стенд уборщика", 17, new Vector2(220, 36));
             note.rectTransform.anchorMin = note.rectTransform.anchorMax = new Vector2(1, 0);
             note.rectTransform.anchoredPosition = new Vector2(106, 16);
         }
@@ -95,6 +96,7 @@ namespace BORis
             var keys = Keyboard.current;
             if (!IsOpen)
             {
+                if (note != null) note.enabled = RepairHUD.ShowControlHints;
                 if (entry != null && entry.isActiveAndEnabled && entry.interactable && keys?.f9Key.wasPressedThisFrame == true)
                     Open();
                 else return;
@@ -120,7 +122,7 @@ namespace BORis
             }
             else if (keys?.nKey.wasPressedThisFrame == true)
             {
-                if (!Powered) Explain("Для пробы включите привод пробелом");
+                if (!Powered) Explain(RepairHUD.ShowControlHints ? "Для пробы включите привод пробелом" : "Привод отключён");
                 else
                 {
                     Loaded = !Loaded;
@@ -133,6 +135,7 @@ namespace BORis
             Right.Advance(dt, held == Right, Powered, Loaded);
             string hint = grip switch
             {
+                _ when !RepairHUD.ShowControlHints => Time.unscaledTime < messageUntil ? message : "",
                 Grip.Brush => "Прокрутите щётку по кругу",
                 Grip.Line => "Тяните за конец от вала",
                 Grip.Roller => "Сдвиньте ролик наружу до щелчка",
@@ -155,7 +158,8 @@ namespace BORis
             if (Powered)
             {
                 hover = Loaded ? "Сравните метки на ведущих шкивах и щётках" : "N   Прижмите настил к щёткам";
-                if (click && (onBrush || roller)) Explain("Сначала отключите привод пробелом");
+                if (click && (onBrush || roller)) Explain(RepairHUD.ShowControlHints
+                    ? "Сначала отключите привод пробелом" : "Сначала отключите привод");
                 return;
             }
             string gesture = SettingsMenu.ToggleHoldEnabled ? "ЛКМ" : "Удерживайте ЛКМ";

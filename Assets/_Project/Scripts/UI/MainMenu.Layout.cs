@@ -7,14 +7,9 @@ namespace BORis
 {
     public sealed partial class MainMenu
     {
-        static readonly Color Cream = new Color32(249, 239, 214, 255);
-        static readonly Color Gold = new Color32(255, 188, 82, 255);
-        static readonly Color Ink = new Color32(21, 45, 46, 255);
-        static readonly Color Muted = new Color32(185, 203, 197, 255);
         Canvas canvas;
         RectTransform home;
         Image divider;
-        Font face;
 
         void Setup()
         {
@@ -32,7 +27,6 @@ namespace BORis
             home.sizeDelta = new Vector2(1600, 900);
             Center(home);
             home.Find("Title").gameObject.SetActive(false);
-            face = Font.CreateDynamicFontFromOSFont(new[] { "Bahnschrift", "Segoe UI", "Arial" }, 32);
             settings = home.Find("SettingsButton").GetComponent<Button>();
             credits = home.Find("CreditsButton").GetComponent<Button>();
             quit = home.Find("QuitButton").GetComponent<Button>();
@@ -62,56 +56,6 @@ namespace BORis
             KeyHints(home, false);
         }
 
-        void OnDestroy()
-        {
-            if (face != null) Destroy(face);
-        }
-
-        static void Center(RectTransform rt)
-        {
-            rt.anchorMin = rt.anchorMax = rt.pivot = Vector2.one * .5f;
-            rt.anchoredPosition = Vector2.zero;
-        }
-
-        static void Place(Component item, float x, float y, float width, float height)
-        {
-            var rt = (RectTransform)item.transform;
-            rt.anchorMin = rt.anchorMax = Vector2.up;
-            rt.pivot = Vector2.one * .5f;
-            rt.sizeDelta = new Vector2(width, height);
-            rt.anchoredPosition = new Vector2(x + width * .5f, -y - height * .5f);
-        }
-
-        static RectTransform Frame(Transform parent, string name, float x, float y, float width, float height)
-        {
-            var rect = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
-            rect.SetParent(parent, false);
-            Place(rect, x, y, width, height);
-            return rect;
-        }
-
-        static Image Box(Transform parent, string name, float x, float y, float width, float height, Color color)
-        {
-            var image = Frame(parent, name, x, y, width, height).gameObject.AddComponent<Image>();
-            image.raycastTarget = false;
-            image.color = color;
-            return image;
-        }
-
-        Text Label(Transform parent, string name, string value, float x, float y, float width, float height,
-            int size, Color color, bool bold = false, TextAnchor alignment = TextAnchor.MiddleLeft)
-        {
-            var text = Frame(parent, name, x, y, width, height).gameObject.AddComponent<Text>();
-            text.raycastTarget = false;
-            text.font = face;
-            text.fontSize = size;
-            text.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
-            text.alignment = alignment;
-            text.color = color;
-            text.text = value;
-            return text;
-        }
-
         void KeyHints(Transform parent, bool horizontal)
         {
             int left = horizontal ? 305 : 114;
@@ -123,43 +67,11 @@ namespace BORis
             Outline(parent, left + 162, 809, 68, 36);
         }
 
-        static void Outline(Transform parent, float x, float y, float w, float h)
-        {
-            Color line = new(.85f, .88f, .76f, .46f);
-            Box(parent, "Edge", x, y, w, 2, line);
-            Box(parent, "Edge", x, y + h, w, 2, line);
-            Box(parent, "Edge", x, y, 2, h, line);
-            Box(parent, "Edge", x + w, y, 2, h, line);
-        }
-
-        void Mark(Transform parent)
-        {
-            for (int i = 0; i < 3; i++)
-                Box(parent, "Stripe", 118 + 13 * i, 94, 8, 15, Gold).transform.localRotation = Quaternion.Euler(0, 0, -28);
-            Label(parent, "Workshop", "М А С Т Е Р С К А Я    C - 0 7", 166, 85, 410, 34, 17, Cream);
-        }
-
         void Heading(string text)
         {
             Mark(sheet);
             Label(sheet, "Heading", text, 110, 119, 1370, 94, 62, Cream, true);
         }
-
-        void Style(Button button, string title, int size = 30)
-        {
-            foreach (Transform child in button.transform) child.gameObject.SetActive(false);
-            button.interactable = true;
-            var label = Label(button.transform, "Caption", title, 19, 0, 330, 54, size, Color.white, true);
-            button.gameObject.AddComponent<MenuHighlight>().Bind(label.rectTransform, false);
-            button.targetGraphic = label;
-            button.colors = Palette();
-        }
-
-        static ColorBlock Palette() => new()
-        {
-            normalColor = Cream, highlightedColor = Gold, selectedColor = Gold, disabledColor = Muted,
-            pressedColor = new Color(1f, .5f, .14f), colorMultiplier = 1, fadeDuration = .09f
-        };
 
         Button ActionButton(Transform parent, string name, string title, UnityEngine.Events.UnityAction action, int size = 30)
         {
@@ -176,11 +88,6 @@ namespace BORis
             var back = ActionButton(sheet, "ReturnButton", "Esc     Назад", Home, 21);
             Place(back, 96, 800, 184, 54);
             return back;
-        }
-
-        static void Focus(Button button)
-        {
-            if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(button.gameObject);
         }
 
         void Navigate(Button selected, bool cards = false)

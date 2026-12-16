@@ -113,10 +113,11 @@ namespace BORis
                 return brushSelected ? "1 · Убрать щётку" : "ЛКМ · Снять крышку";
             if (target.TryGetComponent<RepairPart>(out var part))
                 return part.IsInstalled ? robot.CanMove(part, out _) ? "ЛКМ · Снять деталь" : "ЛКМ · Осмотреть деталь"
-                    : "Перетащите деталь в гнездо";
+                    : SettingsMenu.ToggleHoldEnabled ? "Выберите гнездо для детали" : "Перетащите деталь в гнездо";
             if (target.TryGetComponent<RepairConnector>(out var connector))
                 return connector.IsConnected ? "ЛКМ · Отключить питание" : "ЛКМ · Подключить питание";
-            if (target.TryGetComponent<SolderJoint>(out _)) return "Удерживайте ЛКМ · ведите по шву";
+            if (target.TryGetComponent<SolderJoint>(out _)) return SettingsMenu.ToggleHoldEnabled
+                ? "ЛКМ · ведите по шву, ещё раз — стоп" : "Удерживайте ЛКМ · ведите по шву";
             return "";
         }
 

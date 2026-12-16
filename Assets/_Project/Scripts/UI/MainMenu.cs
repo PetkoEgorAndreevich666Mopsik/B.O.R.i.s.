@@ -8,7 +8,7 @@ using UnityEngine.UI;
 
 namespace BORis
 {
-    public sealed partial class MainMenu : MonoBehaviour
+    public sealed partial class MainMenu : MenuPage
     {
         [SerializeField] string workshopScene = "CoastalWorkshop";
         [SerializeField] OrderDefinition firstOrder;
@@ -63,6 +63,7 @@ namespace BORis
         {
             ReadSlots();
             Begin(Page.Home);
+            Fit(home);
             bool available = saves[last] != null;
             bool any = false;
             for (int i = 1; i <= WorkshopProfiles.Count; i++)
@@ -102,6 +103,7 @@ namespace BORis
             status.text = "";
             sheet = Frame(canvas.transform, next.ToString(), 0, 0, 1600, 900);
             Center(sheet);
+            Fit(sheet);
             status.rectTransform.anchoredPosition = new Vector2(0, next is Page.Load or Page.Replace ? 136 : 285);
             atmosphere.Show(saves[last], true);
             status.transform.SetAsLastSibling();
@@ -244,7 +246,7 @@ namespace BORis
         {
             if (!CanEnter()) return;
             if (!WorkshopProfiles.TrySelect(slot, out var reason)) { status.text = reason; return; }
-            EnterWorkshop(true);
+            EnterWorkshop(true, page == Page.Home && slot == last);
         }
 
         public void ContinueLegacyOrder()
@@ -264,12 +266,13 @@ namespace BORis
             return false;
         }
 
-        void EnterWorkshop(bool introduction)
+        void EnterWorkshop(bool introduction, bool resume = false)
         {
             starting = true;
             canvas.GetComponent<GraphicRaycaster>().enabled = false;
             WorkshopSession.SelectMenuProfile(introduction);
-            SceneManager.LoadSceneAsync(introduction ? workshopScene : "WorkshopPrototype");
+            var loading = SceneManager.LoadSceneAsync(introduction ? workshopScene : "WorkshopPrototype");
+            if (resume && atmosphere.Live) atmosphere.View.Enter(loading);
         }
 
         public void Quit()
@@ -279,7 +282,7 @@ namespace BORis
             Dialog("Выйти из игры?", "Завершение сеанса", "Все сохранённые мастерские останутся доступны.", "Выйти", Exit);
         }
 
-        static void Exit()
+        internal static void Exit()
         {
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;

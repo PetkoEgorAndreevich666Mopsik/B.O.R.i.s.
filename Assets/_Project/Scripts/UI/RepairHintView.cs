@@ -78,7 +78,7 @@ namespace BORis
             }
             rectTransform.anchoredPosition = (minimum + maximum) * .5f;
             rectTransform.sizeDelta = Vector2.Max(maximum - minimum + Vector2.one * padding, Vector2.one * 38f);
-            color = new Color(Tint.r, Tint.g, Tint.b, .65f + Mathf.Sin(Time.unscaledTime * 4f) * .2f);
+            color = new Color(Tint.r, Tint.g, Tint.b, .65f + Mathf.Sin(Time.time * 4f) * .2f);
             canvasRenderer.SetAlpha(1f);
         }
 

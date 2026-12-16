@@ -32,7 +32,7 @@ namespace BORis
             if (target != nextTarget)
             {
                 target = nextTarget;
-                targetSince = Time.unscaledTime;
+                targetSince = Time.time;
                 group.alpha = 0f;
             }
             bool meter = amount >= 0f;
@@ -59,7 +59,7 @@ namespace BORis
             panel.anchorMin = panel.anchorMax = atBench ? Vector2.zero : bottom ? new Vector2(.5f, 0) : Vector2.one * .5f;
             panel.anchoredPosition = atBench ? new Vector2(100, 18 + size.y)
                 : new Vector2(-size.x * .5f, bottom ? 42f + size.y : -42f);
-            visible = immediate || target == null || Time.unscaledTime - targetSince >= .12f;
+            visible = immediate || target == null || Time.time - targetSince >= .12f;
         }
 
         public void PresentSpeech(string message)
@@ -86,6 +86,6 @@ namespace BORis
         }
 
         void LateUpdate() => group.alpha = Mathf.MoveTowards(group.alpha, visible ? 1f : 0f,
-            Time.unscaledDeltaTime / .1f);
+            Time.deltaTime / .1f);
     }
 }

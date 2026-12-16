@@ -136,4 +136,298 @@ public sealed class WorkshopSaveMenuTests
         Assert.That(Time.timeScale, Is.EqualTo(1));
         Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(1));
     }
+
+    void Capture(string name)
+    {
+        var canvas = GameObject.Find("SaveCanvas").GetComponent<Canvas>();
+        Canvas.ForceUpdateCanvases();
+        foreach (Text text in canvas.GetComponentsInChildren<Text>())
+            if (!string.IsNullOrEmpty(text.text))
+                Assert.That(text.preferredHeight, Is.LessThanOrEqualTo(text.rectTransform.rect.height + 2), text.name + " " + text.text);
+        MainMenuFlowTests.SaveFrame(Object.FindAnyObjectByType<PlayerController>().View,
+            canvas.GetComponentInChildren<Text>(), name, true);
+    }
+
+    [UnityTest]
+    public IEnumerator FreeEscapeControlsAndSharedSettingsRememberAppliedValues()
+    {
+        using var preferences = new SettingsSnapshot();
+        yield return Tap(Key.Escape);
+        Assert.That(menu.IsOpen, Is.True);
+        Click("WorkshopControls");
+        yield return null;
+        Capture("controls");
+        yield return Tap(Key.Escape);
+        Assert.That(menu.IsOpen, Is.True);
+        Click("WorkshopSettings");
+        yield return Tap(Key.Tab);
+        var master = GameObject.Find("Volume0").GetComponentInChildren<Slider>();
+        float before = AudioListener.volume;
+        master.value = 23;
+        Assert.That(AudioListener.volume, Is.EqualTo(.23f).Within(.001f));
+        yield return Tap(Key.Escape);
+        Assert.That(menu.IsOpen, Is.True);
+        Assert.That(AudioListener.volume, Is.EqualTo(before).Within(.001f));
+        Click("WorkshopSettings");
+        Click("SoundTab");
+        for (int i = 0; i < 5; i++) GameObject.Find("Volume" + i).GetComponentInChildren<Slider>().value = 35 + i;
+        Click("GameTab");
+        bool toggle = SettingsMenu.ToggleHoldEnabled, captions = GameplaySettings.Subtitles, hints = RepairHUD.ShowControlHints;
+        GameObject.Find("Sensitivity").GetComponentInChildren<Slider>().value = 72;
+        Click("HoldModeButton");
+        Click("Subtitles");
+        Click("ControlHints");
+        int scale = GameplaySettings.UiScale;
+        Click("UiScale");
+        yield return null;
+        Capture("pause-game");
+        Click("ApplyButton");
+        Assert.That(Time.timeScale, Is.Zero);
+        Assert.That(GameplaySettings.Sensitivity, Is.EqualTo(72));
+        Assert.That(GameplaySettings.UiScale, Is.EqualTo(Mathf.Min(150, scale + 5)));
+        Assert.That(SettingsMenu.ToggleHoldEnabled, Is.Not.EqualTo(toggle));
+        Assert.That(GameplaySettings.Subtitles, Is.Not.EqualTo(captions));
+        Assert.That(RepairHUD.ShowControlHints, Is.Not.EqualTo(hints));
+        yield return Tap(Key.P);
+        Assert.That(menu.IsOpen, Is.False);
+        yield return Tap(Key.P);
+        Click("WorkshopSettings");
+        Click("GameTab");
+        Assert.That(GameObject.Find("Sensitivity").GetComponentInChildren<Slider>().value, Is.EqualTo(72));
+        yield return Tap(Key.R);
+        Click("GameTab");
+        Assert.That(GameObject.Find("Sensitivity").GetComponentInChildren<Slider>().value, Is.EqualTo(50));
+        yield return Tap(Key.P);
+        Assert.That(GameplaySettings.Sensitivity, Is.EqualTo(72));
+        Assert.That(menu.IsOpen, Is.False);
+        yield return Tap(Key.P);
+        Click("SaveAndLeave");
+        yield return new WaitUntil(() => SceneManager.GetActiveScene().name == "main_menu",
+            System.TimeSpan.FromSeconds(15), () => Assert.Fail("Returning to the title timed out"));
+        yield return null;
+        Click("SettingsButton");
+        Click("SoundTab");
+        for (int i = 0; i < 5; i++)
+            Assert.That(GameObject.Find("Volume" + i).GetComponentInChildren<Slider>().value, Is.EqualTo(35 + i));
+        Click("BackButton");
+    }
+
+    [UnityTest]
+    public IEnumerator LoadRequiresConfirmationAndSwitchesOnlyAfterSuccessfulCheckpoint()
+    {
+        yield return Tap(Key.F5);
+        var path = session.SavePath;
+        var second = new WorkshopProgressStore(WorkshopProfiles.PathFor(2), 2);
+        Assert.That(second.TryReset(new WorkshopProgress { version = 2, day = 6, nextOrder = "A-001", balance = 77 },
+            out var reason), Is.True, reason);
+        byte[] other = File.ReadAllBytes(second.FilePath);
+        Assert.That(WorkshopProfiles.TrySelect(1, out reason), Is.True, reason);
+        yield return Tap(Key.P);
+        Click("LoadWorkshop");
+        yield return null;
+        Capture("pause-load");
+        Assert.That(GameObject.Find("Slot3").GetComponent<Button>().interactable, Is.False);
+        Click("Slot2");
+        Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("CancelButton"));
+        yield return Tap(Key.Escape);
+        Click("Slot2");
+        yield return null;
+        Capture("pause-confirm");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            Click("ConfirmButton");
+        Assert.That(GameObject.Find("Problem").GetComponent<Text>().text, Does.Contain("Не удалось"));
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(1));
+        Assert.That(menu.IsOpen, Is.True);
+        Assert.That(File.ReadAllBytes(second.FilePath), Is.EqualTo(other));
+        Click("ConfirmButton");
+        yield return new WaitUntil(() => session == null, System.TimeSpan.FromSeconds(15),
+            () => Assert.Fail("Switch remained blocked after releasing the save"));
+        yield return null;
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.IsProgressReady && session.Day == 6 && session.Balance == 77, Is.True, session.SaveStatus);
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(2));
+        Assert.That(Time.timeScale, Is.EqualTo(1f));
+        Assert.That(AudioListener.pause, Is.False);
+        var previous = new WorkshopProgressStore(path, 2);
+        Assert.That(previous.TryLoad(out var old, out reason) && old.day == 1, Is.True, reason);
+    }
+
+    [UnityTest]
+    public IEnumerator ReloadDoesNotOverwriteTheSelectedSaveAndQuitCanBeCancelled()
+    {
+        yield return Tap(Key.F5);
+        var path = session.SavePath;
+        var original = File.ReadAllBytes(path);
+        yield return Tap(Key.P);
+        Click("QuitWorkshop");
+        yield return null;
+        Capture("pause-quit");
+        yield return Tap(Key.Escape);
+        Click("LoadWorkshop");
+        Click("Slot1");
+        Click("CancelButton");
+        yield return Tap(Key.Escape);
+        Assert.That(File.ReadAllBytes(path), Is.EqualTo(original));
+        Click("LoadWorkshop");
+        Click("Slot1");
+        Click("ConfirmButton");
+        yield return new WaitUntil(() => session == null, System.TimeSpan.FromSeconds(15),
+            () => Assert.Fail("Reload timed out"));
+        yield return null;
+        Assert.That(File.ReadAllBytes(path), Is.EqualTo(original));
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().IsProgressReady, Is.True);
+    }
+
+    [UnityTest]
+    public IEnumerator PauseDuringScrewTurnBlocksReleaseAndKeepsTheWorkbenchView()
+    {
+        using var prefs = new SettingsSnapshot();
+        PlayerPrefs.SetInt("BORis.Input.ToggleHold", 0);
+        var path = session.SavePath;
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        var store = new WorkshopProgressStore(path, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
+            activeInstance = System.Guid.NewGuid().ToString("N"), hasSolderingStation = true,
+            introductionAtWorkbench = true
+        }, out string reason), Is.True, reason);
+        yield return SceneManager.LoadSceneAsync("CoastalWorkshop");
+        yield return null;
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        session.Arrival.SkipPrelude();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var interaction = player.GetComponent<InteractionController>();
+        menu = player.GetComponent<WorkshopSaveMenu>();
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
+        body.enabled = true;
+        MainMenuFlowTests.LookAt(player, mat.bounds.center - Vector3.forward * .2f);
+        yield return null;
+        yield return PlayInput.Click();
+        yield return new WaitForSecondsRealtime(1.3f);
+        Assert.That(interaction.IsAtWorkbench, Is.True);
+        var screw = interaction.Robot.Cover.Screws[0];
+        var mouse = Mouse.current;
+        Vector2 point = player.View.WorldToScreenPoint(screw.transform.position);
+        PlayInput.Move(mouse, point);
+        yield return null;
+        yield return null;
+        Assert.That(interaction.PointedScrew, Is.SameAs(screw));
+        PlayInput.Set(mouse.leftButton, true);
+        yield return new WaitForSecondsRealtime(.14f);
+        Assert.That(interaction.Screwdriver.IsTurning && !screw.IsTight, Is.True);
+        yield return Tap(Key.P);
+        Assert.That(menu.IsOpen && !interaction.Screwdriver.IsTurning, Is.True);
+        float held = screw.Tightness;
+        var pose = player.View.transform.rotation;
+        var position = player.View.transform.position;
+        PlayInput.Set(mouse.leftButton, false);
+        yield return new WaitForSecondsRealtime(.25f);
+        Capture("pause-tool");
+        Assert.That(screw.Tightness, Is.EqualTo(held));
+        Assert.That(GameObject.Find("Order").GetComponent<Text>().text, Does.Contain("C-07"));
+        PlayInput.Set(mouse.leftButton, true);
+        yield return null;
+        yield return null;
+        Click("ResumeWorkshop");
+        yield return null;
+        Assert.That(menu.IsOpen, Is.True, "Keep the simulation frozen until release");
+        PlayInput.Set(mouse.leftButton, false);
+        yield return null;
+        yield return null;
+        Assert.That(menu.IsOpen, Is.False);
+        Assert.That(interaction.IsAtWorkbench && !interaction.Screwdriver.IsTurning, Is.True);
+        Assert.That(screw.Tightness, Is.EqualTo(held));
+        Assert.That(player.View.transform.position, Is.EqualTo(position));
+        Assert.That(Quaternion.Angle(player.View.transform.rotation, pose), Is.LessThan(.05f));
+        yield return Tap(Key.Escape);
+        Assert.That(!interaction.IsAtWorkbench && !menu.IsOpen, Is.True);
+    }
+
+    [UnityTest]
+    public IEnumerator ImageSettingsApplyAcrossPagesAndRevertPreview()
+    {
+        using var prefs = new SettingsSnapshot();
+        yield return Tap(Key.P);
+        Click("WorkshopSettings");
+        Click("ResetButton");
+        Click("ScreenMode");
+        Click("Resolution");
+        string size = GameObject.Find("Resolution/Value").GetComponent<Text>().text;
+        Click("Quality");
+        Click("FrameRate");
+        var brightness = GameObject.Find("Brightness").GetComponentInChildren<Slider>();
+        brightness.value = 18;
+        var exposure = GameObject.Find("DisplayBrightness/Exposure").GetComponent<Image>();
+        Assert.That(exposure.enabled && !exposure.raycastTarget && exposure.color.a > .1f);
+        Click("ApplyButton");
+        yield return null;
+        Assert.That(PlayerPrefs.GetInt("BORis.Display.Mode"), Is.EqualTo(1));
+        Assert.That(PlayerPrefs.GetInt("BORis.Display.Quality"), Is.Zero);
+        Assert.That(PlayerPrefs.GetInt("BORis.Display.Brightness"), Is.EqualTo(18));
+        Assert.That(QualitySettings.renderPipeline.name, Does.Contain("Clone"));
+        Assert.That(QualitySettings.vSyncCount, Is.Zero);
+        Assert.That(Application.targetFrameRate, Is.EqualTo(30));
+        Click("WorkshopSettings");
+        Assert.That(GameObject.Find("Resolution/Value").GetComponent<Text>().text, Is.EqualTo(size));
+        Assert.That(GameObject.Find("Brightness").GetComponentInChildren<Slider>().value, Is.EqualTo(18));
+        Click("Quality");
+        Click("VSync");
+        Click("ApplyButton");
+        yield return null;
+        Assert.That(PlayerPrefs.GetInt("BORis.Display.Quality"), Is.EqualTo(1));
+        Assert.That(QualitySettings.vSyncCount, Is.EqualTo(1));
+        Assert.That(Application.targetFrameRate, Is.EqualTo(-1));
+        Click("WorkshopSettings");
+        Click("ResetButton");
+        Assert.That(exposure.enabled, Is.False);
+        Click("BackButton");
+        Assert.That(exposure.enabled && exposure.color.a > .1f);
+        Click("WorkshopSettings");
+        Click("ResetButton");
+        Click("ApplyButton");
+        yield return null;
+        Assert.That(QualitySettings.renderPipeline.name, Does.Not.Contain("Clone"));
+        Assert.That(exposure.enabled, Is.False);
+        yield return Tap(Key.Escape);
+        Assert.That(menu.IsOpen, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator PauseSitsAboveJournalAndEscapeClosesOneLayerAtATime()
+    {
+        var path = session.SavePath;
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        var store = new WorkshopProgressStore(path, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, day = 5, nextOrder = "A-001", hasSolderingStation = true
+        }, out string reason), Is.True, reason);
+        yield return SceneManager.LoadSceneAsync("CoastalWorkshop");
+        yield return null;
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        menu = Object.FindAnyObjectByType<WorkshopSaveMenu>();
+        var hud = Object.FindAnyObjectByType<RepairHUD>();
+        yield return Tap(Key.Tab);
+        Assert.That(hud.IsJournalOpen && !menu.IsOpen, Is.True);
+        yield return Tap(Key.P);
+        Assert.That(hud.IsJournalOpen && menu.IsOpen, Is.True);
+        Click("WorkshopSettings");
+        yield return Tap(Key.Tab);
+        Assert.That(GameObject.Find("Volume0"), Is.Not.Null);
+        yield return Tap(Key.Escape);
+        Assert.That(menu.IsOpen && hud.IsJournalOpen, Is.True);
+        yield return Tap(Key.Escape);
+        Assert.That(!menu.IsOpen && hud.IsJournalOpen, Is.True);
+        yield return Tap(Key.Escape);
+        Assert.That(!menu.IsOpen && !hud.IsJournalOpen, Is.True);
+        yield return Tap(Key.Escape);
+        Assert.That(menu.IsOpen, Is.True);
+        yield return PlayInput.Click(RectTransformUtility.WorldToScreenPoint(null, GameObject.Find("ResumeWorkshop").transform.position));
+        Assert.That(menu.IsOpen, Is.False);
+        Assert.That(hud.IsJournalOpen, Is.False);
+    }
 }

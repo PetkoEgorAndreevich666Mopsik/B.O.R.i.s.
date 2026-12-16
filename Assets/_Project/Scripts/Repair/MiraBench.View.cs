@@ -54,7 +54,7 @@ namespace BORis
             var origin = pose.position - pose.forward * depth;
             if (!new Plane(pose.forward, origin).Raycast(ray, out float distance)) return false;
             Vector3 d = ray.GetPoint(distance) - origin;
-            float pad = 14 * Scale * distance / view.pixelHeight;
+            float pad = 14 * PointerScale * distance / view.pixelHeight;
             return Mathf.Abs(Vector3.Dot(d,pose.right)) < Mathf.Max(width, pad)
                 && Mathf.Abs(Vector3.Dot(d,pose.up)) < Mathf.Max(height, pad);
         }
@@ -92,6 +92,8 @@ namespace BORis
         string Hint()
         {
             if (turning >= 0) return State.Bolted(turning) ? "Выкручиваю винт" : "Затягиваю винт";
+            if (!RepairHUD.ShowControlHints)
+                return held >= 0 ? "Блок " + Names[State.At(held)] : testMask != 0 ? "Максимальный угол подъёма плеча" : "";
             if (held >= 0)
             {
                 if (OverCradle()) return "Выберите подставку, чтобы осмотреть блок " + Names[State.At(held)];
@@ -125,7 +127,8 @@ namespace BORis
         static readonly Color Ink = new(.055f,.14f,.15f,.96f), Paper = new(1,.953f,.81f),
             Teal = new(.36f,.88f,.79f), Gold = new(1,.75f,.32f), Quiet = new(.73f,.83f,.81f);
         GUIStyle text;
-        float Scale => Mathf.Min(Screen.width / 1180f, Screen.height / 690f);
+        float PointerScale => Mathf.Min(Screen.width / 1180f, Screen.height / 690f);
+        float Scale => GameplaySettings.BenchScale(1180, 690);
         float W => Screen.width / Scale;
         float H => Screen.height / Scale;
         Vector2 CursorGui => new(pointer.x/Scale, H - pointer.y/Scale);
@@ -303,15 +306,16 @@ namespace BORis
             Fill(new Rect(14,14,279,109),Ink,10);
             Label(new Rect(28,21,250,24),secondCase ? "МИРА    /    СЛУЧАЙ  02" : "МИРА    /    СЛУЧАЙ  01",17,Gold,true,true);
             Label(new Rect(28,47,250,25),State.Open ? "Крышка снята" : $"Крышка   ·   винты  {State.BoltCount} / 4",17,Paper,false,true);
-            Key(0,"Tab   Другой");
-            Key(1,"R   Сначала");
+            bool hints = RepairHUD.ShowControlHints;
+            Key(0,hints ? "Tab   Другой" : "Другой");
+            Key(1,hints ? "R   Сначала" : "Сначала");
 
             Fill(new Rect(W-326,14,312,95),Ink,10);
-            Key(2,"Z   Подъём", !high);
-            Key(3,"X   Взмах", high);
-            Key(4,"1  Правая");
+            Key(2,hints ? "Z   Подъём" : "Подъём", !high);
+            Key(3,hints ? "X   Взмах" : "Взмах", high);
+            Key(4,hints ? "1  Правая" : "Правая");
             Key(5,"Обе");
-            Key(6,"2  Левая");
+            Key(6,hints ? "2  Левая" : "Левая");
             if (current.history[0].mode != null)
             {
                 Fill(new Rect(W-326,115,312,84),Ink,10);
@@ -331,10 +335,10 @@ namespace BORis
             }
 
             Fill(new Rect(14,H-58,W-28,46),Ink,9);
-            Label(new Rect(26,H-57,316,44),"ПКМ   Ракурс    Колесо   Масштаб    F   Обзор",13,Quiet);
+            if (hints) Label(new Rect(26,H-57,316,44),"ПКМ   Ракурс    Колесо   Масштаб    F   Обзор",13,Quiet);
             bool notice = Time.unscaledTime < messageUntil && held < 0 && turning < 0;
             Label(new Rect(340,H-57,W-540,44),notice ? message : Hint(),17,notice ? Gold : Paper,true);
-            Label(new Rect(W-196,H-57,169,44),"Пробел   Обе руки",15,Teal,true);
+            if (hints) Label(new Rect(W-196,H-57,169,44),"Пробел   Обе руки",15,Teal,true);
             if (turning >= 0) Fill(new Rect(345,H-18,(W-548)*screwProgress,4),Gold,2);
             GUI.matrix = old;
         }

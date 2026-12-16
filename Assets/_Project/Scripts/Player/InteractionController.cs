@@ -117,7 +117,7 @@ namespace BORis
         public Transform PointedObject { get; private set; }
         public bool IsViewMoving { get; private set; }
         public Camera View => player.View;
-        public string Feedback => Time.unscaledTime < feedbackUntil ? feedback : "";
+        public string Feedback => Time.time < feedbackUntil ? feedback : "";
         public float ObservationProgress => inspectionTarget != null || jointInspectionTarget != null
             ? Mathf.Clamp01(observationTime / ObservationDuration) : 0f;
 
@@ -172,6 +172,11 @@ namespace BORis
                     ExitWorkbench();
                 return;
             }
+            if (carryCandidate != null && Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            {
+                carryCandidate = null;
+                return;
+            }
             openingPrompt = "";
             bool promptIsAction = true;
             var arrival = session != null ? session.Arrival : null;
@@ -185,7 +190,7 @@ namespace BORis
                 if (Keyboard.current?.escapeKey.wasPressedThisFrame == true) card.Close();
                 return;
             }
-            if (Time.unscaledTime >= limbFeedbackUntil) LimbFeedback = "";
+            if (Time.time >= limbFeedbackUntil) LimbFeedback = "";
             if (session != null && session.IsBorisWalking && session.ActiveRobot.Walk.AtCounter)
             {
                 var arriving = session.ActiveRobot;
@@ -195,7 +200,7 @@ namespace BORis
                 {
                     arriving.RetryWalk();
                     Say(reason);
-                    feedbackUntil = Time.unscaledTime + 7f;
+                    feedbackUntil = Time.time + 7f;
                 }
             }
             if (player.IsReturning) return;
@@ -443,24 +448,29 @@ namespace BORis
                     {
                         carryCandidate = pointedRobot != null && (pointedRobot == transport.Robot
                             || window != null && window.IsVisitor(pointedRobot)) ? pointedRobot : null;
-                        carryPressedAt = Time.unscaledTime;
+                        carryPressedAt = Time.time;
                         carryAttempted = false;
                     }
                     bool toggle = SettingsMenu.ToggleHoldEnabled;
                     if (carryCandidate != null && !carryAttempted && (toggle
-                        || interact.IsPressed() && Time.unscaledTime - carryPressedAt >= .3f))
+                        || interact.IsPressed() && Time.time - carryPressedAt >= .3f))
                     {
                         carryAttempted = true;
                         if (PointedWorkbench != null && PointedWorkbench.HasRobot && (session.IsIntroductionPending
                             || (bobOrder || toggle && arrival != null) && !session.IsRepairComplete))
                             enterWorkbench = true;
-                        else if (pointedRobot != carryCandidate) Say("Для подхвата удерживайте ЛКМ на корпусе робота");
+                        else if (pointedRobot != carryCandidate) Say(RepairHUD.ShowControlHints
+                            ? "Для подхвата удерживайте ЛКМ на корпусе робота" : "Корпус вне досягаемости");
                         else
                         {
                             string reason = "";
                             bool pickedUp = window != null && window.IsBusy ? false
                                 : transport.TryPickUp(out reason);
-                            if (pickedUp) transport.Follow(player.View);
+                            if (pickedUp)
+                            {
+                                carryCandidate = null;
+                                transport.Follow(player.View);
+                            }
                             else Say(window != null && window.IsBusy ? "Дождитесь остановки ленты и закрытия двери" : reason,
                                 priority: bobOrder);
                         }
@@ -566,7 +576,7 @@ namespace BORis
                     if (!IsAtOrderDesk && !IsAtEquipmentShop && carryPrompt.Length == 0 && session != null
                         && !(priorityFeedback && !string.IsNullOrEmpty(Feedback)) && session.CheckpointWarning.Length == 0)
                     {
-                        if (session.Companion != null) line = session.Companion.BorisSubtitle;
+                        if (session.Companion != null) line = session.Companion.VisibleSubtitle;
                         if (line.Length == 0 && arrival != null) line = arrival.SpokenNotice;
                         if (line.Length == 0 && session.Window != null) line = session.Window.CurrentSpeech;
                     }
@@ -833,7 +843,7 @@ namespace BORis
         void LimbNotice(string text)
         {
             LimbFeedback = text;
-            limbFeedbackUntil = Time.unscaledTime + 2.4f;
+            limbFeedbackUntil = Time.time + 2.4f;
         }
 
         void DragLimb(Vector2 pointer, bool overUI, bool pickup = false)
@@ -1172,8 +1182,14 @@ namespace BORis
         {
             priorityFeedback = priority;
             feedback = message;
-            feedbackUntil = Time.unscaledTime + 3f;
+            feedbackUntil = Time.time + 3f;
         }
+
+        // Escape belongs to the topmost interaction. P always bypasses this check.
+        internal bool CanPauseWithEscape => !IsAtWorkbench && !IsAtOrderDesk && !IsAtEquipmentShop
+            && !ReadingJournal && !ReadingCard && !ShowingCoast && !player.IsReturning && carryCandidate == null
+            && session?.Arrival?.BlocksInput != true && session?.Window?.IsCarryingParcel != true
+            && session?.Transport?.IsCarrying != true;
 
         // A release over the pause menu must never drop a part or finish a tool stroke.
         internal void InterruptGesture()
@@ -1193,7 +1209,7 @@ namespace BORis
 
         void OnApplicationFocus(bool focused)
         {
-            if (!focused)
+            if (!focused && Time.timeScale != 0)
             {
                 InterruptGesture();
                 CancelPart();
