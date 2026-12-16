@@ -31,6 +31,25 @@ internal static class PlayInput
     public static void Move(Mouse mouse, Vector2 position) =>
         NextFrame(() => InputState.Change(mouse.position, position));
 
+    // Pick up / put down and start / end a stroke are distinct actions in toggle mode.
+    public static System.Collections.IEnumerator Gesture(bool start, Vector2? point = null)
+    {
+        if (BORis.SettingsMenu.ToggleHoldEnabled)
+        {
+            yield return Click(point);
+            yield break;
+        }
+        if (point.HasValue)
+        {
+            Move(Mouse.current, point.Value);
+            yield return null;
+            yield return null;
+        }
+        Set(Mouse.current.leftButton, start);
+        yield return null;
+        yield return null;
+    }
+
     public static System.Collections.IEnumerator Click(Vector2? point = null)
     {
         var mouse = Mouse.current;

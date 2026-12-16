@@ -62,8 +62,8 @@ public sealed class PhysicalPartsTests
             Assert.That(contact.textureCoord.x, Is.EqualTo(.5f).Within(.05f));
             Assert.That(contact.textureCoord.y, Is.EqualTo(.5f).Within(.05f));
             Assert.That(robot.CanClean(patch, out reason), Is.True, reason);
-            Assert.That(patch.CleanStroke(contact.textureCoord - Vector2.right * .15f,
-                contact.textureCoord + Vector2.right * .15f, .05f), Is.GreaterThan(0));
+            Vector3 stroke = patch.transform.TransformVector(Vector3.right * .15f);
+            Assert.That(patch.CleanStroke(contact.point - stroke, contact.point + stroke, .05f), Is.GreaterThan(0));
         }
     }
 
@@ -73,20 +73,30 @@ public sealed class PhysicalPartsTests
         foreach (var surface in surfacePoses)
         {
             DirtPatch patch = surface.Key;
-            var renderer = patch.GetComponent<MeshRenderer>();
-            Mesh mesh = patch.GetComponent<MeshFilter>().sharedMesh;
+            // The brush ray hits a hidden quad. The shader projects its mask onto the cover mesh.
+            var overlay = cover.GetComponentsInChildren<MeshRenderer>(true)
+                .Single(r => r.name == patch.name + " Dirt Surface");
+            var source = overlay.transform.parent.GetComponent<MeshRenderer>();
+            var collider = patch.GetComponent<MeshCollider>();
+            Mesh mesh = collider.sharedMesh;
             Matrix4x4 expected = cover.transform.localToWorldMatrix * surface.Value;
             string context = stage + ": " + patch.name;
-            Assert.That(renderer.enabled && renderer.gameObject.activeInHierarchy, Is.True, context);
+            Assert.That(overlay.enabled && overlay.gameObject.activeInHierarchy, Is.True, context);
+            Assert.That(overlay.GetComponent<MeshFilter>().sharedMesh,
+                Is.SameAs(source.GetComponent<MeshFilter>().sharedMesh), context);
+            Assert.That(Vector3.Distance(overlay.bounds.center, source.bounds.center), Is.LessThan(.002f), context);
+            Assert.That(overlay.sharedMaterial.GetTexture("_DirtMask"), Is.SameAs(patch.Mask), context);
+            Matrix4x4 projection = overlay.sharedMaterial.GetMatrix("_DirtWorldToLocal");
             foreach (Vector3 vertex in mesh.vertices)
-                Assert.That(Vector3.Distance(renderer.localToWorldMatrix.MultiplyPoint3x4(vertex),
-                    expected.MultiplyPoint3x4(vertex)), Is.LessThan(.002f),
-                    context + " visible dirt vertices must remain on their authored cover surface.");
+            {
+                Vector3 point = expected.MultiplyPoint3x4(vertex);
+                Assert.That(Vector3.Distance(patch.transform.TransformPoint(vertex), point), Is.LessThan(.002f),
+                    context + " brush target must remain on its authored cover surface.");
+                Assert.That(Vector3.Distance(projection.MultiplyPoint3x4(point), vertex - mesh.bounds.center),
+                    Is.LessThan(.002f), context + " projected mask must match all four brush target corners.");
+            }
             Vector3 center = expected.MultiplyPoint3x4(mesh.bounds.center);
-            Assert.That(Vector3.Distance(renderer.bounds.center, center), Is.LessThan(.002f),
-                context + " renderer bounds must move with the visible cover, not remain in the robot opening.");
             Vector3 normal = expected.inverse.transpose.MultiplyVector(mesh.normals[0]).normalized;
-            var collider = patch.GetComponent<MeshCollider>();
             Assert.That(collider.Raycast(new Ray(center + normal * .15f, -normal), out var hit, .3f), Is.True,
                 context + " UV ray target must coincide with the expected visible surface.");
             Assert.That(Vector3.Distance(hit.point, center), Is.LessThan(.002f), context);
@@ -101,7 +111,7 @@ public sealed class PhysicalPartsTests
     {
         RepairPart cover = robot.Cover;
         var surfacePoses = cover.GetComponentsInChildren<DirtPatch>().ToDictionary(patch => patch,
-            patch => cover.transform.worldToLocalMatrix * patch.GetComponent<MeshRenderer>().localToWorldMatrix);
+            patch => cover.transform.worldToLocalMatrix * patch.transform.localToWorldMatrix);
         Assert.That(surfacePoses.Count, Is.EqualTo(2));
         foreach (var screw in cover.Screws) robot.Turn(screw, -10000f);
         Assert.That(robot.TryPlace(cover, false, out string reason), Is.True, reason);
@@ -117,9 +127,11 @@ public sealed class PhysicalPartsTests
         yield return null;
         AssertDirtFollowsCover(cover, surfacePoses, "After physical fall");
 
-        cover.Body.rotation = Quaternion.Euler(78f, 135f, 22f);
+        Quaternion turned = Quaternion.Euler(78f, 135f, 22f);
+        cover.transform.rotation = turned;
         yield return null;
         yield return null;
+        Assert.That(Quaternion.Angle(cover.Body.rotation, turned), Is.LessThan(.1f));
         AssertDirtFollowsCover(cover, surfacePoses, "After turning the supported cover");
 
         Assert.That(robot.TryPlace(cover, true, out reason), Is.True, reason);
@@ -150,17 +162,23 @@ public sealed class PhysicalPartsTests
         spare.SetSupported(false);
         spare.SetDragging(true);
         spare.MoveHeld(center + Vector3.right * 1.2f - bodyOffset, Quaternion.identity);
-        Assert.That(spare.Body.isKinematic, Is.False);
-        Assert.That(spare.GetComponentsInChildren<Collider>().Where(c => !c.isTrigger).All(c => c.enabled), Is.True);
+        // The hand sweeps a kinematic body up to the first obstacle. Gravity resumes on release.
+        Assert.That(spare.Body.isKinematic, Is.True);
+        Assert.That(spare.Body.useGravity, Is.False);
+        var solid = spare.GetComponentsInChildren<Collider>().Where(c => !c.isTrigger).ToArray();
+        Assert.That(solid, Is.Not.Empty);
+        Assert.That(solid.All(c => c.enabled), Is.True);
         yield return new WaitForSeconds(.5f);
         Assert.That(spare.Body.worldCenterOfMass.x, Is.GreaterThan(center.x + .1f),
             "The physical hold must move the drive toward the requested position before contact stops it.");
-        Assert.That(spare.Body.worldCenterOfMass.x, Is.LessThan(obstacle.GetComponent<Collider>().bounds.max.x),
-            "A held drive must not teleport through a solid obstacle to reach the cursor target.");
+        Assert.That(solid.Max(c => c.bounds.max.x),
+            Is.EqualTo(obstacle.GetComponent<Collider>().bounds.min.x).Within(.02f),
+            "The drive must stop at the near face of the obstacle.");
         float heldHeight = spare.Body.position.y;
         spare.RestorePose();
         Assert.That(spare.IsDragging, Is.False);
         Assert.That(spare.Body.isKinematic, Is.False);
+        Assert.That(spare.Body.useGravity, Is.True);
         Object.Destroy(obstacle);
         yield return new WaitForSeconds(.3f);
         Assert.That(spare.Body.position.y, Is.LessThan(heldHeight - .1f));

@@ -915,6 +915,7 @@ namespace BORis
         {
             // A loose part can stay in inspection for brushing. Cancel only a live drag.
             if (placementDragging) CancelPart();
+            else HidePlacementTargets();
             placementArmed = false;
             if (screwdriver != null) screwdriver.End();
             if (soldering != null) soldering.End();
@@ -999,8 +1000,11 @@ namespace BORis
             if (DropAnchor == anchor) return;
             DropAnchor = anchor;
             foreach (var zone in placementZones)
-                if (zone != null) zone.Tint = zone.Target == anchor
-                    ? new Color(.36f, 1f, .65f) : new Color(1f, .76f, .3f);
+            {
+                if (zone == null) continue;
+                zone.SnapReady = zone.Target == anchor;
+                zone.Tint = zone.SnapReady ? new Color(.36f, 1f, .65f) : new Color(1f, .76f, .3f);
+            }
         }
 
         void ShowPlacementTarget(Transform anchor)
@@ -1016,8 +1020,16 @@ namespace BORis
             placementZones.Add(zone);
         }
 
+        void ShowPlacementTargets()
+        {
+            if (placementZones.Count > 0) return;
+            ShowPlacementTarget(HeldPart.InstallationAnchor);
+            if (HeldPart.Kind == RepairPartKind.Drive && DriveStand != null) ShowPlacementTarget(DriveStand.Socket);
+        }
+
         void HidePlacementTargets()
         {
+            SetDropAnchor(null);
             foreach (var zone in placementZones)
                 if (zone != null) { zone.Hide(); Destroy(zone.gameObject); }
             placementZones.Clear();
@@ -1034,10 +1046,11 @@ namespace BORis
         {
             ClearObservation();
             Ray ray = player.View.ScreenPointToRay(pointer);
+            bool twoClicks = SettingsMenu.ToggleHoldEnabled;
             if (placementArmed)
             {
                 if (overUI) { CancelPart(); return; }
-                if (!placementDragging && primary.IsPressed() && Vector2.Distance(pointer, placementPointer) > 12f)
+                if (!twoClicks && !placementDragging && primary.IsPressed() && Vector2.Distance(pointer, placementPointer) > 12f)
                 {
                     placementRestPose = activeWorkbench.BeginPlacement(HeldPart);
                     placementDragging = true;
@@ -1046,8 +1059,7 @@ namespace BORis
                     Ray start = player.View.ScreenPointToRay(placementPointer);
                     placementOffset = placementPlane.Raycast(start, out float distance)
                         ? HeldPart.transform.position - start.GetPoint(distance) : Vector3.zero;
-                    ShowPlacementTarget(HeldPart.InstallationAnchor);
-                    if (HeldPart.Kind == RepairPartKind.Drive && DriveStand != null) ShowPlacementTarget(DriveStand.Socket);
+                    ShowPlacementTargets();
                 }
                 if (placementDragging)
                 {
@@ -1079,8 +1091,21 @@ namespace BORis
             bool rotating = !overUI && orbit.IsPressed();
             IsViewMoving = activeWorkbench.UpdateView(rotating ? orbitDelta.ReadValue<Vector2>() : Vector2.zero,
                 !overUI ? scroll.ReadValue<Vector2>().y : 0f) || rotating;
+            if (twoClicks)
+            {
+                // Keep the part available for inspection until the second click. It can
+                // obscure the socket, so use the same occlusion test as a drag.
+                ShowPlacementTargets();
+                SetDropAnchor(overUI || rotating ? null : FindDropAnchor(ray));
+            }
             if (overUI || rotating || !primary.WasPressedThisFrame()) return;
-            if (Physics.Raycast(ray, out RaycastHit front, RepairReach, ~(1 << gameObject.layer), QueryTriggerInteraction.Ignore)
+            if (twoClicks && DropAnchor != null)
+            {
+                placementRestPose = activeWorkbench.BeginPlacement(HeldPart);
+                FinishPlacement(ray);
+                return;
+            }
+            if (!twoClicks && Physics.Raycast(ray, out RaycastHit front, RepairReach, ~(1 << gameObject.layer), QueryTriggerInteraction.Ignore)
                 && front.collider.GetComponentInParent<RepairPart>() == HeldPart)
             {
                 ArmPlacement(pointer, true);
@@ -1114,7 +1139,6 @@ namespace BORis
             }
             placementArmed = placementDragging = false;
             HeldPart = null;
-            SetDropAnchor(null);
             HidePlacementTargets();
             activeWorkbench.Focus(null);
             GetComponent<RepairFeedback>()?.Pulse(part.transform, true);
@@ -1155,7 +1179,6 @@ namespace BORis
                 if (activeWorkbench != null && activeWorkbench.IsOccupied) activeWorkbench.Focus(null);
             }
             placementArmed = placementDragging = false;
-            SetDropAnchor(null);
             HidePlacementTargets();
         }
 
@@ -1204,6 +1227,7 @@ namespace BORis
             if (soldering != null) soldering.End();
             if (selectedTool != null) selectedTool.End();
             if (placementDragging) CancelPart();
+            else HidePlacementTargets();
             placementArmed = false;
         }
 

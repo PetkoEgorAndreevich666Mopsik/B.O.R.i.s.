@@ -25,7 +25,8 @@ namespace BORis
         }
 
         public void Present(string message, Transform nextTarget = null,
-            float amount = -1f, bool immediate = false, bool bottom = false, bool atBench = false)
+            float amount = -1f, bool immediate = false, bool bottom = false, bool atBench = false,
+            bool clearDriveStand = false)
         {
             if (string.IsNullOrEmpty(message)) { Hide(); return; }
             if (dialogue != null) dialogue.gameObject.SetActive(false);
@@ -44,7 +45,8 @@ namespace BORis
                 lastScale = scale;
                 lastWidth = maxWidth;
                 label.text = message;
-                float width = Mathf.Clamp(Mathf.Ceil(label.preferredWidth) + 36f, 112f, maxWidth);
+                // Fractional canvas scales can round a short final word or percentage onto a second line.
+                float width = Mathf.Clamp(Mathf.Ceil(label.preferredWidth) + 36f + (atBench ? label.fontSize : 0), 112f, maxWidth);
                 label.rectTransform.sizeDelta = new Vector2(width - 32f, 120f);
                 float height = Mathf.Ceil(label.preferredHeight) + 3f;
                 label.rectTransform.sizeDelta = new Vector2(width - 32f, height);
@@ -56,8 +58,9 @@ namespace BORis
             // Anchor gestures beside the tool dock. Only the text changes when the pointer
             // crosses parts. The hint never follows the cursor across the work surface.
             Vector2 size = panel.sizeDelta;
-            panel.anchorMin = panel.anchorMax = atBench ? Vector2.zero : bottom ? new Vector2(.5f, 0) : Vector2.one * .5f;
-            panel.anchoredPosition = atBench ? new Vector2(100, 18 + size.y)
+            panel.anchorMin = panel.anchorMax = clearDriveStand ? Vector2.up :
+                atBench ? Vector2.zero : bottom ? new Vector2(.5f, 0) : Vector2.one * .5f;
+            panel.anchoredPosition = clearDriveStand ? new Vector2(18, -18) : atBench ? new Vector2(100, 18 + size.y)
                 : new Vector2(-size.x * .5f, bottom ? 42f + size.y : -42f);
             visible = immediate || target == null || Time.time - targetSince >= .12f;
         }

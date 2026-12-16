@@ -47,6 +47,8 @@ namespace BORis
             if (robot.IsIntroduction && !cover.IsInstalled)
             {
                 if (drive == null) return null;
+                if (drive.WasInitiallyInstalled && robot.Connector.IsConnected && robot.LastProbe == ArmProbe.NoPower)
+                    return robot.Connector.transform;
                 if (drive.WasInitiallyInstalled && !robot.Connector.IsConnected)
                     return ScrewTarget(robot, drive, false) ?? drive.transform;
                 if (!RobotRepair.FullyTightened(drive)) return ScrewTarget(robot, drive, true);

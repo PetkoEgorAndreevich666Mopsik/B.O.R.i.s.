@@ -73,6 +73,29 @@ public sealed class GameplaySettingsTests
     }
 
     [UnityTest]
+    public IEnumerator WorkshopHintsKeepTheLastWordAndLeaveTheDriveStandClear()
+    {
+        yield return SceneManager.LoadSceneAsync("CoastalWorkshop");
+        var context = Object.FindAnyObjectByType<PlayerController>().GetComponentInChildren<ContextHintView>(true);
+        var panel = (RectTransform)context.transform;
+        var hint = context.transform.Find("Hint").GetComponent<Text>();
+        foreach (int scale in new[] { 80, 100, 150 })
+        {
+            GameplaySettings.UiScale = scale;
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            foreach (bool placing in new[] { false, true })
+            {
+                string text = placing ? "ЛКМ · Установить в гнездо" : "Вторая рука · шов 43%";
+                context.Present(text, amount: placing ? -1 : .43f, immediate: true, atBench: true, clearDriveStand: placing);
+                Canvas.ForceUpdateCanvases();
+                Assert.That(panel.anchorMin.y, Is.EqualTo(placing ? 1 : 0));
+                Assert.That(hint.cachedTextGenerator.characterCountVisible, Is.EqualTo(text.Length), $"Scale {scale}, {text}");
+            }
+        }
+    }
+
+    [UnityTest]
     public IEnumerator RecordedSpeechCanLoseItsCaptionsWithoutInterruptingTheConversation()
     {
         var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);

@@ -399,9 +399,14 @@ public sealed class MainMenuFlowTests
         yield return WaitForWorkshop();
     }
 
-    IEnumerator CarryAndCleanBoris(WorkshopProgressStore store, string instance, bool coastal = false)
+    IEnumerator CarryAndCleanBoris(WorkshopProgressStore store, string instance, bool coastal = false, bool twoClicks = true)
     {
-        PlayerPrefs.SetInt(HoldModeKey, 1);
+        PlayerPrefs.SetInt(HoldModeKey, twoClicks ? 1 : 0);
+        IEnumerator PickUp()
+        {
+            yield return PlayInput.Gesture(true);
+            if (!twoClicks) yield return new WaitForSeconds(.4f);
+        }
         yield return ResumeRepair(coastal);
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         var player = Object.FindAnyObjectByType<PlayerController>();
@@ -422,23 +427,24 @@ public sealed class MainMenuFlowTests
         Assert.That(pickupHit.collider.GetComponentInParent<RobotRepair>(), Is.SameAs(robot), pickupHit.collider.name);
         var interaction = player.GetComponent<InteractionController>();
         Assert.That(interaction.CanInteract, Is.True, $"UI under crosshair: {interaction.IsPointerOverUI}, cursor: {Cursor.lockState}");
-        yield return PressMouse();
+        yield return PickUp();
         Assert.That(session.Transport.IsCarrying, Is.True, $"{interaction.Feedback}, focus: {Application.isFocused}");
         Assert.That(GameObject.Find("RobotPlacementHint"), Is.Not.Null);
         LookAt(player, player.View.transform.position + player.transform.forward + Vector3.up);
-        yield return PressMouse();
+        yield return PlayInput.Gesture(false);
         Assert.That(session.Transport.IsCarrying, Is.False);
         Assert.That(robot.transform.position, Is.EqualTo(belt));
 
         LookAt(player, body.bounds.center);
-        yield return PressMouse();
+        yield return PickUp();
         Assert.That(session.Transport.IsCarrying, Is.True);
         player.GetComponent<InteractionController>().SendMessage("OnApplicationFocus", false);
+        if (!twoClicks) yield return PlayInput.Gesture(false);
         Assert.That(session.Transport.IsCarrying, Is.False);
         Assert.That(robot.transform.position, Is.EqualTo(belt));
 
         LookAt(player, body.bounds.center);
-        yield return PressMouse();
+        yield return PickUp();
         Assert.That(session.Transport.IsCarrying, Is.True);
         controller.enabled = false;
         player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
@@ -452,7 +458,7 @@ public sealed class MainMenuFlowTests
         LookAt(player, mat.bounds.center - Vector3.forward * .2f);
         yield return null;
         Assert.That(session.Transport.IsAimingAtSupport, Is.True);
-        yield return PressMouse();
+        yield return PlayInput.Gesture(false);
         var bench = mat.GetComponentInParent<Workbench>();
         Assert.That(bench.RobotOnTable, Is.True,
             $"Carrying: {session.Transport.IsCarrying}. {player.GetComponent<InteractionController>().Feedback}");
@@ -481,7 +487,7 @@ public sealed class MainMenuFlowTests
             Vector2 Point(float x, float y) => player.View.WorldToScreenPoint(
                 patch.transform.TransformPoint(new Vector3(x, y, 0f)));
             Vector2 center = Point(0f, 0f);
-            yield return PlayInput.Click(center);
+            yield return PlayInput.Gesture(true, center);
             Assert.That(interaction.Brush.Target, Is.SameAs(patch), patch.name);
             for (int row = 0; row <= 8 && !patch.IsClean; row++)
             for (int column = 0; column <= 8; column++)
@@ -491,7 +497,7 @@ public sealed class MainMenuFlowTests
                 yield return null;
             }
             Assert.That(patch.IsClean, Is.True, $"{patch.name} cleanliness {patch.Cleanliness}");
-            yield return PlayInput.Click(center);
+            yield return PlayInput.Gesture(false, center);
             Assert.That(interaction.Brush.IsActive, Is.False);
         }
         yield return ToggleBrush();
@@ -506,14 +512,16 @@ public sealed class MainMenuFlowTests
         var farScrew = robot.Cover.Screws.OrderByDescending(s =>
             (s.transform.position - player.View.transform.position).sqrMagnitude).First();
         Vector2 screwScreen = player.View.WorldToScreenPoint(farScrew.transform.position);
-        yield return PlayInput.Click(screwScreen);
+        yield return PlayInput.Gesture(true, screwScreen);
         yield return new WaitForSecondsRealtime(1.2f);
+        if (!twoClicks) yield return PlayInput.Gesture(false);
         Assert.That(farScrew.IsRemoved, Is.True, "The far screw must be reachable from the starting view.");
         foreach (var screw in robot.Cover.Screws.Where(s => !s.IsRemoved))
         {
             Vector2 point = player.View.WorldToScreenPoint(screw.transform.position);
-            yield return PlayInput.Click(point);
+            yield return PlayInput.Gesture(true, point);
             yield return new WaitForSecondsRealtime(1.2f);
+            if (!twoClicks) yield return PlayInput.Gesture(false);
             Assert.That(screw.IsRemoved, Is.True, screw.name);
         }
         Vector2 coverScreen = player.View.WorldToScreenPoint(outer.transform.position);
@@ -544,7 +552,7 @@ public sealed class MainMenuFlowTests
     [UnityTest]
     public IEnumerator NewGameAcceptsSilentBorisAndContinueRestoresTheSameOrder() => AcceptAndContinueBoris();
 
-    IEnumerator AcceptAndContinueBoris()
+    IEnumerator AcceptAndContinueBoris(bool readMail = false)
     {
         byte[] legacy = SeedLegacyOrder();
         Button start = ButtonNamed("NewGameButton");
@@ -604,6 +612,23 @@ public sealed class MainMenuFlowTests
         yield return PressMouse();
         yield return new WaitForSeconds(.66f);
         Assert.That(session.Arrival.Progress.casePlaced, Is.True);
+        if (readMail)
+        {
+            var bag = GameObject.Find("Master's case").GetComponent<Collider>();
+            session.Arrival.Interact(bag);
+            yield return new WaitForSeconds(.75f);
+            session.Arrival.Interact(bag);
+            Assert.That(session.Arrival.Progress.tabletTaken, Is.True);
+            for (int i = 0; i < 3; ++i)
+            {
+                yield return null;
+                var confirm = session.Arrival.GetComponentsInChildren<Button>().Single(b => b.name == "Confirm");
+                if (i == 2) SaveFrame(player.View, confirm.GetComponentInChildren<Text>(), "00-letter", true);
+                Click(confirm);
+            }
+            yield return null;
+            Assert.That(session.TabletConnected && session.Arrival.Progress.messageRead, Is.True);
+        }
         LookAt(player, session.Window.SendButton.bounds.center);
         yield return PressMouse();
         Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.Arriving));
@@ -847,9 +872,86 @@ public sealed class MainMenuFlowTests
     [UnityTest]
     public IEnumerator BorisMouseRepairFromNewGameToOpenReception()
     {
+        using var settings = new SettingsSnapshot();
+        GameplaySettings.Subtitles = true;
         yield return AcceptAndContinueBoris();
         var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
         yield return RepairThroughSpeech(store, false);
+        Assert.That(SettingsMenu.ToggleHoldEnabled, Is.False);
+        yield return ServeMira();
+    }
+
+    [UnityTest]
+    public IEnumerator SilentFirstShiftWithTwoClicksThroughMirasPayment()
+    {
+        using var settings = new SettingsSnapshot();
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        GameplaySettings.Subtitles = true;
+        GameplaySettings.UiScale = 100;
+        PlayerPrefs.SetFloat("BORis.Audio.Volume", 0);
+        SettingsMenu.RestorePreferences();
+        yield return AcceptAndContinueBoris(readMail: true);
+        Assert.That(AudioListener.volume, Is.Zero);
+        yield return RepairThroughSpeech(new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2), false, true);
+        Assert.That(AudioListener.volume, Is.Zero);
+        Assert.That(SettingsMenu.ToggleHoldEnabled, Is.True);
+        yield return ServeMira();
+    }
+
+    IEnumerator ServeMira()
+    {
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.VisitorRobot.IsMira, Is.True);
+        Assert.That(session.ActiveOrder, Is.Null);
+        Assert.That(session.Window.Talk(out string reason), Is.True, reason);
+        Assert.That(session.Window.TryAcceptCard(out reason), Is.True, reason);
+        var id = session.ActiveOrderId;
+        Assert.That(session.Transport.TryPickUp(out reason), Is.True, reason);
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>().bounds;
+        Assert.That(session.Transport.TryDrop(new Ray(mat.center + Vector3.up * .5f, Vector3.down), 1), Is.True);
+        var mira = session.ActiveRobot;
+        yield return ReturnToBench();
+        var view = Object.FindAnyObjectByType<PlayerController>().View;
+        var label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        SaveFrame(view, label, "14-mira", true);
+        yield return MiraServiceTests.FinishAtBench(mira, view);
+        Assert.That(session.IsRepairComplete, Is.True);
+        SaveFrame(view, label, "15-shoulder", true);
+        Object.FindAnyObjectByType<InteractionController>().ExitWorkbench();
+        yield return new WaitForSeconds(.75f);
+        RobotTransportTestFlow.Deliver(session);
+        Assert.That(session.Window.TrySend(out reason), Is.True, reason);
+        Assert.That(session.Window.SpeechText, Does.Contain("кораблик"));
+        yield return new WaitUntil(() => !session.Window.IsBusy, TimeSpan.FromSeconds(12), () => Assert.Fail("Mira stuck"));
+        Assert.That(session.Balance, Is.EqualTo(100));
+        yield return null;
+        SaveFrame(view, label, "16-paid", true);
+        yield return ResumeRepair(false);
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.TryDeliverOrder(id, out _), Is.False);
+        Assert.That(session.Balance, Is.EqualTo(100));
+        Assert.That(session.MiraServiced && session.MiraStickerKept, Is.True);
+        Assert.That(session.CompletedOrders, Is.EqualTo(1));
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("B-001"));
+        Assert.That(Object.FindObjectsByType<RobotRepair>(), Has.Length.EqualTo(1));
+    }
+
+    [UnityTest]
+    public IEnumerator TwoClickMiraCoverAndShoulderFromAResumedOrder()
+    {
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", activeOrder = "A-001", hasSolderingStation = true,
+            activeInstance = Guid.NewGuid().ToString("N"), activeReward = 100,
+            customer = new CustomerRepair { location = CustomerLocation.Workbench }
+        }, out var reason), Is.True, reason);
+        yield return ResumeRepair(false);
+        yield return ReturnToBench();
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        yield return MiraServiceTests.FinishAtBench(session.ActiveRobot, Object.FindAnyObjectByType<PlayerController>().View);
+        Assert.That(session.IsRepairComplete, Is.True);
     }
 
 #if UNITY_EDITOR
@@ -880,18 +982,9 @@ public sealed class MainMenuFlowTests
         Assert.That(hint.GetComponentInParent<CanvasGroup>().alpha, Is.Zero, "Old hint panel under the dialogue");
     }
 
-    IEnumerator RepairThroughSpeech(WorkshopProgressStore store, bool coastal)
+    IEnumerator ReturnToBench()
     {
-        string instance = Object.FindAnyObjectByType<WorkshopSession>().ActiveOrderId;
-        yield return CarryAndCleanBoris(store, instance, coastal);
-        PlayerPrefs.SetInt(HoldModeKey, 0);
-        var session = Object.FindAnyObjectByType<WorkshopSession>();
-        Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
-        var robot = session.ActiveRobot;
-        var bench = robot.GetComponentInParent<Workbench>();
         var player = Object.FindAnyObjectByType<PlayerController>();
-        var input = player.GetComponent<InteractionController>();
-        var view = player.View;
         var mat = GameObject.Find("ServiceMat").GetComponent<Collider>();
         var body = player.GetComponent<CharacterController>();
         body.enabled = false;
@@ -901,6 +994,22 @@ public sealed class MainMenuFlowTests
         yield return null;
         yield return PressMouse();
         yield return new WaitForSecondsRealtime(1.5f);
+        Assert.That(player.GetComponent<InteractionController>().IsAtWorkbench, Is.True);
+    }
+
+    IEnumerator RepairThroughSpeech(WorkshopProgressStore store, bool coastal, bool twoClicks = false)
+    {
+        string instance = Object.FindAnyObjectByType<WorkshopSession>().ActiveOrderId;
+        yield return CarryAndCleanBoris(store, instance, coastal, twoClicks || coastal);
+        if (coastal) PlayerPrefs.SetInt(HoldModeKey, 0);
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
+        var robot = session.ActiveRobot;
+        var bench = robot.GetComponentInParent<Workbench>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var input = player.GetComponent<InteractionController>();
+        var view = player.View;
+        yield return ReturnToBench();
         Assert.That(bench.IsOccupied, Is.True);
         Vector3 start = view.transform.position;
         Vector3 objectStart = robot.InspectionPivot.position;
@@ -938,6 +1047,7 @@ public sealed class MainMenuFlowTests
                 yield return Move(point);
                 Assert.That(input.PointedScrew, Is.SameAs(screw), $"Blocked by {input.PointedObject}");
                 yield return Move(point, true);
+                if (twoClicks) yield return Move(point);
                 yield return new WaitForSecondsRealtime(1.2f);
                 yield return Move(point);
                 Assert.That(tightening ? screw.IsTight : screw.IsRemoved, Is.True, input.Feedback);
@@ -950,8 +1060,18 @@ public sealed class MainMenuFlowTests
             yield return Move(from);
             Assert.That(input.PointedPart, Is.SameAs(part), $"Blocked by {input.PointedObject}");
             yield return Move(from, true);
-            yield return Move(to, true);
+            if (twoClicks) yield return Move(from);
+            yield return Move(to, !twoClicks);
             Assert.That(input.DropAnchor, Is.EqualTo(miss ? null : part.InstallationAnchor), part.name);
+            if (twoClicks)
+            {
+                if (!miss && part.Kind == RepairPartKind.Drive)
+                {
+                    yield return new WaitForSecondsRealtime(.4f);
+                    Capture("01b-socket", true);
+                }
+                yield return Move(to, true);
+            }
             yield return Move(to);
             Assert.That(part.IsInstalled, Is.EqualTo(!miss), input.Feedback);
             yield return new WaitForSecondsRealtime(.35f);
@@ -996,14 +1116,43 @@ public sealed class MainMenuFlowTests
             Assert.That(robot.CanTalk, Is.False);
         }
         yield return Probe(ArmProbe.Silent, "02b-silent");
+        if (twoClicks)
+        {
+            yield return null;
+            yield return ResumeRepair(false);
+            yield return ReturnToBench();
+            session = Object.FindAnyObjectByType<WorkshopSession>();
+            Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
+            robot = session.ActiveRobot;
+            Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.Silent));
+            Assert.That(robot.JointFaultFound, Is.False);
+            Assert.That(robot.Findings, Does.Not.Contain("разрыв"));
+            Assert.That(session.Opening.CurtainProgress, Is.Zero);
+            bench = robot.GetComponentInParent<Workbench>();
+            player = Object.FindAnyObjectByType<PlayerController>();
+            input = player.GetComponent<InteractionController>();
+            view = player.View;
+            label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+            seam = robot.SolderJoint;
+            yield return KeyStroke(Key.Tab);
+            yield return new WaitForSecondsRealtime(.4f);
+            Assert.That(player.GetComponent<RepairHUD>().IsJournalOpen, Is.True);
+            Capture("02c-restored", true);
+            yield return KeyStroke(Key.Tab);
+        }
         yield return ClickAt(Plug());
         Assert.That(robot.HasDrivePower, Is.False);
         bench.UpdateView(new Vector2(30f, 24f), 1f);
         bench.UpdateView(Vector2.zero, 1f);
         yield return new WaitForSecondsRealtime(1.4f);
+        if (twoClicks)
+        {
+            yield return ClickAt(seam.PointOnSeam(.01f));
+            Assert.That(robot.JointFaultFound && !input.Soldering.IsActive, Is.True);
+        }
         for (int i = 0; i <= 20; i++)
         {
-            yield return Move(seam.PointOnSeam(.01f + .98f * i / 20f), true);
+            yield return Move(seam.PointOnSeam(.01f + .98f * i / 20f), !twoClicks || i == 0);
             if (i == 9) Capture("03-solder");
             if (!seam.IsRepaired) Assert.That(input.Soldering.HasContact, Is.True, $"Lost seam at {i}/20, {input.PointedObject}");
         }
@@ -1039,6 +1188,7 @@ public sealed class MainMenuFlowTests
         yield return Move(slot, true);
         Assert.That(input.HeldLimb, Is.SameAs(leg), input.LimbFeedback);
         yield return Move(slot);
+        if (twoClicks) yield return ClickAt(slot);
         Assert.That(input.HeldLimb, Is.Null);
         Assert.That(leg.Handle, Is.EqualTo(slot));
         yield return new WaitUntil(() => robot.BorisSubtitle.Contains("Мастер?.. Это вы?"),
@@ -1061,7 +1211,7 @@ public sealed class MainMenuFlowTests
         Assert.That(speech.isPlaying, Is.False);
         Assert.That(robot.BorisSubtitle, Is.Empty);
         Assert.That(session.IsRepairComplete, Is.False);
-        yield return FinishBoris(coastal);
+        yield return FinishBoris(coastal, resumeBetweenWelds: twoClicks);
     }
 
     [UnityTest]
@@ -1181,6 +1331,15 @@ public sealed class MainMenuFlowTests
             yield return null;
             if (i < 3) Assert.That(facts.text, Does.Not.Contain("под приводом").IgnoreCase.And.Not.Contain("паяльник"));
             else Assert.That(facts.text, Does.Contain("паяльник"));
+            Canvas.ForceUpdateCanvases();
+            var layout = facts.GetGenerationSettings(facts.GetPixelAdjustedRect().size);
+            layout.verticalOverflow = VerticalWrapMode.Overflow;
+            using (var full = new TextGenerator())
+            {
+                full.Populate(facts.text, layout);
+                Assert.That(facts.cachedTextGenerator.characterCountVisible, Is.EqualTo(full.characterCountVisible),
+                    $"Advice {i} must leave its last line above the help button.");
+            }
             var highlight = player.GetComponentInChildren<RepairHintView>();
             Assert.That(highlight.Target, Is.EqualTo(i == 3 ? robot.SolderJoint.transform : null));
             if (i == 3)
@@ -1249,9 +1408,9 @@ public sealed class MainMenuFlowTests
         yield return FinishBoris(true, true);
     }
 
-    IEnumerator FinishBoris(bool coastal, bool block = false)
+    IEnumerator FinishBoris(bool coastal, bool block = false, bool resumeBetweenWelds = false)
     {
-        bool toggle = coastal || block;
+        bool toggle = coastal || block || resumeBetweenWelds;
         PlayerPrefs.SetInt(HoldModeKey, toggle ? 1 : 0);
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         var robot = session.ActiveRobot;
@@ -1365,6 +1524,23 @@ public sealed class MainMenuFlowTests
             Assert.That(checkpoint.introductionRepair.seatedLimbs, Is.EqualTo(robot.SeatedLimbs));
             Assert.That(checkpoint.introductionRepair.weldedLimbs, Is.EqualTo(robot.WeldedLimbs));
             Assert.That(checkpoint.activeInstance, Is.EqualTo(session.ActiveOrderId));
+            if (i == 0 && resumeBetweenWelds)
+            {
+                yield return ResumeRepair(false);
+                yield return ReturnToBench();
+                session = Object.FindAnyObjectByType<WorkshopSession>();
+                Assert.That(session.ActiveOrderId, Is.EqualTo(checkpoint.activeInstance));
+                robot = session.ActiveRobot;
+                Assert.That(robot.WeldedLimbs, Is.EqualTo(1));
+                Assert.That(robot.SeatedLimbs, Is.EqualTo(1));
+                Assert.That(robot.CanWalk(out _), Is.False);
+                bench = robot.GetComponentInParent<Workbench>();
+                player = Object.FindAnyObjectByType<PlayerController>();
+                input = player.GetComponent<InteractionController>();
+                view = player.View;
+                label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+                Capture("08b-restored");
+            }
         }
         Assert.That(robot.CanWalk(out string ready), Is.True, ready);
         yield return new WaitForSecondsRealtime(.62f);
@@ -1422,6 +1598,9 @@ public sealed class MainMenuFlowTests
             // The path now includes the curtain approach, the switch and the title before crossing the mat.
             yield return new WaitUntil(() => session.Opening.CurtainProgress > .95f,
                 TimeSpan.FromSeconds(20), () => Assert.Fail("No curtain movement"));
+            Assert.That(session.Window.CanCallVisitor, Is.False);
+            yield return new WaitForSeconds(3f);
+            Capture("11b-coast");
             yield return new WaitUntil(() => robot.InspectionPivot.position.x < ramp.Upper.x - .3f,
                 TimeSpan.FromSeconds(20), () => Assert.Fail("No floor movement after revealing the coast"));
             Capture("12-floor");

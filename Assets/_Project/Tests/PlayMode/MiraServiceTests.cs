@@ -4,7 +4,6 @@ using BORis;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -72,17 +71,19 @@ public sealed class MiraServiceTests
         Assert.That(Physics.Raycast(eye.position, eye.forward, out var hit, 3f,
             ~(1 << player.gameObject.layer), QueryTriggerInteraction.Ignore), Is.True);
         Assert.That(hit.collider.GetComponentInParent<RobotRepair>(), Is.SameAs(mira), hit.collider.name);
-        yield return WorkshopTestInput.Interact(1.4f);
+        yield return PlayInput.Click();
+        yield return new WaitForSeconds(1.4f);
         Assert.That(interaction.IsAtWorkbench, Is.True);
         Assert.That(session.Transport.IsCarrying, Is.False);
         mira.RestoreSticker(true);
         var mouse = Mouse.current;
         var point = player.View.WorldToScreenPoint(mira.ShoulderDirt.transform.position);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+        PlayInput.Move(mouse, point);
         yield return null;
         yield return null;
         Assert.That(interaction.PointedDirt, Is.SameAs(mira.ShoulderDirt));
-        yield return WorkshopTestInput.Interact(.2f);
+        yield return PlayInput.Click();
+        yield return new WaitForSeconds(.2f);
         Assert.That(mira.StickerKept && !mira.IsTesting, Is.True);
         var press = GameObject.Find("Workshop audio").transform.Find("StickerPress");
         Assert.That(press.GetComponent<AudioSource>().clip.length, Is.EqualTo(.21f).Within(.01f));
@@ -122,7 +123,35 @@ public sealed class MiraServiceTests
     }
 
     [UnityTest]
-    public IEnumerator CarefulCleaningInspectionAndSinglePaymentSurviveReload()
+    public IEnumerator OpenMiraKeepsRemovedDriveScrewWithConnectorStillAttached()
+    {
+        string contract = session.ActiveOrderId;
+        foreach (var screw in mira.Cover.Screws) mira.Turn(screw, -10000f);
+        Assert.That(mira.TryPlace(mira.Cover, false, out string reason), Is.True, reason);
+        Assert.That(mira.Connector.IsConnected, Is.True);
+        var fastener = mira.InstalledDrive.Screws[0];
+        var tool = Object.FindAnyObjectByType<ScrewdriverTool>();
+        var view = Object.FindAnyObjectByType<PlayerController>().View;
+        Assert.That(tool.Begin(fastener, view, view.WorldToScreenPoint(fastener.transform.position)), Is.True);
+        tool.Hold(2f);
+        Assert.That(fastener.IsRemoved, Is.True);
+        Assert.That(mira.ScrewTray.Count, Is.EqualTo(5));
+        Assert.That(session.TrySaveNow(out reason, leaving: true), Is.True, reason);
+
+        yield return Load();
+        Assert.That(session.ActiveOrderId, Is.EqualTo(contract));
+        Assert.That(bench.HasRobot && mira.IsMira && !mira.Cover.IsInstalled, Is.True);
+        Assert.That(mira.Connector.IsConnected, Is.True);
+        fastener = mira.InstalledDrive.Screws[0];
+        Assert.That(fastener.IsRemoved, Is.True);
+        Assert.That(mira.ScrewTray.Count, Is.EqualTo(5));
+        Assert.That(mira.TryInsertScrew(fastener, out reason), Is.True, reason);
+        mira.Turn(fastener, 10000f);
+        Assert.That(fastener.IsTight, Is.True);
+        Assert.That(mira.ScrewTray.Count, Is.EqualTo(4));
+    }
+
+    static void CleanOpenMira(RobotRepair mira)
     {
         var patch = mira.ShoulderDirt;
         var endpoint = patch.transform.TransformPoint(.055f, .055f, 0);
@@ -135,7 +164,42 @@ public sealed class MiraServiceTests
             Assert.That(mira.CanClean(surface, out reason), Is.True, reason);
             surface.CleanStroke(Vector2.zero, Vector2.one, 2);
         }
-        Assert.That(mira.TryPlace(mira.Cover, true, out reason), Is.True, reason);
+    }
+
+    internal static IEnumerator FinishAtBench(RobotRepair mira, Camera view)
+    {
+        CleanOpenMira(mira);
+        var cover = mira.Cover;
+        Assert.That(cover.StowOnTray(), Is.True);
+        yield return new WaitForSeconds(.6f);
+        Vector2 Screen(Vector3 world) => view.WorldToScreenPoint(world);
+        yield return PlayInput.Gesture(true, Screen(cover.transform.position));
+        var input = Object.FindAnyObjectByType<InteractionController>();
+        Assert.That(input.HeldPart, Is.SameAs(cover));
+        yield return new WaitForSeconds(.5f);
+        yield return PlayInput.Gesture(false, Screen(cover.InstallationAnchor.position));
+        Assert.That(cover.IsInstalled, Is.True, input.Feedback);
+        yield return new WaitForSeconds(.5f);
+        foreach (var screw in cover.Screws)
+        {
+            yield return PlayInput.Gesture(true, Screen(screw.transform.position));
+            yield return new WaitForSeconds(1.2f);
+            if (!SettingsMenu.ToggleHoldEnabled) yield return PlayInput.Gesture(false);
+            Assert.That(screw.IsTight, Is.True, input.Feedback);
+        }
+        Assert.That(mira.StickerKept, Is.True);
+        yield return PlayInput.Click(Screen(mira.ShoulderDirt.transform.position));
+        Assert.That(mira.IsTesting, Is.True, input.Feedback);
+        yield return new WaitUntil(() => !mira.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("Inspection stalled"));
+        Assert.That(mira.TestResult, Is.EqualTo(RobotTestResult.Passed));
+    }
+
+    [UnityTest]
+    public IEnumerator CarefulCleaningInspectionAndSinglePaymentSurviveReload()
+    {
+        CleanOpenMira(mira);
+        var patch = mira.ShoulderDirt;
+        Assert.That(mira.TryPlace(mira.Cover, true, out string reason), Is.True, reason);
         foreach (var screw in mira.Cover.Screws)
         {
             Assert.That(mira.TryInsertScrew(screw, out reason), Is.True, reason);

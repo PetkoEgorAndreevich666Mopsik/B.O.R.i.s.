@@ -90,6 +90,7 @@ namespace BORis
             diagnosisText.fontSize = 17;
             diagnosisText.fontStyle = FontStyle.Bold;
             diagnosisText.supportRichText = true;
+            diagnosisText.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 312f);
             if (closeDiagnosisButton != null)
             {
                 var close = closeDiagnosisButton.GetComponentInChildren<UnityEngine.UI.Text>(true);
@@ -310,7 +311,7 @@ namespace BORis
                     solderTarget = welder.Target.Seam;
                     solderProgress = welder.Target.Progress;
                     contextText = !welder.Contact ? "Нет контакта · верните горелку на шов"
-                        : $"Сварка · {welder.Target.Label} · {Mathf.RoundToInt(solderProgress * 100f)}%";
+                        : $"{welder.Target.Label} · шов {Mathf.RoundToInt(solderProgress * 100f)}%";
                 }
                 else if (introduction && !working && interaction.LimbFeedback.Length > 0)
                     contextText = interaction.LimbFeedback;
@@ -354,7 +355,8 @@ namespace BORis
                         solderProgress >= 0f ? solderProgress
                             : interaction.BrushSelected && interaction.Brush.IsActive && interaction.Brush.Target != null
                                 ? interaction.Brush.Target.Cleanliness : -1f,
-                        working || feedback, atBench: true);
+                        working || feedback, atBench: true,
+                        clearDriveStand: interaction.HeldPart != null && interaction.HeldPart.Kind == RepairPartKind.Drive);
                 }
                 else hint.text = speaking ? robot.VisibleSubtitle : contextText;
             }
@@ -392,9 +394,6 @@ namespace BORis
             diagnosisText.text = ObservationsFor(robot, session?.ActiveOrder)
                 + (diagnosisHelpLevel > 0 && robot != null
                     ? $"\n\n<color=#FFBF63>{(session?.Companion != null ? "Борис" : "Техдокументация")} {diagnosisHelpLevel}/3</color>  {AdviceFor(robot, session, diagnosisHelpLevel)}" : "");
-            float height = Mathf.Max(40f, diagnosisText.preferredHeight);
-            diagnosisText.rectTransform.sizeDelta = new Vector2(312f, height);
-            if (diagnosisPanel != null) ((RectTransform)diagnosisPanel.transform).sizeDelta = new Vector2(344f, height + 76f);
             if (diagnosisHelpLabel != null) diagnosisHelpLabel.text = diagnosisHelpLevel switch
             {
                 0 => "Куда смотреть?",
@@ -402,6 +401,15 @@ namespace BORis
                 2 => "Что сделать?",
                 _ => "Вернуться"
             };
+        }
+
+        // CanvasScaler may change wrapping after the workbench update, including while resizing Game.
+        void FitDiagnosis()
+        {
+            if (!showDiagnosis || diagnosisText == null || !diagnosisText.isActiveAndEnabled) return;
+            float height = Mathf.Max(40f, Mathf.Ceil(diagnosisText.preferredHeight) + 3f);
+            diagnosisText.rectTransform.sizeDelta = new Vector2(312f, height);
+            if (diagnosisPanel != null) ((RectTransform)diagnosisPanel.transform).sizeDelta = new Vector2(344f, height + 76f);
         }
 
         internal static string ObservationsFor(RobotRepair robot, OrderDefinition order)
@@ -517,8 +525,12 @@ namespace BORis
             if (input.HeldPart != null)
             {
                 var part = input.HeldPart;
+                if (input.DropAnchor != null && input.DriveStand != null && input.DropAnchor == input.DriveStand.Socket)
+                    return !ShowControlHints ? "Стенд привода" : SettingsMenu.ToggleHoldEnabled
+                        ? "ЛКМ · Поставить на стенд" : "Отпустите ЛКМ · поставить на стенд";
                 if (!robot.CanPlace(part, true, out string reason)) return reason;
-                if (input.DropAnchor != null) return "Гнездо совпадает";
+                if (input.DropAnchor != null) return ShowControlHints && SettingsMenu.ToggleHoldEnabled
+                    ? "ЛКМ · Установить в гнездо" : "Гнездо совпадает";
                 return !ShowControlHints ? "" : SettingsMenu.ToggleHoldEnabled
                     ? "Выберите отмеченное гнездо" : "Перетащите деталь в отмеченное гнездо";
             }
@@ -643,8 +655,11 @@ namespace BORis
             if (symptom != null) symptom.text = "";
         }
 
+        void OnEnable() => Canvas.preWillRenderCanvases += FitDiagnosis;
+
         void OnDisable()
         {
+            Canvas.preWillRenderCanvases -= FitDiagnosis;
             Hide();
             if (context != null) context.Hide();
         }

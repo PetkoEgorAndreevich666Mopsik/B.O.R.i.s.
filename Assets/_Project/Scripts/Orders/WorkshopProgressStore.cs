@@ -45,7 +45,8 @@ namespace BORis
                 if (!disconnected || (unsecured & DriveMask) != 0) return false;
             }
             else if (drive != IntroductionDrive.Original && drive != IntroductionDrive.Replacement) return false;
-            if (!disconnected && (unsecured & DriveMask) != 0) return false;
+            // Only Boris requires unplugging before turning a drive screw.
+            if ((unsecured & DriveMask) != 0 && !disconnected && !(customer && coverParked)) return false;
             if (customer)
             {
                 if (spoken || seatedLimbs != 0 || weldedLimbs != 0

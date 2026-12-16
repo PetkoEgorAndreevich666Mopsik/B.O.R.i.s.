@@ -8,6 +8,7 @@ namespace BORis
     {
         public Transform Target { get; private set; }
         public Color Tint { get; set; } = new(.4f, .96f, .82f);
+        internal bool SnapReady { get; set; }
         Camera view;
         Canvas owner;
         float padding = 16f, fallbackSize = .08f;
@@ -88,7 +89,8 @@ namespace BORis
             Rect rect = rectTransform.rect;
             Color fill = color; fill.a *= .09f;
             Quad(mesh, rect, fill);
-            const float length = 14f, thickness = 2f;
+            float length = SnapReady ? 19f : 14f;
+            float thickness = SnapReady ? 4f : 2f;
             for (int x = -1; x <= 1; x += 2)
             for (int y = -1; y <= 1; y += 2)
             {

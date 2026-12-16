@@ -53,7 +53,8 @@ public sealed class TerminalWorkflowTests
         Physics.SyncTransforms();
         yield return null;
         yield return null;
-        yield return WorkshopTestInput.Interact(.1f);
+        yield return PlayInput.Click();
+        yield return new WaitForSeconds(.1f);
         Assert.That(interaction.IsAtEquipmentShop, Is.True);
         Assert.That(GameObject.Find("Terminal model projection").GetComponent<RawImage>().enabled, Is.True);
         Assert.That(GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>(), Is.Not.Empty);
@@ -77,9 +78,7 @@ public sealed class TerminalWorkflowTests
         var button = ButtonNamed(name);
         Assert.That(button.interactable, Is.True, name);
         var point = RectTransformUtility.WorldToScreenPoint(null, button.transform.position);
-        yield return Pointer(point, false);
-        yield return Pointer(point, true);
-        yield return Pointer(point, false);
+        yield return PlayInput.Click(point);
     }
 
     [UnityTest]
@@ -158,6 +157,45 @@ public sealed class TerminalWorkflowTests
         Assert.That(Read("Account summary"), Does.Contain("Спасибо").And.Not.Contain("Кораблик"));
         Assert.That(session.MiraServiced, Is.False);
         Assert.That(GameObject.Find("OpenRequestButton"), Is.Null);
+    }
+
+    [UnityTest]
+    public IEnumerator PrepaidParcelWaitsForBobsCardThenForTransferAcrossReload()
+    {
+        yield return OpenTerminal(new WorkshopProgress
+        {
+            version = 2, nextOrder = "B-001", visitorCalled = true, completedOrders = 1,
+            completedOrderIds = new[] { "A-001" }, hasSolderingStation = true, balance = 100
+        });
+        Assert.That(session.Window.CardAvailable, Is.True);
+        yield return Click("EquipmentTab");
+        yield return Click("BuyStationButton");
+        Assert.That(session.SpareDriveOrdered, Is.True);
+        string instruction = Read("EquipmentStatus");
+        Assert.That(instruction, Does.Contain("карточку").And.Contain("в работу").And.Not.Contain("верстак"));
+
+        yield return OpenTerminal();
+        Assert.That(Read("EquipmentStatus"), Is.EqualTo(instruction));
+        Assert.That(session.Window.CardAvailable, Is.True);
+        Assert.That(session.Window.HasParcel, Is.False);
+        yield return Click("CloseEquipmentButton");
+        Assert.That(session.Window.Talk(out string reason), Is.True, reason);
+        Assert.That(session.Window.ParcelStatus, Is.EqualTo(instruction));
+        Assert.That(session.Transport.TryPickUp(out _), Is.False);
+        Assert.That(session.Window.TryAcceptCard(out reason), Is.True, reason);
+        Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("B-001"));
+        Assert.That(session.Window.ParcelStatus, Does.Contain("верстак"));
+        Assert.That(session.Transport.TryPickUp(out reason), Is.True, reason);
+        var mat = Object.FindAnyObjectByType<Workbench>().transform.Find("ServiceMat").GetComponent<Collider>().bounds;
+        Assert.That(session.Transport.TryDrop(new Ray(mat.center + Vector3.up * .5f, Vector3.down), 1f), Is.True);
+        yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
+            () => Assert.Fail("The prepaid parcel did not arrive after the transfer"));
+        var box = GameObject.Find("SpareDriveParcel").GetComponent<Collider>();
+        Assert.That(session.Window.TryOpenDriveParcel(box, out reason), Is.True, reason);
+        Assert.That(session.SpareDriveDelivered, Is.True);
+        Assert.That(session.Balance, Is.EqualTo(65));
+        Assert.That(session.PaymentDue, Is.Zero);
+        Assert.That(session.NetReward, Is.EqualTo(120));
     }
 
     [UnityTest]

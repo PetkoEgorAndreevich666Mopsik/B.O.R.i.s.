@@ -10,6 +10,8 @@ using UnityEngine.TestTools;
 
 public sealed class PhysicalInputTests
 {
+    const string HoldMode = "BORis.Input.ToggleHold";
+    int previousMode;
     readonly InputTestFixture fixture = new();
     Keyboard keyboard;
     Mouse mouse;
@@ -23,6 +25,8 @@ public sealed class PhysicalInputTests
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        previousMode = PlayerPrefs.GetInt(HoldMode, -1);
+        PlayerPrefs.SetInt(HoldMode, 0);
         fixture.Setup();
         keyboard = InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
@@ -174,6 +178,75 @@ public sealed class PhysicalInputTests
         Assert.That(interaction.HeldPart, Is.SameAs(spare));
         yield return Click(Screen(spare.InstallationAnchor.position));
         Assert.That(spare.IsInstalled, Is.False, "A click is not an installation gesture, even over a valid socket.");
+    }
+
+    [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator TwoClicksInstallDriveAndCoverWithoutHolding()
+    {
+        PlayerPrefs.SetInt(HoldMode, 1);
+        yield return EmptyDriveSocket();
+        IEnumerator Install(RepairPart part)
+        {
+            yield return PlayInput.Click(Screen(part.transform.position));
+            Assert.That(interaction.HeldPart, Is.SameAs(part));
+            Assert.That(mouse.leftButton.isPressed, Is.False);
+            yield return new WaitForSeconds(.7f);
+            var socket = part.InstallationAnchor;
+            var target = Screen(socket.position);
+            PlayInput.Move(mouse, target);
+            yield return null;
+            yield return null;
+            Assert.That(interaction.DropAnchor, Is.SameAs(socket), interaction.Feedback);
+            Assert.That(part.IsInstalled, Is.False);
+            var zone = Object.FindObjectsByType<RepairHintView>(FindObjectsSortMode.None)
+                .Single(z => z.name == "PlacementZonePreview" && z.Target == socket);
+            Assert.That(zone.Tint.g, Is.GreaterThan(zone.Tint.r));
+            yield return PlayInput.Click(target);
+            Assert.That(interaction.HeldPart, Is.Null);
+            Assert.That(interaction.DropAnchor, Is.Null);
+            Assert.That(part.IsInstalled, Is.True, interaction.Feedback);
+            Assert.That(Quaternion.Angle(part.transform.rotation, socket.rotation), Is.LessThan(.1f));
+        }
+        yield return Install(spare);
+        foreach (var screw in spare.Screws)
+        {
+            if (screw.IsRemoved) Assert.That(robot.TryInsertScrew(screw, out string reason), Is.True, reason);
+            robot.Turn(screw, 10000f);
+        }
+        Assert.That(robot.ToggleConnection(robot.Connector, out string error), Is.True, error);
+        yield return Install(robot.Cover);
+    }
+
+    [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator TwoClicksRespectBlockedSocketAndEscapeBeforeOrAfterLoadingStand()
+    {
+        PlayerPrefs.SetInt(HoldMode, 1);
+        var start = spare.transform.position;
+        yield return PlayInput.Click(Screen(start));
+        yield return new WaitForSeconds(.7f);
+        PlayInput.Move(mouse, Screen(spare.InstallationAnchor.position));
+        yield return null;
+        yield return null;
+        Assert.That(interaction.DropAnchor, Is.Null, "The cover still blocks installation.");
+        var stand = bench.DriveStand;
+        var target = Screen(stand.Socket.position);
+        PlayInput.Move(mouse, target);
+        yield return null;
+        yield return null;
+        Assert.That(interaction.DropAnchor, Is.SameAs(stand.Socket));
+        Assert.That(stand.Part, Is.Null);
+        yield return Press(Key.Escape);
+        Assert.That(interaction.HeldPart, Is.Null);
+        Assert.That(interaction.DropAnchor, Is.Null);
+        Assert.That(Vector3.Distance(start, spare.transform.position), Is.LessThan(.05f));
+        yield return PlayInput.Click(Screen(spare.transform.position));
+        yield return new WaitForSeconds(.7f);
+        yield return PlayInput.Click(target);
+        Assert.That(stand.Part, Is.SameAs(spare));
+        Assert.That(stand.IsTesting, Is.False, "Placing a drive must not start a test.");
+        yield return Press(Key.Escape);
+        Assert.That(stand.Part, Is.Null);
+        Assert.That(Vector3.Distance(start, spare.transform.position), Is.LessThan(.05f));
     }
 
     [UnityTest, Category("WorkbenchRepair")]
@@ -338,6 +411,8 @@ public sealed class PhysicalInputTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        if (previousMode == -1) PlayerPrefs.DeleteKey(HoldMode);
+        else PlayerPrefs.SetInt(HoldMode, previousMode);
         if (interaction != null) interaction.ExitWorkbench();
         if (wall != null) Object.Destroy(wall);
         yield return null;

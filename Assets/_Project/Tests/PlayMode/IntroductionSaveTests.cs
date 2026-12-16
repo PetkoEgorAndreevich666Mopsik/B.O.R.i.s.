@@ -23,6 +23,9 @@ public sealed class IntroductionSaveTests
             "\"introductionAtWorkbench\":true,\"introductionCoverParked\":true,\"introductionCleanZones\":7}");
         Assert.That(saved.IsValid, Is.True);
         Assert.That(saved.introductionRepair.drive, Is.EqualTo(IntroductionDrive.Original));
+        saved.introductionRepair.removed = 1 << 4;
+        Assert.That(saved.IsValid, Is.False, "Boris requires disconnection before removing drive screws.");
+        saved.introductionRepair.removed = 0;
         saved.introductionRepair.drive = IntroductionDrive.Empty;
         Assert.That(saved.IsValid, Is.False, "An empty socket cannot have a connected plug.");
         saved.introductionRepair.disconnected = true;
@@ -97,6 +100,8 @@ public sealed class IntroductionSaveTests
         Assert.That(robot.RunTest(out reason), Is.True, reason);
         yield return new WaitUntil(() => !robot.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("No reading"));
         Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.NoPower));
+        Assert.That(RepairHintTarget.Resolve(robot, session.ActiveOrder, null, bench.DriveStand, bench.TestButton.transform),
+            Is.SameAs(robot.Connector.transform), "Do not keep suggesting a test that already showed no power.");
         bench.Exit();
         yield return null;
         yield return Continue();
