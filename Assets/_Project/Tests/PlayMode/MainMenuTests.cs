@@ -75,13 +75,19 @@ public sealed class MainMenuFlowTests
         PlayerPrefs.SetInt(HoldModeKey, 0);
         InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
-        Assert.That(new WorkshopProgressStore(WorkshopProgressStore.DefaultPath).TrySave(NewGameProgressTests.OldProgress(), out _), Is.True);
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
         yield return null;
         yield return null;
     }
 
     static Button ButtonNamed(string name) => Object.FindObjectsByType<Button>().Single(b => b.name == name);
+    static byte[] SeedLegacyOrder()
+    {
+        var store = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
+        Assert.That(store.TrySave(NewGameProgressTests.OldProgress(), out var reason), Is.True, reason);
+        return File.ReadAllBytes(store.FilePath);
+    }
+
     static void Click(Button button) => ExecuteEvents.Execute(button.gameObject,
         new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerClickHandler);
 
@@ -94,7 +100,10 @@ public sealed class MainMenuFlowTests
         yield return MenuCapture("01-first");
         Click(ButtonNamed("CreditsButton"));
         yield return MenuCapture("02-credits");
-        Assert.That(GameObject.Find("Licenses").GetComponent<Text>().text, Does.Contain("Icons8"));
+        CollectionAssert.AreEqual(new[]
+        {
+            "Авторы", "Бакалдин Кирилл\nМадреимов Алан\nПетько Егор\nТрепов Михаил", "Esc     Назад"
+        }, GameObject.Find("Credits").GetComponentsInChildren<Text>().Select(t => t.text));
         Click(ButtonNamed("ReturnButton"));
         Click(ButtonNamed("QuitButton"));
         Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("CancelButton"));
@@ -103,8 +112,7 @@ public sealed class MainMenuFlowTests
         yield return null;
         Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("main_menu"));
         Assert.That(File.Exists(WorkshopProfiles.PathFor(1)), Is.False);
-        Assert.That(new WorkshopProgressStore(WorkshopProgressStore.DefaultPath).TryLoad(out var old, out _), Is.True);
-        Assert.That(old.balance, Is.EqualTo(999));
+        Assert.That(File.Exists(WorkshopProgressStore.DefaultPath), Is.False);
     }
 
     [UnityTest]
@@ -538,7 +546,7 @@ public sealed class MainMenuFlowTests
 
     IEnumerator AcceptAndContinueBoris()
     {
-        byte[] legacy = File.ReadAllBytes(WorkshopProgressStore.DefaultPath);
+        byte[] legacy = SeedLegacyOrder();
         Button start = ButtonNamed("NewGameButton");
         yield return Hover(start);
         yield return PressMouse();
@@ -794,8 +802,16 @@ public sealed class MainMenuFlowTests
     [UnityTest]
     public IEnumerator LegacyButtonContinuesOnlyTheExistingOrder()
     {
-        byte[] legacy = File.ReadAllBytes(WorkshopProgressStore.DefaultPath);
+        byte[] legacy = SeedLegacyOrder();
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return null;
         Click(ButtonNamed("CreditsButton"));
+        Assert.That(GameObject.Find("LegacyOrderButton"), Is.Null);
+        Click(ButtonNamed("ReturnButton"));
+        Click(ButtonNamed("LoadButton"));
+        yield return MenuCapture("legacy-order");
+        yield return KeyStroke(Key.Escape);
+        Click(ButtonNamed("LoadButton"));
         Click(ButtonNamed("LegacyOrderButton"));
         yield return WaitForWorkshop("WorkshopPrototype");
         var session = Object.FindAnyObjectByType<WorkshopSession>();

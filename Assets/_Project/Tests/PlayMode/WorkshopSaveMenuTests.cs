@@ -156,6 +156,7 @@ public sealed class WorkshopSaveMenuTests
         Assert.That(menu.IsOpen, Is.True);
         Click("WorkshopControls");
         yield return null;
+        Assert.That(GameObject.Find("ToolIconCredit").GetComponent<Text>().text, Does.Contain("Icons8"));
         Capture("controls");
         yield return Tap(Key.Escape);
         Assert.That(menu.IsOpen, Is.True);

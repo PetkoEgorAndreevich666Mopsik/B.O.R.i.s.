@@ -69,7 +69,7 @@ namespace BORis
             for (int i = 1; i <= WorkshopProfiles.Count; i++)
                 any |= saves[i] != null || notices[i].Length > 0;
             continueButton.gameObject.SetActive(available);
-            load.gameObject.SetActive(any);
+            load.gameObject.SetActive(any || hasLegacy);
             int top = available ? 282 : 318;
             foreach (Button button in new[] { continueButton, newGameButton, load, settings, credits, quit })
             {
@@ -87,13 +87,14 @@ namespace BORis
         {
             page = next;
             actions.Clear();
+            legacyButton.gameObject.SetActive(false);
+            legacyButton.transform.SetParent(canvas.transform, false);
             if (sheet != null)
             {
                 sheet.gameObject.SetActive(false);
                 Destroy(sheet.gameObject);
             }
             home.gameObject.SetActive(next == Page.Home);
-            legacyButton.gameObject.SetActive(false);
             if (next == Page.Home)
             {
                 status.transform.SetAsLastSibling();
@@ -180,6 +181,13 @@ namespace BORis
             {
                 int slot = i;
                 actions.Add(Card(i, replace, () => Choose(slot, replace)));
+            }
+            if (!replace && hasLegacy)
+            {
+                legacyButton.transform.SetParent(sheet, false);
+                Place(legacyButton, 1094, 800, 380, 54);
+                legacyButton.gameObject.SetActive(true);
+                actions.Add(legacyButton);
             }
             actions.Add(BackButton());
             KeyHints(sheet, true);

@@ -210,6 +210,8 @@ namespace BORis
                 ("R", "Выровнять"),
                 ("Esc", "Отменить действие или выйти")
             });
+            Label(sheet, "ToolIconCredit", "Значки инструментов     Icons8 (icons8.com)",
+                812, 790, 620, 54, 18, Muted, false, TextAnchor.MiddleRight);
             Focus(first = Item(sheet, "BackToPause", "Esc     Назад", 790, Home));
         }
 

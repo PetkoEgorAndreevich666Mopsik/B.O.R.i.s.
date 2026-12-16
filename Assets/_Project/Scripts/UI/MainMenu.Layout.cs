@@ -38,7 +38,6 @@ namespace BORis
             credits.onClick.AddListener(Credits);
             Style(quit, "Выход");
             Style(legacyButton, "Открыть прежний заказ", 24);
-            legacyButton.transform.SetParent(canvas.transform, false);
             status.transform.SetParent(canvas.transform, false);
             status.font = face;
             status.fontSize = 22;
@@ -67,9 +66,9 @@ namespace BORis
             Outline(parent, left + 162, 809, 68, 36);
         }
 
-        void Heading(string text)
+        void Heading(string text, bool showWorkshop = true)
         {
-            Mark(sheet);
+            if (showWorkshop) Mark(sheet);
             Label(sheet, "Heading", text, 110, 119, 1370, 94, 62, Cream, true);
         }
 
@@ -126,22 +125,10 @@ namespace BORis
         void Credits()
         {
             Begin(Page.Credits);
-            Heading("Авторы и лицензии");
-            Box(sheet, "Document", 114, 250, 1300, 431, Ink);
-            Label(sheet, "Index", "C-07      /      ПАСПОРТ МАСТЕРСКОЙ", 165, 280, 980, 43, 21, Gold, true);
-            Label(sheet, "Studio", "B.O.R.i.S.     /     THE BOIZ", 165, 335, 980, 76, 44, Cream, true);
-            Label(sheet, "Licenses", "Звук     Kenney, xUMR, Vrymaa, SignatureSoundsOrg    ·    CC0 1.0\n\n" +
-                "Значки инструментов     Icons8    ·    iOS Filled    ·    icons8.com/license\n\n" +
-                "Сигнальные полосы     inky2010    ·    CC0 1.0\n\nИллюстрации меню     OpenAI Image Generation",
-                165, 423, 1170, 232, 24, Cream);
+            Heading("Авторы", showWorkshop: false);
+            Label(sheet, "Team", "Бакалдин Кирилл\nМадреимов Алан\nПетько Егор\nТрепов Михаил",
+                114, 248, 800, 374, 40, Cream).lineSpacing = 1.6f;
             actions.Add(BackButton());
-            if (hasLegacy)
-            {
-                legacyButton.gameObject.SetActive(true);
-                legacyButton.transform.SetAsLastSibling();
-                Place(legacyButton, 993, 715, 410, 54);
-                actions.Add(legacyButton);
-            }
             Navigate(actions[0]);
         }
     }
