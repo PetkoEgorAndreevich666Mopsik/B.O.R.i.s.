@@ -60,7 +60,7 @@ namespace BORis
         public RobotRepair Robot => session != null ? session.ActiveRobot != null ? session.ActiveRobot : session.VisitorRobot : null;
         public string SpeechText { get; private set; } = "";
         internal string CurrentSpeech => isActiveAndEnabled && Robot != null && view != null &&
-            Time.unscaledTime < speechUntil && Vector3.Distance(view.transform.position, Robot.InspectionPivot.position) < 4.5f
+            Time.time < speechUntil && Vector3.Distance(view.transform.position, Robot.InspectionPivot.position) < 4.5f
             ? SpeechText : "";
         public string StatusText => stateLabel != null ? stateLabel.text : "";
         public bool IsVisitor(RobotRepair robot) => robot != null && robot == session.VisitorRobot;
@@ -134,7 +134,7 @@ namespace BORis
             lastReceipt = "Станция установлена справа на верстаке.\nПайка доступна.";
             Phase = session.ActiveOrder != null ? ServiceWindowPhase.InRepair :
                 session.UsesIntroductionProfile ? ServiceWindowPhase.WaitingForNext : ServiceWindowPhase.Loading;
-            nextArrival = Time.unscaledTime + 1.5f;
+            nextArrival = Time.time + 1.5f;
             reason = "Станция установлена · пайка доступна";
             return true;
         }
@@ -161,14 +161,15 @@ namespace BORis
             signal.clip = bellClip;
             motor.clip = motorClip;
             motor.loop = true;
-            nextArrival = Time.unscaledTime + .7f;
+            nextArrival = Time.time + .7f;
         }
 
         void Update()
         {
-            if (Phase == ServiceWindowPhase.ParcelReady && !session.ParcelAtWindow && Time.unscaledTime >= retryArrivalSave)
+            if (Time.timeScale == 0) return;
+            if (Phase == ServiceWindowPhase.ParcelReady && !session.ParcelAtWindow && Time.time >= retryArrivalSave)
             {
-                if (!session.ConfirmParcelArrival()) retryArrivalSave = Time.unscaledTime + 3f;
+                if (!session.ConfirmParcelArrival()) retryArrivalSave = Time.time + 3f;
             }
             if (session.IsProgressReady && session.IsIntroductionPending && session.ActiveOrder == null
                 && CanStartIntroduction && !introductionSignalPlayed)
@@ -198,13 +199,13 @@ namespace BORis
                     }
                 }
                 else if (Phase == ServiceWindowPhase.Loading && !session.UsesIntroductionProfile
-                    && !session.EquipmentOfferPending && Time.unscaledTime >= nextArrival)
+                    && !session.EquipmentOfferPending && Time.time >= nextArrival)
                     sequence = StartCoroutine(Arrive());
             }
 
             if (!session.IsIntroductionPending && (Phase == ServiceWindowPhase.AwaitingConversation || Phase == ServiceWindowPhase.AwaitingPickup)
-                && Robot != null && Time.unscaledTime - gestureStarted <= 1.3f)
-                Robot.ShowServiceGesture((Time.unscaledTime - gestureStarted) / 1.3f);
+                && Robot != null && Time.time - gestureStarted <= 1.3f)
+                Robot.ShowServiceGesture((Time.time - gestureStarted) / 1.3f);
             RefreshDisplay();
         }
 
@@ -251,7 +252,7 @@ namespace BORis
             string line = dialoguePage++ % 2 == 0 || string.IsNullOrEmpty(displayedOrder.PersonalRemark)
                 ? displayedOrder.Symptom : displayedOrder.PersonalRemark;
             Speak(line, 12f);
-            gestureStarted = Time.unscaledTime;
+            gestureStarted = Time.time;
             return true;
         }
 
@@ -307,7 +308,7 @@ namespace BORis
             if (!session.TryPrepareVisitor(out _))
             {
                 Phase = ServiceWindowPhase.Loading;
-                nextArrival = Time.unscaledTime + 2f;
+                nextArrival = Time.time + 2f;
                 sequence = null;
                 yield break;
             }
@@ -321,14 +322,14 @@ namespace BORis
             {
                 yield return MoveDoor(false, speed);
                 Phase = session.ActiveOrder != null ? ServiceWindowPhase.InRepair : ServiceWindowPhase.Loading;
-                nextArrival = Time.unscaledTime + 2f;
+                nextArrival = Time.time + 2f;
                 sequence = null;
                 yield break;
             }
             yield return Convey(outside, platform, speed: speed);
             yield return MoveDoor(false, speed);
             Phase = arriving != null && Robot == arriving ? ServiceWindowPhase.AwaitingConversation : ServiceWindowPhase.Loading;
-            gestureStarted = Time.unscaledTime;
+            gestureStarted = Time.time;
             sequence = null;
             RefreshDisplay();
         }
@@ -341,7 +342,7 @@ namespace BORis
             RobotRepair departing = session.ActiveRobot;
             Speak(departing.IsMira ? departing.MiraFarewell : string.IsNullOrEmpty(displayedOrder.Farewell)
                 ? "Работает! Спасибо за помощь." : displayedOrder.Farewell, 8f);
-            for (float elapsed = 0f; elapsed < 1.3f; elapsed += Time.unscaledDeltaTime)
+            for (float elapsed = 0f; elapsed < 1.3f; elapsed += Time.deltaTime)
             {
                 departing.ShowServiceGesture(elapsed / 1.3f);
                 yield return null;
@@ -394,7 +395,7 @@ namespace BORis
             yield return MoveDoor(false);
             parcel.SetOn(platform);
             Phase = ServiceWindowPhase.ParcelReady;
-            if (!session.ConfirmParcelArrival()) retryArrivalSave = Time.unscaledTime + 3f;
+            if (!session.ConfirmParcelArrival()) retryArrivalSave = Time.time + 3f;
             sequence = null;
         }
 
@@ -403,7 +404,7 @@ namespace BORis
             WorkshopAudio.Play(open ? WorkshopSound.DoorOpen : WorkshopSound.DoorClose, .18f, shutter.position);
             motor.Play();
             float start = DoorOpenness;
-            for (float elapsed = 0f; elapsed < doorDuration; elapsed += Time.unscaledDeltaTime * speed)
+            for (float elapsed = 0f; elapsed < doorDuration; elapsed += Time.deltaTime * speed)
             {
                 SetDoor(Mathf.Lerp(start, open ? 1f : 0f, Mathf.SmoothStep(0f, 1f, elapsed / doorDuration)));
                 yield return null;
@@ -425,7 +426,7 @@ namespace BORis
             Vector3 travel = to.position - from.position;
             BeltDirection = Vector3.Dot(travel, transform.forward) >= 0f ? 1f : -1f;
             motor.Play();
-            for (float elapsed = 0f; elapsed < transitDuration; elapsed += Time.unscaledDeltaTime * speed)
+            for (float elapsed = 0f; elapsed < transitDuration; elapsed += Time.deltaTime * speed)
             {
                 if (cargo == null) { BeltDirection = 0f; motor.Stop(); yield break; }
                 Vector3 position = start + travel * Mathf.SmoothStep(0f, 1f, elapsed / transitDuration);
@@ -466,7 +467,7 @@ namespace BORis
         void Speak(string line, float duration, bool service = false)
         {
             SpeechText = (service ? "C-07" : displayedOrder?.ClientName) + " · " + line;
-            speechUntil = Time.unscaledTime + duration;
+            speechUntil = Time.time + duration;
         }
 
         void RefreshDisplay()

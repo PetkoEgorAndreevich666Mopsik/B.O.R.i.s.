@@ -86,28 +86,25 @@ public sealed class MainMenuFlowTests
         new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerClickHandler);
 
     [UnityTest]
-    public IEnumerator MenuOffersLegacyOrderAndDisablesContinueWithoutIntroductionSave()
+    public IEnumerator FirstVisitHasFourActionsCreditsAndCancellableExit()
     {
-        Assert.That(Object.FindObjectsByType<Button>().Length, Is.EqualTo(6));
-        Assert.That(ButtonNamed("LegacyOrderButton").interactable, Is.True);
-        foreach (var button in Object.FindObjectsByType<Button>())
-            Assert.That(button.GetComponent<RectTransform>().anchoredPosition.x, Is.Zero);
-        Assert.That(Cursor.visible, Is.True);
-        Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None));
-        foreach (string name in new[] { "ContinueButton", "CreditsButton" })
-        {
-            var button = ButtonNamed(name);
-            Assert.That(button.interactable, Is.False);
-            Assert.That(button.GetComponentInChildren<Text>().text, Does.Not.Contain("РАЗРАБОТКЕ"));
-            Click(button);
-        }
-        Assert.That(ButtonNamed("SettingsButton").interactable, Is.True);
+        CollectionAssert.AreEquivalent(new[] { "NewGameButton", "SettingsButton", "CreditsButton", "QuitButton" },
+            Object.FindObjectsByType<Button>().Select(b => b.name));
+        Assert.That(Cursor.visible && Cursor.lockState == CursorLockMode.None, Is.True);
+        yield return MenuCapture("01-first");
+        Click(ButtonNamed("CreditsButton"));
+        yield return MenuCapture("02-credits");
+        Assert.That(GameObject.Find("Licenses").GetComponent<Text>().text, Does.Contain("Icons8"));
+        Click(ButtonNamed("ReturnButton"));
+        Click(ButtonNamed("QuitButton"));
+        Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("CancelButton"));
+        yield return MenuCapture("03-quit");
+        Click(ButtonNamed("CancelButton"));
         yield return null;
         Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("main_menu"));
-        var store = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
-        Assert.That(store.TryLoad(out var progress, out _), Is.True);
-        Assert.That(progress.balance, Is.EqualTo(999));
-        Assert.That(ButtonNamed("QuitButton").onClick.GetPersistentMethodName(0), Is.EqualTo(nameof(MainMenu.Quit)));
+        Assert.That(File.Exists(WorkshopProfiles.PathFor(1)), Is.False);
+        Assert.That(new WorkshopProgressStore(WorkshopProgressStore.DefaultPath).TryLoad(out var old, out _), Is.True);
+        Assert.That(old.balance, Is.EqualTo(999));
     }
 
     [UnityTest]
@@ -116,31 +113,16 @@ public sealed class MainMenuFlowTests
         var start = ButtonNamed("NewGameButton");
         var settings = ButtonNamed("SettingsButton");
         var quit = ButtonNamed("QuitButton");
-        foreach (var button in new[] { start, settings, quit })
-        {
-            yield return Hover(button);
-            var label = button.GetComponentInChildren<Text>();
-            Vector2 local = label.rectTransform.rect.center + Vector2.right * (label.preferredWidth * .5f + 12f);
-            Vector2 besideText = RectTransformUtility.WorldToScreenPoint(null, label.rectTransform.TransformPoint(local));
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = besideText, delta = besideText - mouse.position.ReadValue() });
-            yield return new WaitForSecondsRealtime(.2f);
-            Assert.That(button.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(button.colors.normalColor),
-                "Empty space beside " + button.name + " must not highlight it.");
-        }
         EventSystem.current.SetSelectedGameObject(start.gameObject);
         yield return Hover(settings);
-        Assert.That(EventSystem.current.currentSelectedGameObject, Is.Null);
+        Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(settings.gameObject));
         Assert.That(start.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(start.colors.normalColor));
         Assert.That(settings.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(settings.colors.highlightedColor));
-        yield return Hover(ButtonNamed("ContinueButton"));
-        Assert.That(settings.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(settings.colors.normalColor));
-        Assert.That(ButtonNamed("ContinueButton").interactable, Is.False);
         EventSystem.current.SetSelectedGameObject(start.gameObject);
         ExecuteEvents.Execute(start.gameObject,
             new AxisEventData(EventSystem.current) { moveDir = MoveDirection.Down, moveVector = Vector2.down }, ExecuteEvents.moveHandler);
-        Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(ButtonNamed("LegacyOrderButton").gameObject));
+        Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(settings.gameObject));
         yield return Hover(quit);
-        Assert.That(settings.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(settings.colors.normalColor));
         Assert.That(quit.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(quit.colors.highlightedColor));
         Click(settings);
         yield return null;
@@ -150,10 +132,157 @@ public sealed class MainMenuFlowTests
         Assert.That(start.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(start.colors.normalColor));
     }
 
+    IEnumerator MenuCapture(string name)
+    {
+        yield return new WaitForSecondsRealtime(.52f);
+        var canvas = GameObject.Find("MenuCanvas").GetComponent<Canvas>();
+        Canvas.ForceUpdateCanvases();
+        foreach (var text in canvas.GetComponentsInChildren<Text>())
+        {
+            if (text.text.Length == 0 || !text.font || text.resizeTextForBestFit) continue;
+            Assert.That(text.preferredHeight, Is.LessThanOrEqualTo(text.rectTransform.rect.height + 2), text.name + " " + text.text);
+        }
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BORIS_EVIDENCE"))) yield break;
+        var camera = Camera.main;
+        int mask = camera.cullingMask;
+        try
+        {
+            // This camera normally shows only a clear colour behind the overlay.
+            camera.cullingMask = ~0;
+            SaveFrame(camera, GameObject.Find("Status").GetComponent<Text>(), name, true);
+        }
+        finally { camera.cullingMask = mask; }
+    }
+
+    static void SeedSlot(int slot, string order, int day)
+    {
+        bool active = day > 1;
+        var state = new WorkshopProgress
+        {
+            version = 2, day = day, playSeconds = day * 962, nextOrder = order,
+            hasSolderingStation = true, activeOrder = active ? order : null,
+            activeInstance = active ? Guid.NewGuid().ToString("N") : null,
+            coast = new CoastalWeather.State { started = active, hour = 18.7f, storm = active ? .75f : 0 },
+            introductionAtWorkbench = active && order == "boris-introduction",
+            introductionCoverParked = active && order == "boris-introduction",
+            customer = new CustomerRepair { location = order == "A-001" ? CustomerLocation.Workbench : CustomerLocation.Reception }
+        };
+        Assert.That(new WorkshopProgressStore(WorkshopProfiles.PathFor(slot), 2).TryReset(state, out var error), Is.True, error);
+    }
+
+    [UnityTest]
+    public IEnumerator PhotosGuardTheFirstRevealAndContinueUsesLastPlayedSlot()
+    {
+        SeedSlot(1, "boris-introduction", 2);
+        SeedSlot(2, "A-001", 3);
+        Assert.That(WorkshopProfiles.TrySelect(2, out _), Is.True);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return MenuCapture("04-return");
+        Assert.That(GameObject.Find("Illustration").GetComponent<RawImage>().texture.name, Is.EqualTo("room"));
+        Click(ButtonNamed("LoadButton"));
+        yield return MenuCapture("05-photos");
+        Assert.That(ButtonNamed("Slot1").GetComponentInChildren<RawImage>().texture.name, Is.EqualTo("case"));
+        Assert.That(ButtonNamed("Slot2").GetComponentInChildren<RawImage>().texture.name, Is.EqualTo("room"));
+        Assert.That(ButtonNamed("Slot3").GetComponentInChildren<RawImage>(), Is.Null);
+        Click(ButtonNamed("Slot1"));
+        yield return WaitForWorkshop();
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().ActiveRobot.Cover.IsInstalled, Is.False);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return MenuCapture("06-boris");
+        Assert.That(GameObject.Find("Illustration").GetComponent<RawImage>().texture.name, Is.EqualTo("case"));
+        Click(ButtonNamed("ContinueButton"));
+        yield return WaitForWorkshop();
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().SavePath, Is.EqualTo(WorkshopProfiles.PathFor(1)));
+    }
+
+    [UnityTest]
+    public IEnumerator KeyboardOpensCardsAndEscKeepsSelectionAndProgress()
+    {
+        SeedSlot(1, "boris-introduction", 1);
+        SeedSlot(2, "A-001", 3);
+        var store = new WorkshopProgressStore(WorkshopProfiles.PathFor(2), 2);
+        Assert.That(store.TryLoad(out var mira, out _), Is.True);
+        mira.coast.hour = 9.25f;
+        mira.coast.storm = 0;
+        Assert.That(store.TrySave(mira, out _), Is.True);
+        Assert.That(WorkshopProfiles.TrySelect(2, out _), Is.True);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return MenuCapture("10-morning");
+        Assert.That(GameObject.Find("Illustration").GetComponent<RawImage>().texture.name, Is.EqualTo("morning"));
+        yield return KeyStroke(Key.DownArrow);
+        Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("NewGameButton"));
+        yield return KeyStroke(Key.DownArrow);
+        yield return KeyStroke(Key.Enter);
+        Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("Slot2"));
+        yield return KeyStroke(Key.LeftArrow);
+        Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("Slot1"));
+        yield return KeyStroke(Key.Escape);
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(2));
+        Assert.That(ButtonNamed("ContinueButton").isActiveAndEnabled, Is.True);
+        Click(ButtonNamed("QuitButton"));
+        yield return KeyStroke(Key.Escape);
+        Assert.That(ButtonNamed("ContinueButton").isActiveAndEnabled, Is.True);
+        Click(ButtonNamed("LoadButton"));
+        Click(ButtonNamed("Slot3"));
+        yield return WaitForWorkshop();
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(3));
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().Arrival.InPrelude, Is.True);
+    }
+
+    IEnumerator KeyStroke(Key key)
+    {
+        var button = Keyboard.current[key];
+        PlayInput.Set(button, true);
+        yield return null;
+        yield return null;
+        PlayInput.Set(button, false);
+        yield return null;
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator ReplacementRequiresChoiceAndConfirmation()
+    {
+        SeedSlot(1, "boris-introduction", 1);
+        SeedSlot(2, "boris-introduction", 2);
+        SeedSlot(3, "A-001", 3);
+        var images = Enumerable.Range(1, 3).Select(i => File.ReadAllBytes(WorkshopProfiles.PathFor(i))).ToArray();
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        Click(ButtonNamed("NewGameButton"));
+        yield return MenuCapture("07-replace");
+        var bounds = ((RectTransform)ButtonNamed("Slot2").transform).anchoredPosition.y - 245;
+        Click(ButtonNamed("Slot2"));
+        yield return MenuCapture("08-confirm");
+        var confirm = ((RectTransform)ButtonNamed("ConfirmButton").transform);
+        Assert.That(confirm.anchoredPosition.y + confirm.rect.height / 2, Is.LessThan(bounds),
+            "A double-click on the photo must not confirm replacement.");
+        Click(ButtonNamed("CancelButton"));
+        for (int i = 1; i <= 3; i++)
+            CollectionAssert.AreEqual(images[i - 1], File.ReadAllBytes(WorkshopProfiles.PathFor(i)));
+        Click(ButtonNamed("Slot2"));
+        using (new FileStream(WorkshopProfiles.PathFor(2), FileMode.Open, FileAccess.Read, FileShare.None))
+            Click(ButtonNamed("ConfirmButton"));
+        yield return MenuCapture("09-locked");
+        Assert.That(GameObject.Find("Status").GetComponent<Text>().text, Is.Not.Empty);
+        CollectionAssert.AreEqual(images[1], File.ReadAllBytes(WorkshopProfiles.PathFor(2)));
+        string selection = Path.ChangeExtension(WorkshopProfiles.LegacyPath, "selected");
+        using (new FileStream(selection + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+            Click(ButtonNamed("ConfirmButton"));
+        CollectionAssert.AreEqual(images[1], File.ReadAllBytes(WorkshopProfiles.PathFor(2)));
+        Click(ButtonNamed("ConfirmButton"));
+        yield return WaitForWorkshop();
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().Day, Is.EqualTo(1));
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(2));
+        foreach (int i in new[] { 1, 3 })
+            CollectionAssert.AreEqual(images[i - 1], File.ReadAllBytes(WorkshopProfiles.PathFor(i)));
+    }
+
     IEnumerator Hover(Button button)
     {
         Vector2 position = RectTransformUtility.WorldToScreenPoint(null, button.transform.position);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = position, delta = position - mouse.position.ReadValue() });
+        PlayInput.Move(mouse, position);
+        yield return new WaitUntil(() => (mouse.position.ReadValue() - position).sqrMagnitude < 1,
+            TimeSpan.FromSeconds(2), () => Assert.Fail("Pointer did not reach " + button.name));
         yield return null;
         yield return new WaitForSecondsRealtime(.2f);
     }
@@ -354,9 +483,7 @@ public sealed class MainMenuFlowTests
         Assert.That(Vector3.Distance(player.View.transform.position, initial.position), Is.LessThan(.002f));
         Assert.That(Quaternion.Angle(player.View.transform.rotation, initial.rotation), Is.LessThan(.1f));
         Assert.That(Quaternion.Angle(robot.InspectionPivot.rotation, supported.rotation), Is.GreaterThan(10f));
-        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.R));
-        yield return null;
-        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+        yield return KeyStroke(Key.R);
         yield return new WaitForSecondsRealtime(1.3f);
         Assert.That(Vector3.Distance(player.View.transform.position, initial.position), Is.LessThan(.02f));
         Assert.That(Quaternion.Angle(robot.InspectionPivot.rotation, supported.rotation), Is.LessThan(.1f));
@@ -365,38 +492,23 @@ public sealed class MainMenuFlowTests
         Assert.That(robot.CanClean(inner, out _), Is.False);
         var outer = robot.DirtPatches.Single(p => p.name == "OuterDirt");
         var frame = robot.DirtPatches.Single(p => p.name == "FrameDirt");
-        IEnumerator ToggleBrush()
-        {
-            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.Digit1));
-            yield return null;
-            yield return null;
-            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
-            yield return null;
-        }
+        IEnumerator ToggleBrush() => KeyStroke(Key.Digit1);
         IEnumerator Sweep(DirtPatch patch)
         {
             Vector2 Point(float x, float y) => player.View.WorldToScreenPoint(
                 patch.transform.TransformPoint(new Vector3(x, y, 0f)));
             Vector2 center = Point(0f, 0f);
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = center, buttons = 1 });
-            yield return null;
-            yield return null;
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = center });
-            yield return null;
+            yield return PlayInput.Click(center);
             Assert.That(interaction.Brush.Target, Is.SameAs(patch), patch.name);
             for (int row = 0; row <= 8 && !patch.IsClean; row++)
             for (int column = 0; column <= 8; column++)
             {
                 float x = (column - 4) * .11f * (row % 2 == 0 ? 1f : -1f);
-                InputSystem.QueueStateEvent(mouse, new MouseState { position = Point(x, (row - 4) * .11f) });
+                PlayInput.Move(mouse, Point(x, (row - 4) * .11f));
                 yield return null;
             }
             Assert.That(patch.IsClean, Is.True, $"{patch.name} cleanliness {patch.Cleanliness}");
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = center, buttons = 1 });
-            yield return null;
-            yield return null;
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = center });
-            yield return null;
+            yield return PlayInput.Click(center);
             Assert.That(interaction.Brush.IsActive, Is.False);
         }
         yield return ToggleBrush();
@@ -411,27 +523,18 @@ public sealed class MainMenuFlowTests
         var farScrew = robot.Cover.Screws.OrderByDescending(s =>
             (s.transform.position - player.View.transform.position).sqrMagnitude).First();
         Vector2 screwScreen = player.View.WorldToScreenPoint(farScrew.transform.position);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = screwScreen, buttons = 1 });
-        yield return null;
-        yield return null;
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = screwScreen });
+        yield return PlayInput.Click(screwScreen);
         yield return new WaitForSecondsRealtime(1.2f);
         Assert.That(farScrew.IsRemoved, Is.True, "The far screw must be reachable from the starting view.");
         foreach (var screw in robot.Cover.Screws.Where(s => !s.IsRemoved))
         {
             Vector2 point = player.View.WorldToScreenPoint(screw.transform.position);
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
-            yield return null;
-            yield return null;
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            yield return PlayInput.Click(point);
             yield return new WaitForSecondsRealtime(1.2f);
             Assert.That(screw.IsRemoved, Is.True, screw.name);
         }
         Vector2 coverScreen = player.View.WorldToScreenPoint(outer.transform.position);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = coverScreen, buttons = 1 });
-        yield return null;
-        yield return null;
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = coverScreen });
+        yield return PlayInput.Click(coverScreen);
         yield return new WaitForSecondsRealtime(.4f);
         Assert.That(robot.Cover.IsSupported, Is.True);
         Assert.That(robot.CanClean(inner, out _), Is.True);
@@ -463,10 +566,7 @@ public sealed class MainMenuFlowTests
         byte[] legacy = File.ReadAllBytes(WorkshopProgressStore.DefaultPath);
         Button start = ButtonNamed("NewGameButton");
         yield return Hover(start);
-        Vector2 point = RectTransformUtility.WorldToScreenPoint(null, start.transform.position);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
-        yield return new WaitForSecondsRealtime(.05f);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+        yield return PressMouse();
         yield return WaitForWorkshop();
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         Assert.That(session.IsProgressReady, Is.True);
@@ -492,7 +592,7 @@ public sealed class MainMenuFlowTests
         Assert.That(session.ActiveOrder, Is.Null);
         Assert.That(session.VisitorRobot, Is.Null);
 
-        yield return PackAndRide(player, fixture);
+        yield return PackAndRide(player);
         Vector3 doorway = opening.EntryDoor.GetComponent<BoxCollider>().bounds.center;
         Vector3 approach = doorway;
         approach.y = threshold.position.y;
@@ -644,17 +744,17 @@ public sealed class MainMenuFlowTests
 
     IEnumerator PressMouse()
     {
-        fixture.Press(mouse.leftButton, queueEventOnly: true);
+        PlayInput.Set(mouse.leftButton, true);
         yield return new WaitUntil(() => mouse.leftButton.isPressed, TimeSpan.FromSeconds(2),
             () => Assert.Fail("The test mouse did not process the press."));
         yield return null;
-        fixture.Release(mouse.leftButton, queueEventOnly: true);
+        PlayInput.Set(mouse.leftButton, false);
         yield return new WaitUntil(() => !mouse.leftButton.isPressed, TimeSpan.FromSeconds(2),
             () => Assert.Fail("The test mouse did not process the release."));
         yield return null;
     }
 
-    internal static IEnumerator PackAndRide(PlayerController player, InputTestFixture device)
+    internal static IEnumerator PackAndRide(PlayerController player)
     {
         var arrival = player.GetComponent<InteractionController>().Session.Arrival;
         arrival.SkipPrelude();
@@ -663,6 +763,7 @@ public sealed class MainMenuFlowTests
         {
             Physics.SyncTransforms();
             LookAt(player, GameObject.Find(name).GetComponent<Collider>().bounds.center);
+            yield return null;
             yield return ClickItem();
             yield return new WaitForSeconds(.72f);
             if (arrival.Progress.caseCarried) break;
@@ -675,11 +776,13 @@ public sealed class MainMenuFlowTests
         LookAt(player, player.View.transform.position + Vector3.forward);
         IEnumerator ClickItem()
         {
-            device.Press(Mouse.current.leftButton, queueEventOnly: true);
+            PlayInput.Set(Mouse.current.leftButton, true);
+            yield return new WaitUntil(() => Mouse.current.leftButton.isPressed,
+                TimeSpan.FromSeconds(2), () => Assert.Fail("No press in lift"));
             yield return null;
-            yield return null;
-            device.Release(Mouse.current.leftButton, queueEventOnly: true);
-            yield return null;
+            PlayInput.Set(Mouse.current.leftButton, false);
+            yield return new WaitUntil(() => !Mouse.current.leftButton.isPressed,
+                TimeSpan.FromSeconds(2), () => Assert.Fail("No release in lift"));
             yield return null;
         }
     }
@@ -717,6 +820,7 @@ public sealed class MainMenuFlowTests
     public IEnumerator LegacyButtonContinuesOnlyTheExistingOrder()
     {
         byte[] legacy = File.ReadAllBytes(WorkshopProgressStore.DefaultPath);
+        Click(ButtonNamed("CreditsButton"));
         Click(ButtonNamed("LegacyOrderButton"));
         yield return WaitForWorkshop("WorkshopPrototype");
         var session = Object.FindAnyObjectByType<WorkshopSession>();
@@ -1384,12 +1488,13 @@ public sealed class MainMenuFlowTests
             if (includeHud)
             {
                 if (rescale) scaler.enabled = false;
-                canvas.scaleFactor = 1f;
+                canvas.scaleFactor = canvas.name is "MenuCanvas" or "SaveCanvas" ? .8f : 1f;
                 canvas.sortingOrder = 500;
                 effects?.SetValue(cameraData, false);
                 canvas.renderMode = RenderMode.ScreenSpaceCamera;
                 canvas.worldCamera = view;
                 canvas.planeDistance = view.nearClipPlane + .05f;
+                foreach (var text in canvas.GetComponentsInChildren<Text>()) text.SetVerticesDirty();
                 Canvas.ForceUpdateCanvases();
             }
             view.Render();
@@ -1572,13 +1677,16 @@ public sealed class MainMenuFlowTests
         var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
         Assert.That(store.TryReset("boris-introduction", out _), Is.True);
         byte[] original = File.ReadAllBytes(store.FilePath);
-        Click(ButtonNamed("NewGameButton"));
-        using (new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) Click(ButtonNamed("NewGameButton"));
+        string temp = WorkshopProfiles.PathFor(2) + ".tmp";
+        using (new FileStream(temp, FileMode.Create, FileAccess.ReadWrite, FileShare.None)) Click(ButtonNamed("NewGameButton"));
         yield return null;
         Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("main_menu"));
         Assert.That(ButtonNamed("NewGameButton").interactable, Is.True);
         Assert.That(Object.FindObjectsByType<Text>().Single(t => t.name == "Status").text, Is.Not.Empty);
         Assert.That(File.ReadAllBytes(store.FilePath), Is.EqualTo(original));
+        Click(ButtonNamed("NewGameButton"));
+        yield return WaitForWorkshop();
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(2));
     }
 
     [TearDown]

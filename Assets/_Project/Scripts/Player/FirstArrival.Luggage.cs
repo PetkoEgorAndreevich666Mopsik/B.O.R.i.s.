@@ -214,7 +214,7 @@ namespace BORis
             else caption.Say("Теперь", "у меня", "своя мастерская.");
             for (float t = 0; ; t += Time.deltaTime)
             {
-                if (t >= .18f && (Mouse.current?.leftButton.wasPressedThisFrame == true ||
+                if (Time.timeScale != 0 && t >= .18f && (Mouse.current?.leftButton.wasPressedThisFrame == true ||
                     Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
                     Keyboard.current?.enterKey.wasPressedThisFrame == true)) break;
                 caption.Animate(t);

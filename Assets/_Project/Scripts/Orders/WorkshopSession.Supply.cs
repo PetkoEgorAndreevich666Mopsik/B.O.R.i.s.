@@ -55,6 +55,7 @@ namespace BORis
         public bool CustomerCheckpointPending { get; private set; }
         internal string CheckpointWarning => IntroductionCheckpointPending ? SaveStatus
             : CustomerCheckpointPending ? "Ремонт пока не сохранён. Повторяем запись."
+            : retryAutosave ? "Мастерская пока не сохранена. Повторяем запись."
             : ParcelPending && !ParcelAtWindow && serviceWindow?.Phase == ServiceWindowPhase.ParcelReady
                 ? "Коробка у окна. Повторяем сохранение." : "";
         public int DrivePaymentDue { get; private set; }
@@ -206,16 +207,10 @@ namespace BORis
             // Keep the legacy prototype's fresh-repair rule except while a parcel shares the window.
             if (ActiveOrder == null || !standaloneIntroduction && !ParcelPending && savedCustomer.location == CustomerLocation.Reception
                 || !immediately && Time.unscaledTime < nextRepairSave || !TryCaptureCustomer(out var repair)) return false;
-            if (savedCustomer.Matches(repair))
-            {
-                CustomerCheckpointPending = false;
-                return true;
-            }
-            var state = Snapshot();
-            state.customer = repair;
-            CustomerCheckpointPending = !Save(state, "Ремонт сохранён.", out _);
+            if (savedCustomer.Matches(repair) && !CustomerCheckpointPending) return true;
+            savedCustomer = repair;
+            CustomerCheckpointPending = !Save(Snapshot(), "Ремонт сохранён.", out _);
             if (CustomerCheckpointPending) nextRepairSave = Time.unscaledTime + 3f;
-            else savedCustomer = repair;
             return !CustomerCheckpointPending;
         }
     }

@@ -88,7 +88,7 @@ namespace BORis
         bool OnPad => State.Off(Part.Drive);
         bool OpenLid => State.Off(Part.DriveLid);
         bool Demo => cases.Length > 1;
-        static float Dt => Mathf.Min(.06f, Time.unscaledDeltaTime);
+        static float Dt => Mathf.Min(.06f, Time.deltaTime);
         static float Ease(float t) => Mathf.SmoothStep(0,1,t);
 
         public void Bind(BobServiceRig model, Camera camera, Transform screwdriver, BobBenchState[] repairs,
@@ -289,7 +289,7 @@ namespace BORis
                 float u = loose ? 1-t : t;
                 if (bolt)
                 {
-                    if (!SettingsMenu.ToggleHoldEnabled && Mouse.current?.leftButton.isPressed != true && t < (loose ? .98f : .68f))
+                    if (Time.timeScale != 0 && !SettingsMenu.ToggleHoldEnabled && Mouse.current?.leftButton.isPressed != true && t < (loose ? .98f : .68f))
                     {
                         ResetTool();
                         Pose();

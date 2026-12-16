@@ -53,10 +53,10 @@ public sealed class FirstArrivalTests
 
     IEnumerator Press(UnityEngine.InputSystem.Controls.ButtonControl control)
     {
-        input.Press(control, queueEventOnly: true);
+        PlayInput.Set(control, true);
         yield return null;
         yield return null;
-        input.Release(control, queueEventOnly: true);
+        PlayInput.Set(control, false);
         yield return null;
         yield return null;
     }

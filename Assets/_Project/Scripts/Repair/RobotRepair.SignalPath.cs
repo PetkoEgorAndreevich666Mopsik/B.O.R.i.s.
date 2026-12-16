@@ -11,7 +11,7 @@ namespace BORis
 
         void PulseSignal(bool responds)
         {
-            signalStart = Time.unscaledTime;
+            signalStart = Time.time;
             signalReturns = responds;
         }
 
@@ -32,7 +32,7 @@ namespace BORis
             }
 
             bool powered = HasDrivePower;
-            float t = IsProbing ? Time.unscaledTime - signalStart : float.PositiveInfinity;
+            float t = IsProbing ? Time.time - signalStart : float.PositiveInfinity;
             supplyLamp.enabled = powered;
             sendLamp.enabled = powered && t < .65f;
             receiveLamp.enabled = powered && signalReturns && t >= .32f && t < .98f;

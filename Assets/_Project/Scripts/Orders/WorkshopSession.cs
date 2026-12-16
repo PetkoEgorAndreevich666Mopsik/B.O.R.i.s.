@@ -59,20 +59,40 @@ namespace BORis
         WorkshopProgressStore progressStore;
         CoastalWeather weather;
         CoastalWeather.State coast;
+        WorkshopOpening.SavedState room;
+        FirstArrival.State arrivalState;
+        public int Day { get; private set; } = 1;
+        public double PlaySeconds { get; private set; }
+        public long LastSavedUtcTicks { get; private set; }
+        const double AutosaveInterval = 45;
+        double nextAutosave;
+        bool retryAutosave, leavingWorkshop;
 
-        internal void UpdateWeather(CoastalWeather.State state, bool checkpoint)
+        internal void UpdateWeather(CoastalWeather.State state, bool checkpoint, bool newDay)
         {
             coast = state;
-            if (checkpoint) SaveWeather();
+            if (newDay && Day < int.MaxValue) Day++;
+            if (checkpoint) nextAutosave = PlaySeconds;
         }
 
-        // Capture the last tick even if the weather object has already been unloaded.
-        void OnDisable() => SaveWeather();
-
-        void SaveWeather()
+        void CaptureRoom()
         {
-            if (!standaloneIntroduction || !IsProgressReady || !coast.started) return;
-            if (!progressStore.TrySave(Snapshot(), out string error)) SaveStatus = error;
+            if (opening != null) room = opening.Capture();
+            // A quit during the initial fade must not skip the lift on resume.
+            if (Arrival != null && !Arrival.InPrelude) arrivalState = Arrival.Progress;
+            if (opening != null && opening.HasStartedShift && !coast.started && weather != null)
+            {
+                // The light can be switched on and the menu opened before the next weather tick.
+                coast = weather.Current;
+                coast.started = true;
+            }
+        }
+
+        void OnDisable()
+        {
+            // Unity can disable the room and the workbench first. Use the last stable frame.
+            if (standaloneIntroduction && IsProgressReady && !leavingWorkshop)
+                SaveWorkshop(false, out _);
         }
         string lastDeliveredInstance;
         OrderDefinition visitorOrder;
@@ -162,6 +182,17 @@ namespace BORis
         {
             reason = "";
             if (IsProgressReady) { reason = "Прогресс уже загружен"; return false; }
+            // The editor can start directly in CoastalWorkshop, bypassing the main menu.
+            // Never bind an autosaving session to the original single-playthrough file.
+            if (standaloneIntroduction && progressStore?.FilePath == WorkshopProfiles.LegacyPath)
+            {
+                if (!WorkshopProfiles.TryMigrate(out reason))
+                {
+                    SaveStatus = reason;
+                    return false;
+                }
+                progressStore = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+            }
             if (progressStore == null || !progressStore.TryLoad(out WorkshopProgress data, out reason))
             {
                 SaveStatus = reason;
@@ -187,6 +218,10 @@ namespace BORis
             else
             {
                 Balance = data != null ? data.balance : 0;
+                Day = Mathf.Max(1, data?.day ?? 1);
+                PlaySeconds = data?.playSeconds ?? 0;
+                LastSavedUtcTicks = data?.savedUtcTicks ?? 0;
+                nextAutosave = PlaySeconds + AutosaveInterval;
                 HasSolderingStation = introduction || data != null && data.hasSolderingStation;
                 SolderingStationOrdered = data != null && data.solderingStationOrdered;
                 EquipmentOfferPending = data != null && data.equipmentOfferPending;
@@ -247,6 +282,11 @@ namespace BORis
                         Arrival = gameObject.AddComponent<FirstArrival>();
                         Arrival.Prepare(this, player, firstArrival && !arrival.visited, arrival);
                     }
+                    if (standaloneIntroduction)
+                    {
+                        if (opening != null && data != null) opening.Restore(data.room);
+                        CaptureRoom();
+                    }
                 }
                 lastDeliveredInstance = data?.lastDeliveredInstance;
                 IsProgressReady = true;
@@ -268,23 +308,90 @@ namespace BORis
             return false;
         }
 
-        WorkshopProgress Snapshot() => new WorkshopProgress
+        WorkshopProgress Snapshot(bool captureRoom = true)
         {
-            version = UsesIntroductionProfile ? 2 : 1, balance = Balance, hasSolderingStation = HasSolderingStation, completedOrders = CompletedOrders,
-            solderingStationOrdered = SolderingStationOrdered, equipmentOfferPending = EquipmentOfferPending,
-            nextOrder = IsIntroductionPending ? introductionOrder.OrderId
-                : orders != null && orders.Length > 0 && orders[nextOrder] != null ? orders[nextOrder].OrderId : "",
-            activeOrder = ActiveOrder != null ? ActiveOrder.OrderId : "", activeInstance = ActiveOrderId,
-            activeReward = ActiveOrderReward, lastDeliveredInstance = lastDeliveredInstance,
-            introductionAtWorkbench = savedAtWorkbench, introductionCoverParked = savedCoverParked,
-            introductionCleanZones = savedCleanZones, introductionRepair = savedRepair,
-            coast = this.coast, arrival = Arrival != null ? Arrival.Progress : default,
-            visitorCalled = visitorCalled, completedOrderIds = CompletedOrderIds,
-            customer = savedCustomer, spareDrive = spareDrive, paymentDue = DrivePaymentDue, parcelAtWindow = ParcelAtWindow,
-            miraServiced = MiraServiced, miraStickerKept = MiraStickerKept, partsCost = PartsCost, equipmentCost = EquipmentCost
-        };
+            if (standaloneIntroduction && captureRoom) CaptureRoom();
+            return new WorkshopProgress
+            {
+                version = UsesIntroductionProfile ? 2 : 1, balance = Balance, hasSolderingStation = HasSolderingStation, completedOrders = CompletedOrders,
+                solderingStationOrdered = SolderingStationOrdered, equipmentOfferPending = EquipmentOfferPending,
+                nextOrder = IsIntroductionPending ? introductionOrder.OrderId
+                    : orders != null && orders.Length > 0 && orders[nextOrder] != null ? orders[nextOrder].OrderId : "",
+                activeOrder = ActiveOrder != null ? ActiveOrder.OrderId : "", activeInstance = ActiveOrderId,
+                activeReward = ActiveOrderReward, lastDeliveredInstance = lastDeliveredInstance,
+                introductionAtWorkbench = savedAtWorkbench, introductionCoverParked = savedCoverParked,
+                introductionCleanZones = savedCleanZones, introductionRepair = savedRepair,
+                coast = coast, arrival = arrivalState, room = room, day = Day, playSeconds = PlaySeconds,
+                visitorCalled = visitorCalled, completedOrderIds = CompletedOrderIds,
+                customer = savedCustomer, spareDrive = spareDrive, paymentDue = DrivePaymentDue, parcelAtWindow = ParcelAtWindow,
+                miraServiced = MiraServiced, miraStickerKept = MiraStickerKept, partsCost = PartsCost, equipmentCost = EquipmentCost
+            };
+        }
 
-        internal bool SaveArrival() => IsProgressReady && Save(Snapshot(), "Мастерская · C-07", out _);
+        internal bool SaveArrival()
+        {
+            if (!IsProgressReady || leavingWorkshop) return false;
+            if (Save(Snapshot(), "Мастерская · C-07", out _)) return true;
+            RetryAutosave();
+            return false;
+        }
+
+        void RetryAutosave()
+        {
+            retryAutosave = true;
+            nextAutosave = PlaySeconds + 3;
+        }
+
+        // Cache the last stable assembly even if storage is temporarily locked.
+        // A retry or a scene unload can happen while the next gesture is in progress.
+        bool TryCaptureBoris()
+        {
+            if (ActiveOrder == null || !workbench.HasRobot || IsBorisWalking || transport == null
+                || transport.IsCarrying || !ActiveRobot.TryCaptureIntroductionRepair(out var repair)) return false;
+            int cleanZones = ActiveRobot.CompletedIntroductionZones;
+            bool coverParked = !ActiveRobot.Cover.IsInstalled;
+            bool changed = !savedAtWorkbench || savedCoverParked != coverParked
+                || savedCleanZones != cleanZones || !savedRepair.Matches(repair);
+            savedAtWorkbench = true;
+            savedCoverParked = coverParked;
+            savedCleanZones = cleanZones;
+            savedRepair = repair;
+            return changed;
+        }
+
+        public bool TrySaveNow(out string reason, bool leaving = false)
+        {
+            if (!standaloneIntroduction || !IsProgressReady || leavingWorkshop)
+            {
+                reason = !IsProgressReady ? SaveStatus : "Сохранение мастерской недоступно.";
+                return false;
+            }
+            // A menu click can precede LateUpdate, or come while the last checkpoint
+            // is waiting to retry. Write the current stable assembly in the same transaction.
+            if (IsIntroductionPending) TryCaptureBoris();
+            else if (ActiveOrder != null && TryCaptureCustomer(out var customer)) savedCustomer = customer;
+            if (!SaveWorkshop(true, out reason))
+            {
+                RetryAutosave();
+                return false;
+            }
+            leavingWorkshop = leaving;
+            return true;
+        }
+
+        bool SaveWorkshop(bool captureRoom, out string reason)
+        {
+            var state = Snapshot(captureRoom);
+            // A parcel can reach the window while its arrival checkpoint is locked.
+            // An earlier manual retry must not send the same box down the belt again.
+            if (ParcelPending && serviceWindow != null
+                && serviceWindow.Phase is ServiceWindowPhase.ParcelReady or ServiceWindowPhase.ParcelCarried
+                && (ActiveOrder == null || state.customer.location == CustomerLocation.Workbench))
+                state.parcelAtWindow = true;
+            if (!Save(state, "Мастерская сохранена.", out reason)) return false;
+            ParcelAtWindow = state.parcelAtWindow;
+            return true;
+        }
 
         // Persist intent before the motor starts. Reload always lands at the safe end of travel.
         internal bool TryCallVisitor(out string reason)
@@ -301,45 +408,45 @@ namespace BORis
 
         void LateUpdate()
         {
+            if (!IsProgressReady || leavingWorkshop || Time.timeScale == 0) return;
+            if (standaloneIntroduction)
+            {
+                PlaySeconds += Time.unscaledDeltaTime;
+                CaptureRoom();
+                if (PlaySeconds >= nextAutosave)
+                {
+                    TrySaveNow(out _);
+                    return;
+                }
+            }
             if (!IsIntroductionPending)
             {
                 SaveCustomerIfChanged();
                 return;
             }
-            if (!IsIntroductionPending || ActiveOrder == null || !workbench.HasRobot || transport == null
-                || transport.IsCarrying || Time.unscaledTime < nextRepairSave) return;
-            RobotRepair robot = workbench.Robot;
-            if (!robot.TryCaptureIntroductionRepair(out var repair)) return;
-            int cleanZones = robot.CompletedIntroductionZones;
-            bool coverParked = !robot.Cover.IsInstalled;
-            if (savedAtWorkbench && savedCoverParked == coverParked && savedCleanZones == cleanZones && savedRepair.Matches(repair))
-            {
-                if (IntroductionCheckpointPending) SaveStatus = "Ремонт соответствует последнему сохранению.";
-                IntroductionCheckpointPending = false;
-                return;
-            }
-            var state = Snapshot();
-            state.introductionAtWorkbench = true;
-            state.introductionCoverParked = coverParked;
-            state.introductionCleanZones = cleanZones;
-            state.introductionRepair = repair;
-            if (!Save(state, "Положение Бориса и этапы ремонта сохранены.", out _))
+            if (Time.unscaledTime < nextRepairSave || !TryCaptureBoris() && !IntroductionCheckpointPending) return;
+            if (!Save(Snapshot(), "Положение Бориса и этапы ремонта сохранены.", out _))
             {
                 IntroductionCheckpointPending = true;
                 SaveStatus = "Ремонт Бориса пока не сохранён. Повторяем запись.";
                 nextRepairSave = Time.unscaledTime + 3f;
-                return;
             }
-            IntroductionCheckpointPending = false;
-            savedAtWorkbench = true;
-            savedCoverParked = coverParked;
-            savedCleanZones = cleanZones;
-            savedRepair = repair;
         }
 
         bool Save(WorkshopProgress progress, string success, out string reason)
         {
+            if (leavingWorkshop)
+            {
+                reason = "Мастерская уже закрыта.";
+                return false;
+            }
             bool saved = progressStore.TrySave(progress, out reason);
+            if (saved)
+            {
+                LastSavedUtcTicks = progress.savedUtcTicks;
+                nextAutosave = PlaySeconds + AutosaveInterval;
+                retryAutosave = IntroductionCheckpointPending = CustomerCheckpointPending = false;
+            }
             SaveStatus = saved ? success : reason;
             return saved;
         }
@@ -512,6 +619,7 @@ namespace BORis
             snapshot.introductionAtWorkbench = snapshot.introductionCoverParked = false;
             snapshot.introductionCleanZones = 0;
             snapshot.introductionRepair = default;
+            snapshot.room.curtainsOpen = true;
             if (!Save(snapshot, "Первый заказ завершён. Приём открыт.", out reason))
             {
                 SaveStatus = reason = "Не удалось сохранить открытие. Повторите проверку хода на верстаке.";
@@ -528,6 +636,7 @@ namespace BORis
             savedRepair = default;
             Companion = robot;
             if (opening != null) opening.CompleteIntroduction();
+            room = snapshot.room;
             workbench.ReleaseCompanion();
             introductionKit.SetActive(false);
             serviceWindow.OpenReception(true);

@@ -49,6 +49,7 @@ namespace BORis
                 voice = new GameObject(cue.ToString()).AddComponent<AudioSource>();
                 voice.transform.SetParent(root, false);
                 voice.playOnAwake = false;
+                voice.ignoreListenerPause = cue is WorkshopSound.UiClick or WorkshopSound.UiHover or WorkshopSound.PaperLift or WorkshopSound.Hint;
                 voice.clip = clip;
                 voice.minDistance = 1.5f;
                 voice.maxDistance = 12f;

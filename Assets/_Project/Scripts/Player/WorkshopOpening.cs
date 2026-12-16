@@ -5,6 +5,15 @@ namespace BORis
     public sealed class WorkshopOpening : MonoBehaviour
     {
         [System.Serializable]
+        public struct SavedState
+        {
+            // Older profiles use Prepare's stage-specific lighting defaults.
+            public bool captured, mainLight, benchLight, windowLight, calibrationLight, stockLight;
+            public bool ventilation, curtainsOpen, balconyOpen;
+            public int entrance;
+        }
+
+        [System.Serializable]
         sealed class Circuit
         {
             public Collider control;
@@ -54,6 +63,7 @@ namespace BORis
         bool curtainsOpen;
         float curtainProgress;
         WorkshopDoor balcony;
+        VentilationSwitch ventilation;
         public bool AwaitingBoris { get; private set; }
         CoastReveal reveal;
 
@@ -75,6 +85,7 @@ namespace BORis
                 calibrationLight.Set(false);
                 stockLight.Set(false);
                 balcony = System.Array.Find(FindObjectsByType<WorkshopDoor>(), door => door != entryDoor);
+                ventilation = FindAnyObjectByType<VentilationSwitch>();
                 AwaitingBoris = introductionPending;
                 if (balcony != null) balcony.enabled = !AwaitingBoris;
                 if (reveal == null)
@@ -84,6 +95,35 @@ namespace BORis
                 }
             }
             curtainsOpen = !firstArrival && !AwaitingBoris;
+            curtainProgress = curtainsOpen ? 1f : 0f;
+            ApplyCurtains();
+        }
+
+        internal SavedState Capture() => new()
+        {
+            captured = true,
+            mainLight = mainLight.IsOn, benchLight = benchLight.IsOn, windowLight = windowLight.IsOn,
+            calibrationLight = calibrationLight.IsOn, stockLight = stockLight.IsOn,
+            ventilation = ventilation != null && ventilation.IsOn,
+            entrance = entryDoor.SavedPosition,
+            // Even during the reveal, the view is locked until reception is committed.
+            curtainsOpen = !AwaitingBoris && curtainsOpen,
+            balconyOpen = !AwaitingBoris && balcony != null && balcony.SavedPosition != 0
+        };
+
+        internal void Restore(SavedState state)
+        {
+            if (!state.captured) return;
+            mainLight.Set(state.mainLight);
+            benchLight.Set(state.benchLight);
+            windowLight.Set(state.windowLight);
+            calibrationLight.Set(state.calibrationLight);
+            stockLight.Set(state.stockLight);
+            SetRocker();
+            if (ventilation != null) ventilation.SetPower(state.ventilation);
+            entryDoor.RestorePosition(state.entrance);
+            if (balcony != null) balcony.RestorePosition(!AwaitingBoris && state.balconyOpen ? 1 : 0);
+            curtainsOpen = !AwaitingBoris && state.curtainsOpen;
             curtainProgress = curtainsOpen ? 1f : 0f;
             ApplyCurtains();
         }

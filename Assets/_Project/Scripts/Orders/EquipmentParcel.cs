@@ -92,7 +92,7 @@ namespace BORis
             if (contents == null) contents = SpareDriveDrawer.MakeStockModel(session, Root);
             if (contents != null) contents.SetActive(true);
             bool lifted = false;
-            for (float t = 0; t < .91f; t += Time.unscaledDeltaTime)
+            for (float t = 0; t < .91f; t += Time.deltaTime)
             {
                 for (int i = 0; i < flaps.Length; i++)
                 {
@@ -162,8 +162,8 @@ namespace BORis
                 offset.magnitude, mask, QueryTriggerInteraction.Ignore))
                 offset = offset.normalized * Mathf.Max(.23f, wall.distance - .04f);
             Root.position = Vector3.SmoothDamp(Root.position, view.transform.position + offset, ref velocity,
-                .09f, Mathf.Infinity, Time.unscaledDeltaTime);
-            Root.rotation = Quaternion.Slerp(Root.rotation, yaw, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
+                .09f, Mathf.Infinity, Time.deltaTime);
+            Root.rotation = Quaternion.Slerp(Root.rotation, yaw, 1f - Mathf.Exp(-14f * Time.deltaTime));
         }
 
         public bool CanPlace(Ray ray, float reach, int mask)

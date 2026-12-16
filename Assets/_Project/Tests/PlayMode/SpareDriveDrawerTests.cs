@@ -89,7 +89,8 @@ public sealed class SpareDriveDrawerTests
         var player = Object.FindAnyObjectByType<PlayerController>();
         var pull = drawer.GetComponents<Collider>().Single(c => c.enabled);
         yield return AimAt(player, pull);
-        yield return WorkshopTestInput.Interact(.45f);
+        yield return PlayInput.Click();
+        yield return new WaitForSeconds(.45f);
         var pocket = drawer.GetComponents<Collider>().Single(c => c.enabled && c != pull);
         yield return AimAt(player, pocket);
         var model = drawer.transform.Find("ПР-2");
@@ -98,7 +99,8 @@ public sealed class SpareDriveDrawerTests
         var part = Spare;
         for (int i = 0; i < 3; i++)
         {
-            yield return WorkshopTestInput.Interact(.55f);
+            yield return PlayInput.Click();
+            yield return new WaitForSeconds(.55f);
             bool taken = i % 2 == 0;
             Assert.That(session.SpareDriveOnBench, Is.EqualTo(taken), session.SaveStatus);
             Assert.That(Bob.CanMove(part, out _), Is.EqualTo(taken));

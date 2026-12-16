@@ -93,9 +93,9 @@ namespace BORis
             float angle = 0f;
             while (elapsed < duration)
             {
-                elapsed += Time.unscaledDeltaTime;
+                elapsed += Time.deltaTime;
                 bool turning = !Part.Faulty || Mathf.Repeat(elapsed, .8f) < .22f;
-                if (turning) angle += Time.unscaledDeltaTime * 240f;
+                if (turning) angle += Time.deltaTime * 240f;
                 if (spindle != null) spindle.localRotation = spindleRest * Quaternion.AngleAxis(angle, Vector3.forward);
                 Part.transform.position = socket.position + (Part.Faulty ? socket.right * Mathf.Sin(elapsed * 45f) * .004f : Vector3.zero);
                 yield return null;

@@ -313,7 +313,7 @@ public sealed class CoastalWorkshopTests
         view = body.GetComponent<PlayerController>().View;
         Assert.That(session.IsIntroductionPending, Is.True, session.SaveStatus);
         Assert.That(body.transform.position.z, Is.LessThan(-11f));
-        Assert.That(session.SavePath, Does.EndWith(".coastal.json"));
+        Assert.That(session.SavePath, Is.EqualTo(WorkshopProfiles.PathFor(1)));
     }
 
     [UnityTearDown]
@@ -340,7 +340,7 @@ public sealed class CoastalWorkshopTests
     {
         var door = session.Opening.EntryDoor;
         CaptureReferences(lift:true);
-        yield return MainMenuFlowTests.PackAndRide(body.GetComponent<PlayerController>(), input);
+        yield return MainMenuFlowTests.PackAndRide(body.GetComponent<PlayerController>());
         body.Move(Vector3.forward * 4.38f);
         Assert.That(body.transform.position.z, Is.InRange(-8.2f,-7.7f));
         Assert.That(door.TryToggle(body), Is.True);

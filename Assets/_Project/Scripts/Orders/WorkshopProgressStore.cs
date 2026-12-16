@@ -94,6 +94,10 @@ namespace BORis
     public sealed class WorkshopProgress
     {
         public int version;
+        public int day;
+        public double playSeconds;
+        public long savedUtcTicks;
+        public WorkshopOpening.SavedState room;
         public int balance;
         public bool hasSolderingStation;
         public bool solderingStationOrdered;
@@ -134,6 +138,8 @@ namespace BORis
         }
 
         public bool IsValid => (version == 1 || version == 2) && balance >= 0 && completedOrders >= 0 && activeReward >= 0
+            && day >= 0 && playSeconds >= 0 && playSeconds < int.MaxValue
+            && savedUtcTicks >= 0 && savedUtcTicks <= DateTime.MaxValue.Ticks
             && !(hasSolderingStation && solderingStationOrdered)
             && (!visitorCalled || version == 2 && string.IsNullOrEmpty(activeOrder))
             && customer.IsValid(activeOrder) && ValidBob()
@@ -165,7 +171,7 @@ namespace BORis
     {
         public string FilePath { get; }
         readonly int version;
-        bool recoveredBackup;
+        internal string LoadedPath { get; private set; }
 
         public WorkshopProgressStore(string filePath, int version = 1)
         {
@@ -173,22 +179,36 @@ namespace BORis
             this.version = version;
         }
 
-        public static string DefaultPath => Environment.GetEnvironmentVariable("BORIS_SAVE_PATH")
-            ?? Path.Combine(Application.persistentDataPath, "workshop.json");
+        public static string DefaultPath
+        {
+            get
+            {
+#if UNITY_EDITOR
+                string trial = UnityEditor.SessionState.GetString(MenuTrialKey, "");
+                if (!string.IsNullOrEmpty(trial)) return trial;
+#endif
+                return Environment.GetEnvironmentVariable("BORIS_SAVE_PATH")
+                    ?? Path.Combine(Application.persistentDataPath, "workshop.json");
+            }
+        }
         public static string IntroductionPath => Path.ChangeExtension(DefaultPath, "intro.json");
         public static string CoastalPath
         {
             get
             {
-                string path = Path.ChangeExtension(DefaultPath, "coastal.json");
 #if UNITY_EDITOR
-                if (Application.isPlaying) return UnityEditor.SessionState.GetString(TrialPathKey, path);
+                if (Application.isPlaying)
+                {
+                    string trial = UnityEditor.SessionState.GetString(TrialPathKey, "");
+                    if (!string.IsNullOrEmpty(trial)) return trial;
+                }
 #endif
-                return path;
+                return WorkshopProfiles.CurrentPath;
             }
         }
 #if UNITY_EDITOR
         public const string TrialPathKey = "BORis.Workshop.TrialProfile";
+        public const string MenuTrialKey = "BORis.Workshop.MenuTrial";
 #endif
 
         WorkshopProgress Read(string path)
@@ -205,31 +225,37 @@ namespace BORis
         {
             data = null;
             message = "";
-            recoveredBackup = false;
+            LoadedPath = null;
             try
             {
-                if (File.Exists(FilePath))
+                bool found = false;
+                foreach (string path in new[] { FilePath, FilePath + ".bak", FilePath + ".bak2" })
                 {
-                    try { data = Read(FilePath); return true; }
-                    catch (NotSupportedException) { throw; }
-                    catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException) { }
+                    if (!File.Exists(path)) continue;
+                    found = true;
+                    // A temporarily locked file or a newer format is not corruption.
+                    try { data = Read(path); }
+                    catch (Exception ex) when (ex is InvalidDataException || ex is ArgumentException) { continue; }
+                    LoadedPath = path;
+                    if (path != FilePath)
+                        message = "Восстановлена резервная копия. Последнее действие могло не сохраниться.";
+                    return true;
                 }
-                else if (!File.Exists(FilePath + ".bak")) return true;
-                data = Read(FilePath + ".bak");
-                recoveredBackup = true;
-                message = "Восстановлена резервная копия. Последнее действие могло не сохраниться.";
+                if (found) throw new InvalidDataException("No valid workshop snapshot");
                 return true;
             }
             catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException
                 || ex is ArgumentException || ex is NotSupportedException)
             {
-                message = "Не удалось загрузить прогресс. У окна можно повторить загрузку. Файл не изменён.";
+                message = "Не удалось загрузить прогресс. Файл не изменён. Повторите попытку.";
                 Debug.LogWarning($"Workshop load failed: {ex.Message}");
                 return false;
             }
         }
 
-        public bool TrySave(WorkshopProgress data, out string message)
+        public bool TrySave(WorkshopProgress data, out string message) => Write(data, false, out message);
+
+        bool Write(WorkshopProgress data, bool reset, out string message)
         {
             message = "";
             try
@@ -238,18 +264,36 @@ namespace BORis
                     throw new InvalidDataException("Invalid workshop progress");
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(FilePath)));
                 // Reject locked or read-only saves before preparing a replacement.
-                if (File.Exists(FilePath))
-                    using (new FileStream(FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                CheckWritable(FilePath);
+                if (reset)
+                {
+                    CheckWritable(FilePath + ".bak");
+                    CheckWritable(FilePath + ".bak2");
+                }
+                if (version == 2) data.savedUtcTicks = DateTime.UtcNow.Ticks;
                 byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(data, true));
+                if (bytes.Length > 65536) throw new InvalidDataException("Save file is too large");
                 using (var stream = new FileStream(FilePath + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
                 {
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Flush(true);
                 }
-                // Keep the confirmed snapshot until the complete replacement is ready on the same filesystem.
-                if (File.Exists(FilePath)) File.Replace(FilePath + ".tmp", FilePath, recoveredBackup ? null : FilePath + ".bak");
+                string backup = FilePath + ".bak";
+                bool recovered = LoadedPath != null && LoadedPath != FilePath;
+                if (reset)
+                {
+                    // The primary is the commit point. No previous playthrough may reappear on recovery.
+                    ResetFiles(backup);
+                    LoadedPath = FilePath;
+                    return true;
+                }
+                else if (LoadedPath == backup + "2")
+                    File.Copy(LoadedPath, backup, true);
+                else if (!recovered && File.Exists(FilePath) && File.Exists(backup))
+                    File.Copy(backup, backup + "2", true);
+                if (File.Exists(FilePath)) File.Replace(FilePath + ".tmp", FilePath, recovered ? null : backup);
                 else File.Move(FilePath + ".tmp", FilePath);
-                recoveredBackup = false;
+                LoadedPath = FilePath;
                 return true;
             }
             catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException
@@ -261,20 +305,58 @@ namespace BORis
             }
         }
 
+        void ResetFiles(string backup)
+        {
+            // Stage both complete backups before touching the previous playthrough.
+            // Roll back a failed replacement, including a save readable only via .bak2.
+            string[] paths = { backup, backup + "2" };
+            bool[] existed = { File.Exists(backup), File.Exists(backup + "2") };
+            int changed = 0;
+            try
+            {
+                foreach (string path in paths) File.Copy(FilePath + ".tmp", path + ".new", true);
+                for (; changed < paths.Length; changed++)
+                {
+                    string path = paths[changed];
+                    if (existed[changed]) File.Replace(path + ".new", path, path + ".old");
+                    else File.Move(path + ".new", path);
+                }
+                if (File.Exists(FilePath)) File.Replace(FilePath + ".tmp", FilePath, null);
+                else File.Move(FilePath + ".tmp", FilePath);
+            }
+            catch
+            {
+                while (changed > 0)
+                {
+                    string path = paths[--changed];
+                    if (existed[changed]) File.Replace(path + ".old", path, null);
+                    else File.Delete(path);
+                }
+                throw;
+            }
+            foreach (string path in paths)
+            {
+                try { File.Delete(path + ".old"); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                { Debug.LogWarning(e.Message); }
+            }
+        }
+
+        static void CheckWritable(string path)
+        {
+            if (Directory.Exists(path)) throw new IOException("Save path is a directory.");
+            if (File.Exists(path))
+                using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        }
+
         public bool TryReset(string firstOrderId, out string message) =>
             TryReset(new WorkshopProgress { version = version, nextOrder = firstOrderId }, out message);
 
         public bool TryReset(WorkshopProgress fresh, out string message)
         {
-            if (!TrySave(fresh, out message))
+            if (!Write(fresh, true, out message))
             {
                 message = "Не удалось сбросить прогресс. Проверьте доступ к сохранению и повторите попытку.";
-                return false;
-            }
-            // Replace the backup too so recovery cannot restore the previous playthrough.
-            if (!TrySave(fresh, out message))
-            {
-                message = "Не удалось обновить резервную копию. Повторите запуск новой игры.";
                 return false;
             }
             return true;

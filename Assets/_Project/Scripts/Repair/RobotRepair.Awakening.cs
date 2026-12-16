@@ -82,7 +82,7 @@ namespace BORis
             Camera view = Camera.main;
             bool startedLift = false;
             SetEyes(true);
-            for (float t = 0f; t < 1.65f; t += Time.unscaledDeltaTime)
+            for (float t = 0f; t < 1.65f; t += Time.deltaTime)
             {
                 if (t > .22f && view != null) FaceServiceVisitor(view.transform.position);
                 if (!startedLift && t >= .72f)
@@ -140,7 +140,7 @@ namespace BORis
         {
             if (ambience != null) ambience.BorisSpeaking = true;
             Camera view = Camera.main;
-            yield return new WaitForSecondsRealtime(.24f);
+            yield return new WaitForSeconds(.24f);
             HasSpoken = true;
             ShowMounts(true);
             yield return SayLine("BorisFirstLine", "Связь восстановлена.", .26f);
@@ -158,7 +158,7 @@ namespace BORis
                 BorisSubtitle = "Борис · " + text;
                 if (speech.clip != null) speech.Play();
                 float duration = speech.clip != null ? speech.clip.length : Mathf.Max(2f, text.Length * .1f);
-                for (float t = 0f; t < duration + pause; t += Time.unscaledDeltaTime)
+                for (float t = 0f; t < duration + pause; t += Time.deltaTime)
                 {
                     if (view != null) FaceServiceVisitor(view.transform.position);
                     yield return null;

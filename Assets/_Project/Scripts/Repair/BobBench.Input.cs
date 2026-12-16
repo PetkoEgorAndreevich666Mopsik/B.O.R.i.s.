@@ -141,7 +141,7 @@ namespace BORis
 
         void Update()
         {
-            if (rig == null) return;
+            if (rig == null || Time.timeScale == 0) return;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             var mouse = Mouse.current;

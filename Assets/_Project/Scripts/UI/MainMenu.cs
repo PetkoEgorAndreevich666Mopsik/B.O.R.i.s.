@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -6,19 +8,26 @@ using UnityEngine.UI;
 
 namespace BORis
 {
-    public sealed class MainMenu : MonoBehaviour
+    public sealed partial class MainMenu : MonoBehaviour
     {
         [SerializeField] string workshopScene = "CoastalWorkshop";
         [SerializeField] OrderDefinition firstOrder;
-        [SerializeField] Button newGameButton;
-        [SerializeField] Button continueButton;
-        [SerializeField] Button legacyButton;
+        [SerializeField] Button newGameButton, continueButton, legacyButton;
         [SerializeField] Text status;
+
+        enum Page { Home, Load, Replace, Confirm, Credits, Quit }
+        Page page;
         bool starting;
-        bool confirmReset;
+        int last, chosen;
+        readonly WorkshopProgress[] saves = new WorkshopProgress[WorkshopProfiles.Count + 1];
+        readonly string[] notices = new string[WorkshopProfiles.Count + 1];
+        readonly List<Button> actions = new();
         Vector2 lastPointer;
-        string IntroductionSavePath => workshopScene == "CoastalWorkshop"
-            ? WorkshopProgressStore.CoastalPath : WorkshopProgressStore.IntroductionPath;
+        MenuAtmosphere atmosphere;
+        RectTransform sheet;
+        Button load, credits, settings, quit;
+        Text summary, activity, history;
+        bool hasLegacy;
 
         void Awake()
         {
@@ -26,38 +35,119 @@ namespace BORis
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             lastPointer = Mouse.current?.position.ReadValue() ?? Vector2.zero;
-            if (status != null) status.text = "";
-            var introduction = new WorkshopProgressStore(IntroductionSavePath, 2);
             var legacy = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
-            if (continueButton != null)
-            {
-                continueButton.interactable = introduction.TryLoad(out WorkshopProgress progress, out string reason) && progress != null;
-                if (reason.Length > 0 && status != null) status.text = reason;
-            }
-            if (legacyButton != null)
-                legacyButton.gameObject.SetActive(legacy.TryLoad(out WorkshopProgress progress, out _)
-                    && progress != null && !string.IsNullOrEmpty(progress.activeOrder));
+            hasLegacy = legacy.TryLoad(out var old, out _) && !string.IsNullOrEmpty(old?.activeOrder);
+            Setup();
+            Home();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (newGameButton != null) gameObject.AddComponent<CleanerBench>().Bind(newGameButton);
+            gameObject.AddComponent<CleanerBench>().Bind(newGameButton);
 #endif
+        }
+
+        void Start() => Focus(actions[0]);
+
+        void ReadSlots()
+        {
+            bool migrated = WorkshopProfiles.TryMigrate(out string message);
+            last = WorkshopProfiles.LastSlot;
+            for (int i = 1; i <= WorkshopProfiles.Count; i++)
+            {
+                var store = new WorkshopProgressStore(WorkshopProfiles.PathFor(i), 2);
+                store.TryLoad(out saves[i], out notices[i]);
+            }
+            if (!migrated && saves[1] == null) notices[1] = message;
+            status.text = message.Length > 0 ? message : notices[last];
+        }
+
+        void Home()
+        {
+            ReadSlots();
+            Begin(Page.Home);
+            bool available = saves[last] != null;
+            bool any = false;
+            for (int i = 1; i <= WorkshopProfiles.Count; i++)
+                any |= saves[i] != null || notices[i].Length > 0;
+            continueButton.gameObject.SetActive(available);
+            load.gameObject.SetActive(any);
+            int top = available ? 282 : 318;
+            foreach (Button button in new[] { continueButton, newGameButton, load, settings, credits, quit })
+            {
+                if (!button.gameObject.activeSelf) continue;
+                Place(button, 96, top, 354, 54);
+                actions.Add(button);
+                top += available ? 58 : 63;
+            }
+            Summary(saves[last]);
+            atmosphere.Show(saves[last]);
+            Navigate(actions[0]);
+        }
+
+        void Begin(Page next)
+        {
+            page = next;
+            actions.Clear();
+            if (sheet != null)
+            {
+                sheet.gameObject.SetActive(false);
+                Destroy(sheet.gameObject);
+            }
+            home.gameObject.SetActive(next == Page.Home);
+            legacyButton.gameObject.SetActive(false);
+            if (next == Page.Home)
+            {
+                status.transform.SetAsLastSibling();
+                status.rectTransform.anchoredPosition = new Vector2(218, 57);
+                return;
+            }
+            status.text = "";
+            sheet = Frame(canvas.transform, next.ToString(), 0, 0, 1600, 900);
+            Center(sheet);
+            status.rectTransform.anchoredPosition = new Vector2(0, next is Page.Load or Page.Replace ? 136 : 285);
+            atmosphere.Show(saves[last], true);
+            status.transform.SetAsLastSibling();
         }
 
         void Update()
         {
-            if (confirmReset && Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            if (starting) return;
+            if (page == Page.Home)
             {
-                confirmReset = false;
-                ShowStatus("");
-                newGameButton.GetComponentInChildren<Text>().text = "НОВАЯ ИГРА";
+                status.gameObject.SetActive(home.gameObject.activeSelf);
+                if (!home.gameObject.activeSelf) return;
             }
-            if (Mouse.current == null || newGameButton == null) return;
-            Vector2 pointer = Mouse.current.position.ReadValue();
-            if (pointer == lastPointer) return;
-            lastPointer = pointer;
+            var keys = Keyboard.current;
+            if (keys?.escapeKey.wasPressedThisFrame == true && page != Page.Home)
+            {
+                Back();
+                return;
+            }
             var events = EventSystem.current;
-            var selected = events != null ? events.currentSelectedGameObject : null;
-            if (selected != null && selected.transform.IsChildOf(newGameButton.transform.parent))
-                events.SetSelectedGameObject(null);
+            if (events == null) return;
+            Vector2 pointer = Mouse.current?.position.ReadValue() ?? lastPointer;
+            if (pointer != lastPointer)
+            {
+                lastPointer = pointer;
+                var underMouse = actions.Find(b => RectTransformUtility.RectangleContainsScreenPoint(
+                    (RectTransform)b.transform, pointer));
+                events.SetSelectedGameObject(underMouse != null ? underMouse.gameObject : null);
+            }
+            if (events.currentSelectedGameObject == null && keys != null &&
+                (keys.upArrowKey.wasPressedThisFrame || keys.downArrowKey.wasPressedThisFrame ||
+                 keys.rightArrowKey.wasPressedThisFrame || keys.leftArrowKey.wasPressedThisFrame ||
+                 keys.enterKey.wasPressedThisFrame))
+                Focus(actions[0]);
+        }
+
+        void Back()
+        {
+            atmosphere.Click();
+            ReturnToPrevious();
+        }
+
+        void ReturnToPrevious()
+        {
+            if (page == Page.Confirm) Cards(true);
+            else Home();
         }
 
         public void StartNewGame()
@@ -65,73 +155,131 @@ namespace BORis
             if (!CanEnter()) return;
             if (firstOrder == null || !firstOrder.IsValid)
             {
-                ShowStatus("Новая игра недоступна: проверьте первый заказ.");
+                status.text = "Новая игра недоступна. Проверьте первый заказ.";
                 return;
             }
-            var store = new WorkshopProgressStore(IntroductionSavePath, 2);
-            if (!confirmReset && (System.IO.File.Exists(store.FilePath) || System.IO.File.Exists(store.FilePath + ".bak")))
+            if (workshopScene != "CoastalWorkshop")
             {
-                confirmReset = true;
-                newGameButton.GetComponentInChildren<Text>().text = "НАЧАТЬ ЗАНОВО";
-                ShowStatus("Заменить сохранение вступления? Esc — отменить.");
+                Create(0);
                 return;
             }
-            if (!store.TryReset(new WorkshopProgress
-                { version = 2, nextOrder = firstOrder.OrderId, hasSolderingStation = true }, out string reason))
+            ReadSlots();
+            for (int i = 1; i <= WorkshopProfiles.Count; i++)
+                if (saves[i] == null && notices[i].Length == 0) { Choose(i, false); return; }
+            Cards(true);
+        }
+
+        void Cards(bool replace)
+        {
+            ReadSlots();
+            Begin(replace ? Page.Replace : Page.Load);
+            Heading(replace ? "Какую мастерскую заменить?" : "Выбор прохождения");
+            for (int i = 1; i <= WorkshopProfiles.Count; i++)
             {
-                ShowStatus(reason);
+                int slot = i;
+                actions.Add(Card(i, replace, () => Choose(slot, replace)));
+            }
+            actions.Add(BackButton());
+            KeyHints(sheet, true);
+            Navigate(actions[(replace ? Math.Max(1, chosen) : last) - 1], true);
+        }
+
+        void Choose(int slot, bool replace)
+        {
+            if (!CanEnter()) return;
+            string path = WorkshopProfiles.PathFor(slot);
+            if (saves[slot] == null)
+            {
+                if (WorkshopProfiles.Occupied(path) || notices[slot].Length != 0)
+                {
+                    Cards(replace);
+                    if (notices[slot].Length != 0) status.text = notices[slot];
+                    return;
+                }
+                Create(slot);
                 return;
             }
+            if (!replace) { ContinueSlot(slot); return; }
+            chosen = slot;
+            Begin(Page.Confirm);
+            Dialog($"Заменить мастерскую {slot:00}?", $"{DayAndWeather(saves[slot])}     /     {Activity(saves[slot])}",
+                "Прогресс и резервные копии этой мастерской будут утрачены.", "Заменить", () =>
+                {
+                    var store = new WorkshopProgressStore(path, 2);
+                    if (!store.TryLoad(out var current, out var reason) || current == null ||
+                        JsonUtility.ToJson(current) != JsonUtility.ToJson(saves[slot]))
+                    {
+                        status.text = reason.Length > 0 ? "Запись недоступна. Проверьте доступ и повторите замену."
+                            : "Запись изменилась. Выберите мастерскую заново.";
+                        return;
+                    }
+                    Create(slot);
+                });
+        }
+
+        void Create(int slot)
+        {
+            if (!CanEnter()) return;
+            var fresh = new WorkshopProgress { version = 2, day = 1, nextOrder = firstOrder.OrderId, hasSolderingStation = true };
+            string reason;
+            bool saved = slot == 0
+                ? new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2).TryReset(fresh, out reason)
+                : WorkshopProfiles.TryEnter(slot, fresh, out reason);
+            if (saved) EnterWorkshop(true);
+            else
+            {
+                if (slot != 0 && fresh.savedUtcTicks != 0 && new WorkshopProgressStore(WorkshopProfiles.PathFor(slot), 2)
+                    .TryLoad(out var stored, out _) && stored?.savedUtcTicks == fresh.savedUtcTicks)
+                {
+                    Home();
+                    reason = $"Мастерская {slot:00} создана. Откройте её через «Загрузить игру».";
+                }
+                status.text = reason;
+            }
+        }
+
+        public void ContinueIntroduction() => ContinueSlot(last);
+
+        void ContinueSlot(int slot)
+        {
+            if (!CanEnter()) return;
+            if (!WorkshopProfiles.TrySelect(slot, out var reason)) { status.text = reason; return; }
             EnterWorkshop(true);
         }
 
-        public void ContinueIntroduction() => ContinueProfile(true);
-
-        public void ContinueLegacyOrder() => ContinueProfile(false);
-
-        void ContinueProfile(bool introduction)
+        public void ContinueLegacyOrder()
         {
-            if (!CanEnter(introduction)) return;
-            var store = introduction
-                ? new WorkshopProgressStore(IntroductionSavePath, 2)
-                : new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
-            if (!store.TryLoad(out WorkshopProgress progress, out string reason))
-            {
-                ShowStatus(reason);
-                return;
-            }
-            if (progress == null || !introduction && string.IsNullOrEmpty(progress.activeOrder))
-            {
-                ShowStatus("Сохранение для продолжения недоступно.");
-                return;
-            }
-            EnterWorkshop(introduction);
+            if (!CanEnter(false)) return;
+            var store = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
+            if (store.TryLoad(out var progress, out var reason) && !string.IsNullOrEmpty(progress?.activeOrder))
+                EnterWorkshop(false);
+            else status.text = reason.Length > 0 ? reason : "Прежний заказ недоступен.";
         }
 
         bool CanEnter(bool introduction = true)
         {
             if (starting) return false;
             if (Application.CanStreamedLevelBeLoaded(introduction ? workshopScene : "WorkshopPrototype")) return true;
-            ShowStatus("Сцена мастерской недоступна.");
+            status.text = "Сцена мастерской недоступна.";
             return false;
-        }
-
-        void ShowStatus(string message)
-        {
-            if (status != null) status.text = message;
         }
 
         void EnterWorkshop(bool introduction)
         {
             starting = true;
-            if (newGameButton != null) newGameButton.interactable = false;
-            if (continueButton != null) continueButton.interactable = false;
-            if (legacyButton != null) legacyButton.interactable = false;
+            canvas.GetComponent<GraphicRaycaster>().enabled = false;
             WorkshopSession.SelectMenuProfile(introduction);
             SceneManager.LoadSceneAsync(introduction ? workshopScene : "WorkshopPrototype");
         }
 
         public void Quit()
+        {
+            if (starting) return;
+            Begin(Page.Quit);
+            Dialog("Выйти из игры?", "Завершение сеанса", "Все сохранённые мастерские останутся доступны.", "Выйти", Exit);
+        }
+
+        static void Exit()
         {
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;

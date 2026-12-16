@@ -35,7 +35,7 @@ namespace BORis
             bool lifting = false, rolling = false;
             if (responds) PrepareProbeWrist();
             float duration = responds ? 1.90f : 1.35f;
-            for (float t = 0f; t < duration; t += Time.unscaledDeltaTime)
+            for (float t = 0f; t < duration; t += Time.deltaTime)
             {
                 if (responds && t >= .32f)
                 {

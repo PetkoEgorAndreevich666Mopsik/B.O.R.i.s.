@@ -13,6 +13,13 @@ namespace BORis
 
         void Awake()
         {
+            (breakers, motors) = StartLoops(transform.Find("BalconyWind").GetComponent<AudioSource>(),
+                transform.Find("DistantTraffic").GetComponent<AudioSource>());
+        }
+
+        // Shared with the title screen. The caller owns the generated clips.
+        internal static (AudioClip, AudioClip) StartLoops(AudioSource surf, AudioSource factory)
+        {
             const int rate = 22050, seconds = 20;
             var wave = new float[seconds * rate];
             var hum = new float[wave.Length];
@@ -31,8 +38,9 @@ namespace BORis
                 hum[i] = .105f * Mathf.Sin(phase * 52) + .07f * Mathf.Sin(phase * 52.15f)
                     + .028f * Mathf.Sin(phase * 104) + .016f * Mathf.Sin(phase * 156);
             }
-            breakers = Loop("BalconyWind", "Surf", wave, rate);
-            motors = Loop("DistantTraffic", "Factory", hum, rate);
+            Loop(surf, "Surf", wave, rate);
+            Loop(factory, "Factory", hum, rate);
+            return (surf.clip, factory.clip);
         }
 
         void Start()
@@ -74,9 +82,8 @@ namespace BORis
             source.volume = Mathf.MoveTowards(source.volume, target, Time.unscaledDeltaTime * .16f);
         }
 
-        AudioClip Loop(string child, string label, float[] samples, int rate)
+        static void Loop(AudioSource source, string label, float[] samples, int rate)
         {
-            var source = transform.Find(child).GetComponent<AudioSource>();
             var clip = AudioClip.Create(label, samples.Length, 1, rate, false);
             clip.SetData(samples, 0);
             // Start at silence, even before WorkshopAmbience has sampled the closed door.
@@ -84,7 +91,6 @@ namespace BORis
             source.clip = clip;
             source.loop = true;
             source.Play();
-            return clip;
         }
 
         void OnDestroy()

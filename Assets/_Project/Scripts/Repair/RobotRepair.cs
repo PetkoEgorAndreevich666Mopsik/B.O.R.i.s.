@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using UnityEngine;
 
 namespace BORis
@@ -398,7 +398,7 @@ namespace BORis
             float yaw = Mathf.Clamp(-Mathf.Atan2(direction.x, -direction.z) * Mathf.Rad2Deg, -28f, 28f);
             float pitch = Mathf.Clamp(Mathf.Atan2(direction.y, new Vector2(direction.x, direction.z).magnitude) * Mathf.Rad2Deg, -14f, 14f);
             serviceHead.localRotation = Quaternion.Slerp(serviceHead.localRotation, Quaternion.Euler(pitch, yaw, 0f) * restingHead,
-                1f - Mathf.Exp(-7f * Time.unscaledDeltaTime));
+                1f - Mathf.Exp(-7f * Time.deltaTime));
         }
 
         public void ResetServicePose()
@@ -414,7 +414,7 @@ namespace BORis
             float elapsed = 0f;
             while (elapsed < testDuration)
             {
-                elapsed += Time.unscaledDeltaTime;
+                elapsed += Time.deltaTime;
                 float progress = Mathf.Clamp01(elapsed / testDuration);
                 float angle = functional ? 65f * Mathf.SmoothStep(0f, 1f, progress)
                     : powered ? 7f * Mathf.Sin(elapsed * 32f) * Mathf.Sin(progress * Mathf.PI) : 0f;

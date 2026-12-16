@@ -101,7 +101,7 @@ namespace BORis
 
         void OnGUI()
         {
-            if (rig == null || Event.current.type != EventType.Repaint) return;
+            if (rig == null || Time.timeScale == 0 || Event.current.type != EventType.Repaint) return;
             label ??= new GUIStyle(GUI.skin.label) { normal = { textColor = Color.white }, padding = new RectOffset() };
             var matrix = GUI.matrix;
             var color = GUI.color;

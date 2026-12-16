@@ -33,7 +33,6 @@ namespace BORis
         }
 
         bool started;
-        float sinceSave;
         public State Current => new State { started=started, hour=hour, elapsed=elapsed, storm=Storm, front=front };
 
         internal State Restore(State state)
@@ -78,7 +77,8 @@ namespace BORis
                 && !player.ReadingCard && !player.ReadingJournal && session.Arrival?.BlocksInput != true && !session.IsBorisWalking
                 && !session.Transport.IsCarrying && !session.Window.IsBusy && !session.Window.IsCarryingParcel;
             hold=free && keys.nKey.isPressed?hold+Time.deltaTime:0;
-            if(hold>=1.2f)
+            bool newDay = hold >= 1.2f;
+            if(newDay)
             {
                 hold=-100; // require release before another day can start
                 hour=8;
@@ -98,10 +98,7 @@ namespace BORis
                 checkpoint = true;
             }
 #endif
-            sinceSave += Time.deltaTime;
-            checkpoint |= sinceSave >= 45;
-            session.UpdateWeather(Current,checkpoint);
-            if (checkpoint) sinceSave = 0;
+            session.UpdateWeather(Current, checkpoint, newDay);
             Apply();
         }
 

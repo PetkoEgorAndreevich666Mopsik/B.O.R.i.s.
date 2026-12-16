@@ -22,6 +22,17 @@ namespace BORis
         readonly Collider[] obstacles = new Collider[16];
 
         public float OpenFraction => Mathf.SmoothStep(0f, 1f, travel);
+        // Resume at the intended stop. A swinging door can open to either side.
+        internal int SavedPosition => !targetOpen ? 0 : swingAngle < 0f ? -1 : 1;
+
+        internal void RestorePosition(int position)
+        {
+            targetOpen = position != 0;
+            travel = targetOpen ? 1f : 0f;
+            swingAngle = (position < 0 ? -1 : 1) * Mathf.Abs(openAngle);
+            ApplyPosition();
+        }
+
         Vector3 Latch => transform.TransformPoint(Vector3.Scale(panel.center, new Vector3(1.75f, 1f, 1.75f)));
 
         void Awake()
@@ -103,6 +114,11 @@ namespace BORis
             float next = Mathf.MoveTowards(travel, targetOpen ? 1f : 0f, Time.deltaTime / TravelTime);
             if (openAngle != 0f && BlocksSwing(next)) return;
             travel = next;
+            ApplyPosition();
+        }
+
+        void ApplyPosition()
+        {
             float fraction = OpenFraction;
             transform.SetLocalPositionAndRotation(closedPosition + openOffset * fraction,
                 closedRotation * Quaternion.Euler(0f, swingAngle * fraction, 0f));

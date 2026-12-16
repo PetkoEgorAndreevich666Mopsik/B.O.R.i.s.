@@ -140,7 +140,7 @@ namespace BORis
         IEnumerator GreetAtCounter()
         {
             BorisSubtitle = "C-07 · Первый заказ завершён. Приём открыт.";
-            yield return new WaitForSecondsRealtime(2.4f);
+            yield return new WaitForSeconds(2.4f);
             if (Walk.UsedCurtains) yield return InviteMira();
             else yield return StayAtCounter();
             speaking = null;
@@ -180,15 +180,15 @@ namespace BORis
             BorisSubtitle = "Борис · До окна дошёл. Можно останусь?";
             speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisAtCounter");
             if (speech.clip != null) speech.Play();
-            yield return new WaitForSecondsRealtime(2.85f);
+            yield return new WaitForSeconds(2.85f);
             BorisSubtitle = "Борис · Один у верстака, другой на приёме.";
-            yield return new WaitForSecondsRealtime(3f);
+            yield return new WaitForSeconds(3f);
             BorisSubtitle = "Мастер · Оставайся.";
-            yield return new WaitForSecondsRealtime(1.6f);
+            yield return new WaitForSeconds(1.6f);
             BorisSubtitle = "Борис · Договорились. Позови, если нужно второе мнение.";
             speech.clip = Resources.Load<AudioClip>("WorkshopSounds/BorisStay");
             if (speech.clip != null) speech.Play();
-            yield return new WaitForSecondsRealtime(4.4f);
+            yield return new WaitForSeconds(4.4f);
         }
     }
 }

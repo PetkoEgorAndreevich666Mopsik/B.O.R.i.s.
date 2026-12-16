@@ -124,6 +124,8 @@ namespace BORis
         void Awake()
         {
             player = GetComponent<PlayerController>();
+            if (session != null && gameObject.scene.name == "CoastalWorkshop")
+                gameObject.AddComponent<WorkshopSaveMenu>().Bind(session);
             if (saveStatus != null) saveStatus.gameObject.SetActive(false);
             if (workshopProgress != null) workshopProgress.gameObject.SetActive(false);
             actions = Instantiate(input);
@@ -162,6 +164,7 @@ namespace BORis
 
         void Update()
         {
+            if (Time.timeScale == 0) return;
             CanInteract = false;
             if (AtBobBench)
             {
@@ -1172,19 +1175,27 @@ namespace BORis
             feedbackUntil = Time.unscaledTime + 3f;
         }
 
+        // A release over the pause menu must never drop a part or finish a tool stroke.
+        internal void InterruptGesture()
+        {
+            CancelLimb();
+            carryCandidate = null;
+            if (PointedScrew != null) PointedScrew.SetHovered(false);
+            if (session != null && session.Transport != null) session.Transport.CancelCarry();
+            if (session != null && session.Window != null) session.Window.CancelParcel();
+            ClearObservation();
+            if (screwdriver != null) screwdriver.End();
+            if (soldering != null) soldering.End();
+            if (selectedTool != null) selectedTool.End();
+            if (placementDragging) CancelPart();
+            placementArmed = false;
+        }
+
         void OnApplicationFocus(bool focused)
         {
             if (!focused)
             {
-                CancelLimb();
-                carryCandidate = null;
-                if (PointedScrew != null) PointedScrew.SetHovered(false);
-                if (session != null && session.Transport != null) session.Transport.CancelCarry();
-                if (session != null && session.Window != null) session.Window.CancelParcel();
-                ClearObservation();
-                if (screwdriver != null) screwdriver.End();
-                if (soldering != null) soldering.End();
-                if (selectedTool != null) selectedTool.End();
+                InterruptGesture();
                 CancelPart();
                 if (!AtBobBench && activeWorkbench != null) activeWorkbench.AlignInspection();
                 if (DriveStand != null) DriveStand.Cancel();
