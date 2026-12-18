@@ -29,6 +29,8 @@ MonoBehaviour:
     \u043C\u0435\u043D\u044F \u0432 \u043F\u043E\u0440\u044F\u0434\u043E\u043A!"
   reward: 100
   robotPrefab: {fileID: 2625099219742482140, guid: b7f60a0f2967ec540943428a51ba6661, type: 3}
+  coastalRobot: {fileID: 2781631228598490137, guid: d559793c3ab003f47b6824b593532b19, type: 3}
+  serviceModel: {fileID: 0}
   requiresCleaning: 1
   requiresSolderingStation: 0
   independentDiagnosis: 0

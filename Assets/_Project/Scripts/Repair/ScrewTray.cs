@@ -26,7 +26,7 @@ namespace BORis
             audioSource.spatialBlend = .65f;
         }
 
-        public void Collect(ScrewFastener screw)
+        public void Collect(ScrewFastener screw, bool playSound = true)
         {
             if (screw == null) return;
             GameObject visual = screw.CreateLooseVisual(transform);
@@ -57,6 +57,8 @@ namespace BORis
             body.maxDepenetrationVelocity = 1f;
             body.solverIterations = 10;
             screws.Add(body);
+            // Restored screws settle physically too, but the player already heard them land.
+            if (!playSound) sounded.Add(body);
             Drop(body);
         }
 
@@ -82,6 +84,8 @@ namespace BORis
             float radius = Mathf.Min(bounds.extents.x, bounds.extents.z) * .45f;
             Vector3 position = bounds.center + new Vector3(Mathf.Cos(angle) * radius,
                 bounds.extents.y + .18f, Mathf.Sin(angle) * radius);
+            if (GetComponentInParent<RobotRepair>()?.IsMira == true)
+                position += transform.forward * (bounds.extents.z * .2f);
             Quaternion rotation = Quaternion.Euler(70f, angle * Mathf.Rad2Deg, 15f);
             body.transform.SetPositionAndRotation(position, rotation);
             body.position = position;
@@ -108,7 +112,14 @@ namespace BORis
         void OnCollisionEnter(Collision collision)
         {
             Rigidbody body = collision.rigidbody;
-            if (body == null || !screws.Contains(body) || !sounded.Add(body) || impactSound == null) return;
+            if (body == null || !screws.Contains(body) || !sounded.Add(body)) return;
+            if (GetComponentInParent<RobotRepair>()?.IsMira == true)
+            {
+                WorkshopAudio.Play(WorkshopSound.ScrewInTray,
+                    Mathf.Clamp(collision.relativeVelocity.magnitude * .05f, .045f, .13f), body.position);
+                return;
+            }
+            if (impactSound == null) return;
             audioSource.pitch = 1.2f + screws.IndexOf(body) * .07f;
             audioSource.PlayOneShot(impactSound, Mathf.Clamp(collision.relativeVelocity.magnitude * .1f, .1f, .35f));
         }

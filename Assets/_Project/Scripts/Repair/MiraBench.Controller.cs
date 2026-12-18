@@ -103,7 +103,7 @@ namespace BORis
                     seatedHere = settled;
                     block.gameObject.SetActive(!settled);
                     station.Housing.gameObject.SetActive(settled);
-                    if (settled) WorkshopAudio.Play(WorkshopSound.FrameCatch,.17f);
+                    if (settled) WorkshopAudio.Play(WorkshopSound.ModuleOnMat,.20f,end);
                 }
                 block.SetPositionAndRotation(Vector3.Lerp(start.position,end,u)
                     + Vector3.up*(.13f*Mathf.Sin(Mathf.PI*u)), Quaternion.Slerp(start.rotation,roll,u));
@@ -118,7 +118,7 @@ namespace BORis
             {
                 Set(block,slots[slot]);
                 CameraPose();
-                WorkshopAudio.Play(WorkshopSound.FrameCatch,.17f);
+                WorkshopAudio.Play(WorkshopSound.ModuleOnMat,.22f,block.position);
                 bool empty = State.CanPlace(slot,0) == null || State.CanPlace(slot,1) == null;
                 Say("Блок " + Names[State.At(slot)] + " на коврике" +
                     (empty ? ". Перенесите его в гнездо" : ""));
@@ -128,14 +128,20 @@ namespace BORis
         IEnumerator Clip(int i)
         {
             bool away = State.Unlatched(i);
+            bool snapped = false;
             for (float t=0; t<1; t+=Delta/.24f)
             {
                 float k = Ease(Mathf.Min(1,t*1.45f)) + .09f*Mathf.Sin(t*Mathf.PI*3)*t;
                 station.Flex(i,away ? k : 1-k);
+                // The catch seats before the tongue finishes vibrating.
+                if (!snapped && t >= .65f)
+                {
+                    WorkshopAudio.Play(WorkshopSound.LatchSnap,away ? .22f : .31f,station.Clips[i].position);
+                    snapped = true;
+                }
                 yield return null;
             }
             station.Flex(i,away ? 1 : 0);
-            WorkshopAudio.Play(away ? WorkshopSound.ConnectorOff : WorkshopSound.ConnectorOn,.21f);
         }
 
         IEnumerator PlacePart(bool board)
@@ -159,7 +165,8 @@ namespace BORis
             part.localRotation = Quaternion.identity;
             if (board) FocusBench(1,removing ? 1:0,0);
             reassembling = !removing;
-            WorkshopAudio.Play(removing ? WorkshopSound.FrameCatch : WorkshopSound.PartInstall,.2f);
+            WorkshopAudio.Play(board ? WorkshopSound.BoardOnSupports :
+                removing ? WorkshopSound.LidInTray : WorkshopSound.PartInstall, board ? .24f : .19f,part.position);
         }
 
         void MoveBoard()

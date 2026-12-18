@@ -8,7 +8,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-public sealed class MiraServiceTests
+public sealed partial class MiraServiceTests
 {
     readonly InputTestFixture input = new();
     const string HoldModeKey = "BORis.Input.ToggleHold";
@@ -42,6 +42,8 @@ public sealed class MiraServiceTests
         }, out string reason), Is.True, reason);
         yield return Load();
         Assert.That(session.VisitorRobot.IsMira, Is.True);
+        Assert.That(session.VisitorRobot.GetComponentInChildren<MiraSticker>().transform.parent.name,
+            Is.EqualTo("StickerMount"));
         Assert.That(session.ActiveOrder, Is.Null);
         Assert.That(session.Window.Talk(out reason), Is.True, reason);
         Assert.That(session.Window.TryAcceptCard(out reason), Is.True, reason);
@@ -55,11 +57,9 @@ public sealed class MiraServiceTests
         yield return null;
     }
 
-    [UnityTest]
-    public IEnumerator ToggleModeClickReturnsToBenchAndPressesCornerByHand()
+    IEnumerator EnterBenchWithClick(PlayerController player)
     {
         PlayerPrefs.SetInt(HoldModeKey, 1);
-        var player = Object.FindAnyObjectByType<PlayerController>();
         var interaction = player.GetComponent<InteractionController>();
         var body = player.GetComponent<CharacterController>();
         body.enabled = false;
@@ -75,6 +75,14 @@ public sealed class MiraServiceTests
         yield return new WaitForSeconds(1.4f);
         Assert.That(interaction.IsAtWorkbench, Is.True);
         Assert.That(session.Transport.IsCarrying, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator ToggleModeClickReturnsToBenchAndPressesCornerByHand()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var interaction = player.GetComponent<InteractionController>();
+        yield return EnterBenchWithClick(player);
         mira.RestoreSticker(true);
         var mouse = Mouse.current;
         var point = player.View.WorldToScreenPoint(mira.ShoulderDirt.transform.position);
@@ -151,12 +159,14 @@ public sealed class MiraServiceTests
         Assert.That(mira.ScrewTray.Count, Is.EqualTo(4));
     }
 
-    static void CleanOpenMira(RobotRepair mira)
+    static void CleanOpenMira(RobotRepair mira, bool liftCorner = false)
     {
         var patch = mira.ShoulderDirt;
         var endpoint = patch.transform.TransformPoint(.055f, .055f, 0);
-        Assert.That(patch.CleanStroke(patch.transform.position, endpoint, .035f), Is.Positive);
-        Assert.That(mira.StickerKept, Is.True);
+        var center = patch.transform.position;
+        Assert.That(liftCorner ? patch.CleanStroke(endpoint, center, .035f)
+            : patch.CleanStroke(center, endpoint, .035f), Is.Positive);
+        Assert.That(mira.StickerLifted, Is.EqualTo(liftCorner));
         foreach (var screw in mira.Cover.Screws) mira.Turn(screw, -10000f);
         Assert.That(mira.TryPlace(mira.Cover, false, out string reason), Is.True, reason);
         foreach (var surface in mira.DirtPatches)
@@ -169,9 +179,14 @@ public sealed class MiraServiceTests
     internal static IEnumerator FinishAtBench(RobotRepair mira, Camera view)
     {
         CleanOpenMira(mira);
-        var cover = mira.Cover;
-        Assert.That(cover.StowOnTray(), Is.True);
+        Assert.That(mira.Cover.StowOnTray(), Is.True);
         yield return new WaitForSeconds(.6f);
+        yield return RefitAndInspect(mira, view);
+    }
+
+    static IEnumerator RefitAndInspect(RobotRepair mira, Camera view)
+    {
+        var cover = mira.Cover;
         Vector2 Screen(Vector3 world) => view.WorldToScreenPoint(world);
         yield return PlayInput.Gesture(true, Screen(cover.transform.position));
         var input = Object.FindAnyObjectByType<InteractionController>();
@@ -190,8 +205,69 @@ public sealed class MiraServiceTests
         Assert.That(mira.StickerKept, Is.True);
         yield return PlayInput.Click(Screen(mira.ShoulderDirt.transform.position));
         Assert.That(mira.IsTesting, Is.True, input.Feedback);
+        yield return new WaitForSeconds(.84f);
+        var label = Object.FindObjectsByType<UnityEngine.UI.Text>(FindObjectsInactive.Include);
+        MainMenuFlowTests.SaveFrame(view, Array.Find(label, t => t.name == "Hint"),
+            SettingsMenu.ToggleHoldEnabled ? "click-04-inspection" : "hold-04-inspection", true);
         yield return new WaitUntil(() => !mira.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("Inspection stalled"));
         Assert.That(mira.TestResult, Is.EqualTo(RobotTestResult.Passed));
+    }
+
+    void ReassembleMira()
+    {
+        Assert.That(mira.TryPlace(mira.Cover, true, out string reason), Is.True, reason);
+        foreach (var screw in mira.Cover.Screws)
+        {
+            Assert.That(mira.TryInsertScrew(screw, out reason), Is.True, reason);
+            mira.Turn(screw, 10000f);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator TriangleInspectsWithoutFlatteningCornerAndHistoryKeepsOnePayment()
+    {
+        string id = session.ActiveOrderId;
+        CleanOpenMira(mira, liftCorner: true);
+        ReassembleMira();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        var interaction = player.GetComponent<InteractionController>();
+        yield return PlayInput.Click(player.View.WorldToScreenPoint(bench.TestButton.bounds.center));
+        Assert.That(mira.IsTesting, Is.True, interaction.Feedback);
+        yield return new WaitUntil(() => !mira.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("Inspection stalled"));
+        Assert.That(session.IsRepairComplete && mira.StickerLifted, Is.True);
+        interaction.ExitWorkbench();
+        yield return new WaitForSeconds(.75f);
+        RobotTransportTestFlow.Deliver(session);
+        Assert.That(session.TrySaveNow(out string reason, leaving: true), Is.True, reason);
+
+        yield return Load();
+        Assert.That(session.ActiveOrderId, Is.EqualTo(id));
+        Assert.That(session.Transport.IsAtDelivery && session.IsRepairComplete && mira.StickerLifted, Is.True);
+        Assert.That(session.Balance, Is.Zero);
+        Assert.That(session.Window.TrySend(out reason), Is.True, reason);
+        Assert.That(session.Window.SpeechText, Does.Contain("уголок"));
+        yield return new WaitUntil(() => !session.Window.IsBusy, TimeSpan.FromSeconds(12), () => Assert.Fail("Conveyor stalled"));
+        Assert.That(session.Balance, Is.EqualTo(100));
+        yield return null;
+
+        yield return Load();
+        Assert.That(session.TryDeliverOrder(id, out _), Is.False);
+        Assert.That(session.Balance, Is.EqualTo(100));
+        Assert.That(session.MiraServiced, Is.True);
+        Assert.That(session.MiraStickerKept, Is.False);
+        Assert.That(session.CompletedOrderIds, Is.EqualTo(new[] { "A-001" }));
+        Assert.That(session.CompletedOrders, Is.EqualTo(1));
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("B-001"));
+        PlayInput.Set(Keyboard.current.tabKey, true);
+        yield return null;
+        PlayInput.Set(Keyboard.current.tabKey, false);
+        yield return null;
+        var journal = Object.FindAnyObjectByType<RepairChecklistView>();
+        Assert.That(journal, Is.Not.Null);
+        journal.transform.Find("JournalTab2").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+        var history = journal.transform.Find("JournalObservations").GetComponent<UnityEngine.UI.Text>();
+        Assert.That(history.text, Does.Contain("уголок"));
     }
 
     [UnityTest]
@@ -199,21 +275,20 @@ public sealed class MiraServiceTests
     {
         CleanOpenMira(mira);
         var patch = mira.ShoulderDirt;
-        Assert.That(mira.TryPlace(mira.Cover, true, out string reason), Is.True, reason);
-        foreach (var screw in mira.Cover.Screws)
-        {
-            Assert.That(mira.TryInsertScrew(screw, out reason), Is.True, reason);
-            mira.Turn(screw, 10000f);
-        }
-        Assert.That(session.CanDeliverOrder(out reason), Is.False);
+        ReassembleMira();
+        Assert.That(session.CanDeliverOrder(out string reason), Is.False);
         Assert.That(reason, Does.Contain("плечо"));
-        Quaternion rest = patch.transform.rotation;
+        var bearing = mira.InspectionPivot.Find("Mira/ShoulderL");
+        Assert.That(bearing, Is.Not.Null);
+        Quaternion rest = bearing.rotation;
+        var boat = patch.transform.position;
         Assert.That(mira.RunTest(out reason), Is.True, reason);
-        yield return new WaitUntil(() => Quaternion.Angle(patch.transform.rotation, rest) >= 10,
+        yield return new WaitUntil(() => Quaternion.Angle(bearing.rotation, rest) >= 10,
             TimeSpan.FromSeconds(4), () => Assert.Fail("Shoulder never turned"));
-        Assert.That(Quaternion.Angle(patch.transform.rotation, rest), Is.InRange(10f, 21f));
+        Assert.That(Quaternion.Angle(bearing.rotation, rest), Is.InRange(10f, 21f));
+        Assert.That(Vector3.Distance(boat, patch.transform.position), Is.LessThan(.0001f));
         mira.CancelTest();
-        Assert.That(Quaternion.Angle(patch.transform.rotation, rest), Is.LessThan(.1f));
+        Assert.That(Quaternion.Angle(bearing.rotation, rest), Is.LessThan(.1f));
         Assert.That(session.IsRepairComplete, Is.False);
         Assert.That(mira.RunTest(out reason), Is.True, reason);
         yield return new WaitUntil(() => !mira.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("Inspection stalled"));

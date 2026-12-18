@@ -542,6 +542,14 @@ namespace BORis
                     : level == 2 ? "Куда поведёшь щётку, чтобы не задеть край?"
                     : "Сметайте пыль от центра наклейки к краям.";
                 if (robot.TestResult == RobotTestResult.Passed) return "Мира довольна. Можно нести её к окну.";
+                var filter = System.Array.Find(robot.DirtPatches, p => p.RequiresOpenCover && !p.IsClean);
+                if (filter != null)
+                {
+                    if (level == 1) return "Мира говорила, что песок попал под крышку.";
+                    if (level == 2) return "Посмотри, где воздух проходит сквозь панель.";
+                    return robot.Cover.IsInstalled ? "Выкрутите четыре винта и снимите крышку. На обороте есть фильтр."
+                        : "Очистите щёткой складки фильтра на обороте снятой крышки.";
+                }
                 if (robot.CheckCleaning(out _)) return level == 1 ? "Чисто. Как там её кораблик?"
                     : level == 2 ? "Проверим, как держится наклейка на собранном плече?"
                     : "Соберите корпус и рукой нажмите на кораблик или треугольник.";

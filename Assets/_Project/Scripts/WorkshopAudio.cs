@@ -11,7 +11,8 @@ namespace BORis
         StandStart, StandPassed, StandFailed, Hint, BorisServo,
         BorisLift, StepBench, StepRamp, StepFloor, WeldLoop, WeldDone, OpenSign,
         StepBenchAlt, StepRampAlt, StepFloorAlt,
-        LeverPress, HingeMotion, FrameCatch, TabletBuzz, PaperLift, LiftBrake, StickerPress
+        LeverPress, HingeMotion, FrameCatch, TabletBuzz, PaperLift, LiftBrake, StickerPress,
+        ScrewInTray, BoardOnSupports, ModuleOnMat, LidInTray, LatchSnap
     }
 
     public static class WorkshopAudio

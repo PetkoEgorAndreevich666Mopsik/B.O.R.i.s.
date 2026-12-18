@@ -177,7 +177,7 @@ namespace BORis
                 : order.RequiresSolderingStation ? "Паяльная станция и отвёртка" : "Стенд и отвёртка";
             description.text = order.Symptom + "\n\n" + order.PersonalRemark + "\n\n<b>" + equipment + "</b>\n"
                 + order.RequirementsFor(session.SupportsSpareDrive);
-            Preview(order.RobotPrefab.transform);
+            Preview(order.PrefabFor(session.SupportsSpareDrive).transform);
             if (active)
                 status.text = session.WaitingOrder != null ? $"В очереди   /   {session.WaitingOrder.ClientName}. Вызов после выдачи."
                     : "Заказ принят. Следующий вызов доступен после выдачи.";
@@ -208,7 +208,7 @@ namespace BORis
         Transform FindMira()
         {
             foreach (var order in session.Orders)
-                if (order != null && order.OrderId == "A-001") return order.RobotPrefab.transform;
+                if (order != null && order.OrderId == "A-001") return order.PrefabFor(session.SupportsSpareDrive).transform;
             return null;
         }
 

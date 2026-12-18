@@ -152,7 +152,7 @@ namespace BORis
                 if ((completed & (1 << i)) != 0) DirtPatches[i].RestoreClean();
             if (!coverParked) return;
             foreach (ScrewFastener screw in cover.Screws)
-                if (screw.Turn(-float.MaxValue) != 0f && screw.IsRemoved) ScrewTray.Collect(screw);
+                if (screw.Turn(-float.MaxValue) != 0f && screw.IsRemoved) ScrewTray.Collect(screw, playSound: false);
             cover.Place(false, false);
             cover.ParkOnTray();
         }
@@ -385,6 +385,11 @@ namespace BORis
         public void ShowServiceGesture(float progress)
         {
             if (shoulder == null || IsTesting) return;
+            if (IsMira)
+            {
+                PoseMiraArm(progress, true);
+                return;
+            }
             float gesture = Mathf.Sin(Mathf.Clamp01(progress) * Mathf.PI);
             float angle = IsFunctional ? 55f * gesture
                 : solderJoint == null || solderJoint.IsRepaired ? 7f * Mathf.Sin(progress * 45f) * gesture : 0f;
@@ -437,7 +442,7 @@ namespace BORis
             if (IsIntroduction || LastArmObservation == ArmObservation.FullMovement)
                 LastArmObservation = ArmObservation.NotTested;
             if (shoulder != null) shoulder.localRotation = restingShoulder;
-            if (IsMira && serviceHead != null) serviceHead.localRotation = restingHead;
+            if (IsMira) ResetServicePose();
         }
 
         public void CancelTest()

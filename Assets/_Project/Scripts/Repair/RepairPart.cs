@@ -26,6 +26,8 @@ namespace BORis
         float nextImpact;
 
         public RepairPartKind Kind => kind;
+        bool OnMira => GetComponentInParent<RobotRepair>()?.IsMira == true;
+        WorkshopSound Landing => kind == RepairPartKind.Cover ? WorkshopSound.LidInTray : WorkshopSound.ModuleOnMat;
         public string DisplayName => displayName;
         public bool Faulty => faulty;
         public bool IsInstalled => installed;
@@ -228,6 +230,7 @@ namespace BORis
             transform.position += Vector3.up * (tableSurface.bounds.max.y + .006f - bounds.min.y);
             SynchronizePhysicsPose();
             Physics.SyncTransforms();
+            if (OnMira) WorkshopAudio.Play(Landing, .12f, transform.position);
         }
 
         internal void ParkOnTray()
@@ -274,6 +277,12 @@ namespace BORis
             SynchronizePhysicsPose();
             SetSupported(keepSupported);
             IsStowing = false;
+            if (OnMira)
+            {
+                // A loose part will make its own contact during the final short fall.
+                if (keepSupported) WorkshopAudio.Play(Landing, .12f, transform.position);
+                yield break;
+            }
             AudioClip sound = releaseSound;
             if (sound == null) sound = GetComponentInParent<RobotRepair>()?.Cover?.releaseSound;
             if (sound != null) audioSource.PlayOneShot(sound, .4f);
@@ -291,6 +300,14 @@ namespace BORis
         {
             float speed = collision.relativeVelocity.magnitude;
             if (installed || IsSupported || speed < .3f || Time.unscaledTime < nextImpact) return;
+            if (OnMira)
+            {
+                bool inTray = trayAnchor != null && collision.collider.transform.IsChildOf(trayAnchor);
+                WorkshopAudio.Play(Landing,
+                    Mathf.Clamp(speed * (inTray ? .25f : .14f), .08f, .35f), transform.position);
+                nextImpact = Time.unscaledTime + .15f;
+                return;
+            }
             AudioClip sound = releaseSound;
             var owner = GetComponentInParent<RobotRepair>();
             if (sound == null && owner != null && owner.Cover != null) sound = owner.Cover.releaseSound;
@@ -324,7 +341,7 @@ namespace BORis
             }
         }
 
-        internal void RefreshRelease()
+        internal void RefreshRelease(bool playSound = true)
         {
             if (kind != RepairPartKind.Cover || !installed) return;
             bool released = screws.Length > 0;
@@ -332,7 +349,7 @@ namespace BORis
             if (released == IsReleased) return;
             IsReleased = released;
             RestorePose();
-            if (released && releaseSound != null)
+            if (released && playSound && releaseSound != null)
             {
                 var audio = GetComponent<AudioSource>();
                 if (audio != null) audio.PlayOneShot(releaseSound, .7f);

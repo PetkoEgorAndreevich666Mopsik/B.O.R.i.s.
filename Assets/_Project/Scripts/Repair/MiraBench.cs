@@ -298,7 +298,7 @@ namespace BORis
                 yield return null;
             }
             Set(bolts[i], InTray(i));
-            WorkshopAudio.Play(WorkshopSound.FrameCatch, .14f);
+            WorkshopAudio.Play(WorkshopSound.ScrewInTray, .095f, bolts[i].position);
             if (State.BoltCount == 0) Say("Крышка свободна. Возьмитесь за выемку");
         }
 
@@ -312,7 +312,8 @@ namespace BORis
             }
             rig.SetLid(State.Open ? 1 : 0);
             current.closing = !State.Open;
-            WorkshopAudio.Play(WorkshopSound.PartInstall);
+            WorkshopAudio.Play(State.Open ? WorkshopSound.LidInTray : WorkshopSound.PartInstall,
+                State.Open ? .25f : .3f, rig.Node("Cover").position);
             Say(State.Open ? "Белые вилки снимаются по одной" : "Верните четыре винта в отмеченные отверстия");
         }
 
@@ -413,7 +414,7 @@ namespace BORis
                 yield return null;
             }
             Set(block, slots[to]);
-            WorkshopAudio.Play(to < 2 ? WorkshopSound.PartInstall : WorkshopSound.FrameCatch, .24f);
+            WorkshopAudio.Play(to < 2 ? WorkshopSound.PartInstall : WorkshopSound.ModuleOnMat, .24f, block.position);
             if (to >= 2 && from != to) Say("Наведите на блок и нажмите E для осмотра", 2.4f);
         }
 

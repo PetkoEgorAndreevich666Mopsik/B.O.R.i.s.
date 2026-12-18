@@ -12,6 +12,7 @@ namespace BORis
         [SerializeField, TextArea] string farewell;
         [SerializeField, Min(0)] int reward;
         [SerializeField] RobotRepair robotPrefab;
+        [SerializeField] RobotRepair coastalRobot;
         [SerializeField] GameObject serviceModel;
         public GameObject ServiceModel => serviceModel;
         [SerializeField] bool requiresCleaning;
@@ -25,6 +26,7 @@ namespace BORis
         public string Farewell => farewell;
         public int Reward => reward;
         public RobotRepair RobotPrefab => robotPrefab;
+        public RobotRepair PrefabFor(bool coastal) => coastal && coastalRobot ? coastalRobot : robotPrefab;
         public bool RequiresCleaning => requiresCleaning;
         public bool RequiresSolderingStation => requiresSolderingStation;
         public bool IndependentDiagnosis => independentDiagnosis;

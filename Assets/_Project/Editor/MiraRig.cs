@@ -270,7 +270,7 @@ internal sealed class MiraRig : BORis.IMiraBenchRig
     }
 
     // Each plug has its own deformable tube. The far ring stays at the frame grommet.
-    sealed class Cable : IDisposable
+    internal sealed class Cable : IDisposable
     {
         readonly Mesh mesh;
         const int Last = 13;

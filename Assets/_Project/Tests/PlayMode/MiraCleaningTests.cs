@@ -1,0 +1,168 @@
+using System.Collections;
+using System.Linq;
+using BORis;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+public sealed partial class MiraServiceTests
+{
+    [UnityTest]
+    public IEnumerator CleanMiraWithBrushFromWorkbenchHolding() => CleanMiraWithBrush(false);
+
+    [UnityTest]
+    public IEnumerator CleanMiraWithBrushFromWorkbenchTwoClicks() => CleanMiraWithBrush(true);
+
+    IEnumerator CleanMiraWithBrush(bool toggle)
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        PlayerPrefs.SetInt(HoldModeKey, toggle ? 1 : 0);
+        var view = player.View;
+        var interaction = player.GetComponent<InteractionController>();
+        Assert.That(Object.FindObjectsByType<AudioListener>().Count(l => l.isActiveAndEnabled), Is.EqualTo(1));
+        var hint = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        void Capture(string step) => MainMenuFlowTests.SaveFrame(view, hint,
+            (toggle ? "click-" : "hold-") + step, true);
+        Vector2 Screen(Vector3 world)
+        {
+            Vector3 point = view.WorldToScreenPoint(world);
+            Assert.That(point.z > 0 && view.pixelRect.Contains(point), Is.True, $"Off screen: {world} -> {point}");
+            return point;
+        }
+
+        IEnumerator Sweep(DirtPatch patch)
+        {
+            var surface = patch.transform;
+            yield return PlayInput.Gesture(true, Screen(surface.position));
+            Assert.That(interaction.Brush.Target, Is.SameAs(patch),
+                $"{patch.name} blocked by {interaction.PointedObject}: {interaction.Feedback}");
+            // End the final pass at the free corner. Moving back across it would lift the paper.
+            bool sticker = patch == mira.ShoulderDirt;
+            float extent = sticker ? .048f : .42f;
+            int steps = sticker ? 2 : 6;
+            for (int row = 0; row <= steps && !patch.IsClean; row++)
+            for (int col = 0; col <= steps; col++)
+            {
+                float x = Mathf.Lerp(-extent, extent, (float)col / steps);
+                float y = Mathf.Lerp(-extent, extent, (float)row / steps);
+                PlayInput.Move(Mouse.current, Screen(surface.TransformPoint(row % 2 == 0 ? x : -x, y, 0)));
+                yield return null;
+                if (row == 0 && col == steps / 2) Capture(patch.name);
+            }
+            yield return PlayInput.Gesture(false);
+            Assert.That(patch.IsClean, Is.True, $"{patch.name}: {patch.Cleanliness:P0}");
+            Assert.That(interaction.Brush.IsActive, Is.False);
+        }
+
+        var cover = mira.Cover;
+        var zones = mira.DirtPatches;
+        // Existing saves encode these four surfaces as bits, in this order.
+        Assert.That(zones.Select(p => p.name), Is.EqualTo(new[] { "OuterDirt", "InnerDirt", "FrameDirt", "ShoulderSticker" }));
+        Assert.That(mira.CanClean(zones[1], out _), Is.False);
+        // Voices persist across scenes, so only count contacts from this run.
+        Object.Destroy(GameObject.Find("Workshop audio/ScrewInTray"));
+        Object.Destroy(GameObject.Find("Workshop audio/LidInTray"));
+        Capture("01-arrival");
+        interaction.ToggleBrush();
+        yield return Sweep(zones[0]);
+        yield return Sweep(zones[2]);
+        yield return Sweep(zones[3]);
+        interaction.ToggleBrush();
+        Assert.That(mira.StickerKept, Is.True);
+        Assert.That(zones[1].Cleanliness, Is.Zero);
+        Assert.That(cover.Screws, Has.Length.EqualTo(4));
+        foreach (var screw in cover.Screws)
+        {
+            yield return PlayInput.Gesture(true, Screen(screw.transform.position));
+            yield return new WaitForSeconds(1.2f);
+            if (!toggle) yield return PlayInput.Gesture(false);
+            Assert.That(screw.IsRemoved, Is.True, $"{screw.name}: {interaction.Feedback}");
+        }
+        Assert.That(mira.ScrewTray.Count, Is.EqualTo(4));
+        yield return PlayInput.Click(Screen(zones[0].transform.position));
+        yield return new WaitForSeconds(.8f);
+        Assert.That(cover.IsInstalled, Is.False, interaction.Feedback);
+        Capture("02-filter");
+        interaction.ToggleBrush();
+        yield return Sweep(zones[1]);
+        interaction.ToggleBrush();
+        Assert.That(mira.CheckCleaning(out string reason), Is.True, reason);
+        Assert.That(mira.Connector.IsConnected && mira.InstalledDrive != null, Is.True);
+        Capture("03-clean");
+        Assert.That(GameObject.Find("Workshop audio/ScrewInTray"), Is.Not.Null);
+        Assert.That(GameObject.Find("Workshop audio/LidInTray"), Is.Not.Null);
+        yield return RefitAndInspect(mira, view);
+        Assert.That(mira.ScrewTray.Count, Is.Zero);
+        Assert.That(session.IsRepairComplete, Is.True);
+        Capture("05-ready");
+    }
+
+    [UnityTest]
+    public IEnumerator MiraReturnsToWindowWithHerOwnArmAndOneBoat()
+    {
+        CleanOpenMira(mira);
+        ReassembleMira();
+        Assert.That(mira.RunTest(out var reason), Is.True, reason);
+        yield return new WaitUntil(() => !mira.IsTesting, System.TimeSpan.FromSeconds(5), () => Assert.Fail("Inspection stalled"));
+        RobotTransportTestFlow.Deliver(session);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var body = player.GetComponent<CharacterController>();
+        var window = session.Window;
+        var from = window.SendButton.bounds.center + window.transform.forward * 1.65f;
+        body.enabled = false;
+        player.transform.position = new Vector3(from.x, .05f, from.z);
+        body.enabled = true;
+        MainMenuFlowTests.LookAt(player, mira.InspectionPivot.position);
+        var hint = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        yield return null;
+        Assert.That(mira.GetComponentsInChildren<MiraSticker>(), Has.Length.EqualTo(1));
+        var arm = mira.InspectionPivot.Find("Mira/ShoulderL");
+        var rest = arm.localRotation;
+        MainMenuFlowTests.SaveFrame(player.View, hint, "window", true);
+        Assert.That(window.TrySend(out reason), Is.True, reason);
+        yield return new WaitForSeconds(.68f);
+        Assert.That(Quaternion.Angle(arm.localRotation, rest), Is.InRange(20f, 33f));
+        MainMenuFlowTests.SaveFrame(player.View, hint, "farewell", true);
+        yield return new WaitUntil(() => !window.IsBusy, System.TimeSpan.FromSeconds(12), () => Assert.Fail("Conveyor stalled"));
+        Assert.That(session.Balance, Is.EqualTo(100));
+    }
+
+    [UnityTest]
+    public IEnumerator PreviousVisitKeepsFilterProgressAndParkedCable()
+    {
+        // v2 from the original maintenance body. Only the inside and shoulder were clean.
+        string id = session.ActiveOrderId;
+        // Shut down this session's autosaves before staging a file from another run.
+        Assert.That(session.TrySaveNow(out var closing, leaving: true), Is.True, closing);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", activeOrder = "A-001", activeReward = 100, activeInstance = id,
+            customer = new CustomerRepair
+            {
+                location = CustomerLocation.Workbench, cleanZones = 10, coverParked = true,
+                stickerLifted = true, assembly = new IntroductionRepair { disconnected = true }
+            }
+        }, out var reason), Is.True, reason);
+        yield return Load();
+        Assert.That(session.ActiveOrderId, Is.EqualTo(id));
+        Assert.That(store.TryLoad(out var actual, out reason), Is.True, reason);
+        Assert.That(actual.customer.cleanZones, Is.EqualTo(10), "Loaded the wrong checkpoint");
+        Assert.That(mira.DirtPatches.Select(p => p.IsClean), Is.EqualTo(new[] { false, true, false, true }));
+        Assert.That(mira.StickerLifted && !mira.Connector.IsConnected && !mira.Cover.IsInstalled, Is.True);
+        Assert.That(mira.ScrewTray.Count, Is.EqualTo(4));
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        var view = player.View;
+        var lead = mira.InspectionPivot.Find("Mira/LeadL").GetComponent<MeshFilter>();
+        Assert.That(lead.sharedMesh.name, Is.EqualTo("MiraParkedLead"));
+        var hint = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        MainMenuFlowTests.SaveFrame(view, hint, "v2-parked", true);
+        yield return PlayInput.Click(view.WorldToScreenPoint(mira.Connector.transform.Find("PlugL").position));
+        Assert.That(mira.Connector.IsConnected, Is.True);
+        Assert.That(lead.sharedMesh.name, Is.Not.EqualTo("MiraParkedLead"));
+        Assert.That(mira.CanPlace(mira.Cover, true, out reason), Is.True, reason);
+    }
+}

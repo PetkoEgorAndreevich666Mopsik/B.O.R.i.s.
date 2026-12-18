@@ -11,6 +11,9 @@ namespace BORis
         const int Side = Segments + 1;
         readonly Vector3[] points = new Vector3[Side * Side];
         Mesh sheet;
+        Mesh backing;
+        Material adhesive;
+        MeshRenderer crease;
         Material paper;
         Texture2D ink;
         float bend;
@@ -43,6 +46,17 @@ namespace BORis
             paper.SetTexture("_BaseMap", ink);
             paper.SetFloat("_Smoothness", .33f);
             gameObject.AddComponent<MeshRenderer>().sharedMaterial = paper;
+            // The fit model has a painted boat on its badge. Mask the old print
+            // where the paper lifts, leaving a shaded patch of the mounting pad.
+            backing = Instantiate(sheet);
+            var under = new GameObject("Under the fold");
+            under.transform.SetParent(transform, false);
+            under.transform.localPosition = Vector3.forward * .0006f;
+            under.AddComponent<MeshFilter>().sharedMesh = backing;
+            adhesive = new Material(paper.shader) { color = new Color(.24f, .19f, .115f) };
+            crease = under.AddComponent<MeshRenderer>();
+            crease.sharedMaterial = adhesive;
+            crease.enabled = false;
             gameObject.AddComponent<BoxCollider>().size = new Vector3(TouchArea, TouchArea, .004f);
         }
 
@@ -80,6 +94,7 @@ namespace BORis
 
         void Fold()
         {
+            if (crease) crease.enabled = bend > .001f;
             for (int y = 0; y < Side; ++y)
                 for (int x = 0; x < Side; ++x)
                 {
@@ -125,6 +140,8 @@ namespace BORis
         void OnDestroy()
         {
             if (paper != null) Destroy(paper);
+            if (backing != null) Destroy(backing);
+            if (adhesive != null) Destroy(adhesive);
             if (ink != null) Destroy(ink);
             if (sheet != null) Destroy(sheet);
         }

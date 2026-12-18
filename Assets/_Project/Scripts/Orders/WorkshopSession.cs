@@ -238,7 +238,7 @@ namespace BORis
             else if (UsesIntroductionProfile && (introductionOrder == null || !introductionOrder.IsValid || introductionKit == null))
                 reason = "Не удалось найти Бориса и комплект у верстака. Проверьте настройки мастерской.";
             else if (workbench == null || !workbench.isActiveAndEnabled || !workbench.ClearRobot()
-                || restoredOrder != null && workbench.LoadRobot(restoredOrder.RobotPrefab) == null)
+                || restoredOrder != null && workbench.LoadRobot(restoredOrder.PrefabFor(standaloneIntroduction)) == null)
                 reason = "Не удалось восстановить верстак. Повторите загрузку у окна.";
             else
             {
@@ -528,7 +528,7 @@ namespace BORis
             else if (workbench.HasRobot) reason = "Освободите верстак перед прибытием посетителя";
             if (reason.Length > 0) return false;
             if (visitorOrder == offered && visitorRobot != null && workbench.Robot == visitorRobot) return true;
-            visitorRobot = workbench.LoadRobot(offered.RobotPrefab);
+            visitorRobot = workbench.LoadRobot(offered.PrefabFor(standaloneIntroduction));
             visitorOrder = visitorRobot != null ? offered : null;
             if (visitorRobot == null) { reason = "Не удалось подготовить посетителя"; return false; }
             if (IsIntroductionPending) workbench.PrepareIntroduction(introductionKit.transform);
@@ -551,7 +551,7 @@ namespace BORis
             else if (IsIntroductionPending && (!prepared || serviceWindow == null || !serviceWindow.HasHeardRequest))
                 reason = "Прочтите карточку Бориса у окна";
             else if (offeredOrder.RequiresSolderingStation && !CanOfferSolderingOrders) reason = "Пайка пока недоступна";
-            else if (!prepared && workbench.LoadRobot(offeredOrder.RobotPrefab) == null)
+            else if (!prepared && workbench.LoadRobot(offeredOrder.PrefabFor(standaloneIntroduction)) == null)
                 reason = "Освободите верстак перед приёмом заказа";
             if (reason.Length > 0) return false;
             var snapshot = Snapshot();

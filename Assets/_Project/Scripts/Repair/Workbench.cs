@@ -232,6 +232,9 @@ namespace BORis
             // Later changes to the assembly must not steer the camera during a stroke.
             if (robot.IsIntroduction && hasRobotDisplayPosition)
                 overviewRotation = Quaternion.LookRotation(robotDisplayPosition - overviewPosition, transform.up);
+            // Leave headroom for Mira's glance without moving the camera during a stroke.
+            if (robot.IsMira && hasRobotDisplayPosition)
+                overviewRotation *= Quaternion.Euler(-2.5f, 0, 0);
             return true;
         }
 

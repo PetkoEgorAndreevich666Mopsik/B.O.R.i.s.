@@ -61,7 +61,7 @@ namespace BORis
             if (cover.IsInstalled)
             {
                 RestoreScrews(cover, 0, state);
-                cover.RefreshRelease();
+                cover.RefreshRelease(playSound: false);
             }
             foreach (var part in drives)
             {
@@ -80,7 +80,8 @@ namespace BORis
                     foreach (var screw in part.Screws)
                     {
                         screw.Turn(-float.MaxValue);
-                        if (part.WasInitiallyInstalled && state.drive == IntroductionDrive.Empty) ScrewTray.Collect(screw);
+                        if (part.WasInitiallyInstalled && state.drive == IntroductionDrive.Empty)
+                            ScrewTray.Collect(screw, playSound: false);
                     }
                     part.ParkOnTray();
                 }
@@ -124,7 +125,7 @@ namespace BORis
                 if ((state.removed & bit) != 0)
                 {
                     screw.Turn(-float.MaxValue);
-                    ScrewTray.Collect(screw);
+                    ScrewTray.Collect(screw, playSound: false);
                 }
                 // Incomplete turns resume at the inserted, unsecured position.
                 else if ((state.inserted & bit) != 0) screw.Insert();

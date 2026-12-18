@@ -5,7 +5,10 @@ namespace BORis
 {
     public sealed partial class RobotRepair
     {
+        [SerializeField] Transform stickerMount;
         MiraSticker sticker;
+        Transform miraElbow, miraWrist;
+        Quaternion elbowRest, wristRest;
         public bool IsMira => sticker != null;
         public bool StickerLifted => IsMira && sticker.Lifted;
         public bool StickerKept => IsMira && !StickerLifted;
@@ -15,14 +18,21 @@ namespace BORis
             ? "И кораблик на месте! Его мне девочка с парома подарила. Спасибо, что сберегли."
             : "Песок больше не хрустит. Ой, уголок отошёл… Дома подклею. Спасибо!";
 
-        // The older practice bench shares the maintenance prefab, but not this commission.
+        // The optional joints follow the bearing, with a little delay at the wrist.
         public void PrepareMira()
         {
             if (IsMira) return;
             var label = new GameObject("ShoulderSticker");
             label.SetActive(false);
-            label.transform.SetParent(shoulder, false);
-            label.transform.localPosition = new Vector3(.016f, 0, -.164f);
+            label.transform.SetParent(stickerMount ? stickerMount : shoulder, false);
+            label.transform.localPosition = stickerMount ? Vector3.zero : new Vector3(.016f, 0, -.164f);
+            miraElbow = shoulder.Find("UpperL/LowerL");
+            if (miraElbow)
+            {
+                miraWrist = miraElbow.Find("HandL");
+                elbowRest = miraElbow.localRotation;
+                wristRest = miraWrist.localRotation;
+            }
             sticker = label.AddComponent<MiraSticker>();
             sticker.Build();
             ShoulderDirt = label.AddComponent<DirtPatch>();
@@ -56,24 +66,38 @@ namespace BORis
             return "Плечо чистое · наклейка держится";
         }
 
+        static float Lift(float t, float start, float raised, float lower, float end) =>
+            Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, raised, t))
+            - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(lower, end, t));
+
+        void PoseMiraArm(float t, bool atWindow)
+        {
+            float turn = Lift(t, .09f, .45f, .63f, .90f);
+            shoulder.localRotation = restingShoulder * Quaternion.AngleAxis(turn * (atWindow ? 32 : 19), Vector3.right);
+            if (!miraElbow) return;
+            float bend = Lift(t, .16f, .51f, .68f, .95f);
+            float curl = Lift(t, .21f, .57f, .72f, 1);
+            miraElbow.localRotation = elbowRest * Quaternion.Euler(bend * (atWindow ? 22 : 11), 0, -bend * 4);
+            miraWrist.localRotation = wristRest * Quaternion.Euler(-curl * 12, curl * -9, 0);
+        }
+
         IEnumerator InspectShoulder()
         {
             WorkshopAudio.Play(WorkshopSound.BorisServo, .14f, shoulder.position);
             for (float elapsed = 0; elapsed < testDuration; elapsed += Time.deltaTime)
             {
                 float t = elapsed / testDuration;
-                float turn = Mathf.SmoothStep(0, 1, (t - .09f) / .36f)
-                    - Mathf.SmoothStep(0, 1, (t - .66f) / .29f);
-                shoulder.localRotation = restingShoulder * Quaternion.AngleAxis(turn * -19f, Vector3.forward);
+                PoseMiraArm(t, false);
                 if (serviceHead != null)
                 {
-                    float look = Mathf.SmoothStep(0, 1, t / .3f) - Mathf.SmoothStep(0, 1, (t - .76f) / .24f);
-                    serviceHead.localRotation = Quaternion.Euler(-16 * look, -23 * look, -6 * look) * restingHead;
+                    float look = Lift(t, 0, .3f, .67f, .96f);
+                    float nod = Lift(t, .65f, .77f, .8f, 1);
+                    serviceHead.localRotation = Quaternion.Euler(-18 * look - 5 * nod, -23 * look, -6 * look) * restingHead;
                 }
                 yield return null;
             }
             if (serviceHead != null) serviceHead.localRotation = restingHead;
-            shoulder.localRotation = restingShoulder;
+            PoseMiraArm(0, false);
             TestResult = RobotTestResult.Passed;
             testRoutine = null;
         }

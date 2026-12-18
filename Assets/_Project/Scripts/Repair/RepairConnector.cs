@@ -7,6 +7,9 @@ namespace BORis
         [SerializeField] Transform plug;
         [SerializeField] Vector3 disconnectOffset = new(.12f, 0f, 0f);
         [SerializeField] bool connected = true;
+        [SerializeField] MeshFilter lead;
+        [SerializeField] Mesh parkedLead;
+        Mesh connectedLead;
         Vector3 connectedPosition;
 
         public bool IsConnected => connected;
@@ -14,6 +17,7 @@ namespace BORis
         void Awake()
         {
             connectedPosition = plug.localPosition;
+            if (lead) connectedLead = lead.sharedMesh;
             UpdatePose();
         }
 
@@ -23,6 +27,10 @@ namespace BORis
             UpdatePose();
         }
 
-        void UpdatePose() => plug.localPosition = connectedPosition + (connected ? Vector3.zero : disconnectOffset);
+        void UpdatePose()
+        {
+            plug.localPosition = connectedPosition + (connected ? Vector3.zero : disconnectOffset);
+            if (lead && parkedLead) lead.sharedMesh = connected ? connectedLead : parkedLead;
+        }
     }
 }

@@ -1167,6 +1167,9 @@ namespace BORis
             Vector3 point = hit.point;
             CancelPart();
             if (onTable) part.PlaceOnTable(point);
+            else if (robot != null && robot.IsMira && hit.collider != null
+                && hit.collider.GetComponentInParent<RobotRepair>() == robot
+                && !robot.CanPlace(part, true, out string blocked)) Say(blocked);
         }
 
         void CancelPart()

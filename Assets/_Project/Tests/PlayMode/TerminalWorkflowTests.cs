@@ -87,7 +87,14 @@ public sealed class TerminalWorkflowTests
         yield return OpenTerminal(new WorkshopProgress { version = 2, nextOrder = "A-001", hasSolderingStation = true });
         Assert.That(Read("Terminal title"), Does.Contain("Мира").And.Contain("100"));
         Assert.That(Read("EquipmentDescription"), Does.Contain("наклейку"));
+        var hull = session.OfferedOrder.PrefabFor(true).InspectionPivot.Find("Mira/Hull").GetComponent<MeshFilter>().sharedMesh;
+        bool ShowsMira() => System.Array.Exists(GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>(),
+            part => part.sharedMesh == hull);
+        Assert.That(ShowsMira(), Is.True);
+        MainMenuFlowTests.SaveFrame(Object.FindAnyObjectByType<PlayerController>().View,
+            GameObject.Find("Terminal title").GetComponent<Text>(), "reception-mira", true);
         yield return Click("MailTab");
+        Assert.That(ShowsMira(), Is.True);
         Assert.That(Read("EquipmentDescription"), Does.Contain("Борису привет"));
         Assert.That(session.Arrival.Progress.messageRead, Is.True);
         var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);

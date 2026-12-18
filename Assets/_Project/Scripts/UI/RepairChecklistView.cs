@@ -56,6 +56,8 @@ namespace BORis
             if (!clean)
             {
                 bool outside = System.Array.Exists(unit.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean);
+                if (unit.IsMira && !outside)
+                    return unit.Cover.IsInstalled ? "Пыль осталась под крышкой" : "На фильтре осталась пыль";
                 return outside ? "На корпусе пыль" : unit.Cover.IsInstalled ? "Снаружи чисто"
                     : "Внутри корпуса пыль";
             }
