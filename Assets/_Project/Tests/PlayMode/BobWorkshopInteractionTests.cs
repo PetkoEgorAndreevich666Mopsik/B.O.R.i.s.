@@ -158,6 +158,12 @@ public sealed class BobWorkshopInteractionTests
         float fov = player.View.fieldOfView;
         float near = player.View.nearClipPlane;
         yield return Enter();
+        yield return Press(Key.F1);
+        yield return Press(Key.Tab);
+        Assert.That(player.GetComponent<RepairHUD>().IsJournalOpen, Is.True);
+        yield return Press(Key.Escape);
+        Assert.That(player.GetComponent<RepairHUD>().IsJournalOpen, Is.False);
+        Assert.That(interaction.IsAtWorkbench, Is.True);
         yield return Press(Key.Digit2);
         yield return Press(Key.Space);
         Assert.That(state.Finished, Is.False);

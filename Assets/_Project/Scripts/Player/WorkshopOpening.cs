@@ -51,6 +51,7 @@ namespace BORis
         [SerializeField] Collider curtainControl;
         public float CurtainProgress => curtainProgress;
         public bool MainLightOn => mainLight.IsOn;
+        internal Collider MainSwitch => mainLight.control;
         internal Light BenchLamp => benchLight.lights[0];
         internal Collider BenchSwitch => benchLight.control;
         Transform benchRocker;

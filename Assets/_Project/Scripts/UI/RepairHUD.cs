@@ -172,9 +172,13 @@ namespace BORis
             UpdateDiagnosis(interaction.Session, robot);
             if (checklist != null)
             {
-                if (speaking || robot == null) checklist.Hide();
+                if (speaking || robot == null || showDiagnosis) checklist.Hide();
                 else if (IsJournalOpen) checklist.Read(interaction.Session, CurrentGoal, robot);
-                else checklist.Hide();
+                else
+                {
+                    if (checklist.IsOpen) checklist.Hide();
+                    ShowBenchGuide(interaction, robot, clean, cleanliness);
+                }
             }
             bool guide = showHelp && !speaking && !showDiagnosis && !IsJournalOpen && !interaction.IsViewMoving;
             Transform nextTarget = guide ? NextHintTarget(interaction) : null;
@@ -194,7 +198,7 @@ namespace BORis
             }
             if (cleaningProgress != null)
             {
-                cleaningProgress.transform.parent.gameObject.SetActive(cleaning);
+                cleaningProgress.transform.parent.gameObject.SetActive(cleaning && checklist == null);
                 cleaningProgress.fillAmount = Mathf.MoveTowards(cleaningProgress.fillAmount, cleanliness, Time.deltaTime * 1.2f);
                 cleaningProgress.rectTransform.anchorMax = new Vector2(cleaningProgress.fillAmount, 1f);
             }
@@ -374,11 +378,119 @@ namespace BORis
             if (cameraHints != null)
             {
                 cameraHints.gameObject.SetActive(ShowControlHints && robot != null && !IsJournalOpen && !showDiagnosis && !working && !speaking
-                    && Time.time < cameraHintUntil);
+                    && (Time.time < cameraHintUntil || showHelp));
                 cameraHints.text = interaction.HeldPart != null
                     ? "ПКМ — вращать деталь · Колесо — зум · R — сброс"
                     : "ПКМ — вращать объект · Колесо — зум · R — сброс";
             }
+        }
+
+        static readonly string[] limbs = { "Вторая рука", "Левая нога", "Правая нога", "Проверка хода" };
+        static readonly string[] introTasks = { "Очистка", "Ремонт руки", "Сборка корпуса", "Проверка руки" };
+        static readonly string[] miraTasks = { "Очистка", "Сборка корпуса", "Осмотр плеча" };
+        static readonly string[] serviceTasks = { "Ремонт узла", "Сборка корпуса", "Проверка руки" };
+        static readonly string[] cleaningTasks = { "Очистка", "Сборка корпуса", "Проверка руки" };
+        static readonly string[] bobTasks = { "Проба с обедом", "Ремонт привода", "Сборка корпуса", "Проверка подноса" };
+        static readonly string[] luggage = { "Фотография", "Договор", "Ключ C-07" };
+        static readonly string[] dust = { "Очистить корпус", "Снять крышку", "Убрать пыль внутри" };
+        static readonly string[] miraDust = { "Очистить плечо", "Очистить корпус", "Снять крышку", "Убрать пыль внутри" };
+
+        internal void ShowBobGuide(BobBenchState state, string task, string keys)
+        {
+            if (checklist == null || IsJournalOpen) return;
+            int done = state.Finished ? 4 : state.Fixed ? state.Complete ? 3 : 2 : state.SawFault || !state.Complete ? 1 : 0;
+            checklist.Guide("Боб",task,done/4f,keys,bobTasks,(1<<done)-1,true);
+        }
+
+        void ShowBenchGuide(InteractionController input, RobotRepair unit, bool clean, float amount)
+        {
+            bool hints = ShowControlHints || showHelp;
+            string keys = hints ? (showHelp ? "F1  Скрыть" : "F1  Подсказка")
+                + (input.Session == null || input.Session.TabletConnected ? "     Tab  Журнал" : "") : "";
+            var cover = unit.Cover;
+            var drive = unit.InstalledDrive;
+            bool passed = unit.TestResult == RobotTestResult.Passed;
+            bool assembled = cover.IsInstalled && RobotRepair.FullyTightened(cover);
+            bool serviced = unit.IsFunctional && clean;
+            bool washing = input.ActiveOrder != null && input.ActiveOrder.RequiresCleaning;
+            var items = unit.IsIntroduction ? introTasks : unit.IsMira ? miraTasks : washing ? cleaningTasks : serviceTasks;
+            int done = passed ? items.Length : !clean ? 0 : serviced && assembled ? items.Length-1
+                : serviced ? items.Length-2 : unit.IsIntroduction ? 1 : 0;
+            int maskDone = (1<<done)-1;
+            string title = unit.IsIntroduction ? "Борис" : input.ActiveOrder?.ClientName ?? "Ремонт";
+            float progress = (float)done/items.Length;
+            string task;
+            if (unit.IsTesting) task = CurrentGoal;
+            else if (unit.IsOnDriveStand) task = hints ? unit.ActiveDriveStand.Status : CurrentGoal;
+            else if (unit.HasSpoken)
+            {
+                var mount = unit.NextMount;
+                int welded = 0;
+                for (int mask = unit.WeldedLimbs; mask > 0; mask >>= 1) welded += mask & 1;
+                items = limbs;
+                maskDone = unit.WeldedLimbs | (unit.Leaving ? 8 : 0);
+                progress = unit.Leaving ? 1 : (welded + (mount?.Progress ?? 0)) / 4f;
+                task = mount == null ? "Проверьте ход на пульте" : input.HeldLimb != null ? "Совместите деталь с опорой"
+                    : mount.Seated ? "Проведите по шву горелкой" : "Возьмите деталь слева";
+                if (mount != null && hints) keys = (SettingsMenu.ToggleHoldEnabled ? "ЛКМ  Начать" : "Держите ЛКМ") + "    F1  Помощь";
+            }
+            else if (unit.CanTalk) task = "Поговорите с Борисом · нажмите на голову";
+            else if (passed)
+            {
+                progress = 1;
+                task = unit.StickerLifted ? "Прижмите уголок наклейки" : "Отнесите робота к окну выдачи";
+                if (hints) keys = "Esc  Встать из-за верстака";
+            }
+            else if (input.HeldPart != null) task = input.DropAnchor == null ? "Подведите деталь к гнезду или лотку"
+                : SettingsMenu.ToggleHoldEnabled ? "Нажмите ещё раз для установки" : "Отпустите деталь";
+            else if (!clean)
+            {
+                progress = amount;
+                title = $"Очистка    {Mathf.RoundToInt(amount*100)}%";
+                bool outsideClean = true, hasInside = false, insideClean = true;
+                foreach (var patch in unit.DirtPatches)
+                {
+                    if (patch == null || patch == unit.ShoulderDirt) continue;
+                    if (patch.RequiresOpenCover)
+                    {
+                        hasInside = true;
+                        insideClean &= patch.IsClean;
+                    }
+                    else outsideClean &= patch.IsClean;
+                }
+                bool shoulderClean = !unit.IsMira || unit.ShoulderDirt.IsClean;
+                bool inside = outsideClean && shoulderClean;
+                if (hasInside)
+                {
+                    items = unit.IsMira ? miraDust : dust;
+                    maskDone = (outsideClean ? 1 : 0) | (!cover.IsInstalled || insideClean ? 2 : 0) | (insideClean ? 4 : 0);
+                    if (unit.IsMira) maskDone = (maskDone << 1) | (shoulderClean ? 1 : 0);
+                }
+                task = inside && cover.IsInstalled ? cover.IsReleased ? "Снимите крышку" : "Выкрутите винты крышки"
+                    : inside ? "Смахните пыль внутри корпуса" : unit.IsMira && !unit.ShoulderDirt.IsClean ? "Очистите плечо от центра к краям" : "Очистите крышку и боковины";
+                if (hints && !showHelp) keys = (inside && cover.IsInstalled
+                    ? input.BrushSelected ? "1  Убрать щётку" : SettingsMenu.ToggleHoldEnabled || cover.IsReleased ? "ЛКМ  Нажать" : "Удерживайте ЛКМ"
+                    : !input.BrushSelected ? "1  Взять щётку" : SettingsMenu.ToggleHoldEnabled ? "ЛКМ  Начать мазок" : "Удерживайте ЛКМ") + "    F1  Помощь";
+            }
+            else if (input.BrushSelected) task = hints ? "Уберите щётку клавишей 1" : "Уберите щётку";
+            else if (unit.IsMira && unit.StickerLifted) task = "Прижмите уголок наклейки";
+            else if (unit.IsMira && assembled) task = "Нажмите на плечо для осмотра";
+            else if (cover.IsInstalled)
+                task = !serviced && (unit.IsIntroduction || unit.TestResult == RobotTestResult.Faulty || !assembled)
+                    ? cover.IsReleased ? "Снимите крышку" : "Выкрутите винты крышки"
+                    : assembled ? "Проверьте руку · треугольник на пульте" : "Закрепите крышку";
+            else if (drive == null) task = unit.MissingDriveHint ?? "Установите привод из лотка";
+            else if (drive.WasInitiallyInstalled && (unit.DriveFaultFound || unit.IsIntroduction && !unit.Connector.IsConnected))
+                task = unit.Connector.IsConnected ? "Отключите жёлтый разъём" : drive.IsReleased ? "Снимите привод" : "Освободите винты привода";
+            else if (!RobotRepair.FullyTightened(drive)) task = "Затяните винты привода";
+            else if (unit.SolderJoint != null && !unit.SolderJoint.IsRepaired &&
+                (unit.JointFaultFound || unit.IsIntroduction && unit.LastProbe == ArmProbe.Silent))
+                task = unit.Connector.IsConnected ? "Отключите жёлтый разъём" : unit.JointFaultFound ? "Проведите паяльником по разрыву" : "Осмотрите дорожку под приводом";
+            else if (!unit.Connector.IsConnected) task = "Подключите жёлтый разъём";
+            else if (unit.IsIntroduction && drive.WasInitiallyInstalled && unit.LastProbe == ArmProbe.NoPower) task = "Отключите разъём для проверки привода";
+            else if (unit.IsIntroduction && unit.LastProbe != ArmProbe.Response) task = "Проба руки · треугольник на пульте";
+            else task = serviced ? "Установите крышку" : "Осмотрите привод и контакты";
+            checklist.Guide(title,task,progress,keys,items,maskDone);
         }
 
         void UpdateDiagnosis(WorkshopSession session, RobotRepair robot)
@@ -506,7 +618,83 @@ namespace BORis
             if (context != null && dialogue) context.PresentSpeech(message);
             else if (context != null) context.Present(message);
             else if (hint != null) hint.text = message;
-            if (checklist != null) checklist.FadeAcceptedOrder();
+            if (checklist == null) return;
+            checklist.FadeAcceptedOrder();
+            var session = interaction.Session;
+            if (session == null || !session.IsProgressReady || session.Window == null || dialogue
+                || session.Arrival?.BlocksInput == true || interaction.ReadingCard || session.IsBorisWalking)
+            {
+                checklist.HideGuide();
+                if (hintHighlight != null) hintHighlight.Hide();
+                return;
+            }
+            if (Keyboard.current?.f1Key.wasPressedThisFrame == true) showHelp = !showHelp;
+            bool hints = ShowControlHints || showHelp;
+            var window = session.Window;
+            string task = "";
+            string keys = hints && session.TabletConnected ? "Tab  Журнал" : "";
+            string title = session.ActiveOrder?.ClientName ?? (session.IsIntroductionPending ? "Мастерская" : $"Сдано заказов   {session.CompletedOrders}");
+            float progress = 0;
+            string[] items = null;
+            int maskDone = 0;
+            if (session.ParcelPending) task = window.ParcelStatus;
+            else if (window.IsBusy) task = session.RoomGoal;
+            else if (session.VisitorRobot != null)
+                task = window.CardAvailable ? "Откройте карточку у окна" : "Поговорите с клиентом у окна";
+            else if (session.ActiveOrder != null)
+            {
+                bool ready = session.IsRepairComplete;
+                bool sending = ready && session.Transport.IsAtDelivery;
+                progress = ready ? .75f : session.OnWorkbench ? .5f : .25f;
+                title += ready ? "    /    Выдача" : session.OnWorkbench ? "    /    Ремонт" : "    /    Приём";
+                task = sending ? "Нажмите кнопку отправки у окна" : ready ? "Отнесите робота на ленту"
+                    : session.OnWorkbench ? "Начните работу за верстаком" : "Поставьте робота на коврик верстака";
+                if (hints && !session.Transport.IsCarrying)
+                    keys = sending || session.OnWorkbench && !ready ? "ЛКМ  Взаимодействовать"
+                        : SettingsMenu.ToggleHoldEnabled ? "ЛКМ  Поднять робота" : "Держите ЛКМ для переноса";
+            }
+            else if (session.IsIntroductionPending && session.Arrival != null)
+            {
+                var arrival = session.Arrival;
+                var state = arrival.Progress;
+                if (!state.caseCarried && !state.casePlaced)
+                {
+                    int packed = (state.photoTaken ? 1 : 0) + (state.leaseTaken ? 1 : 0) + (state.keyTaken ? 1 : 0);
+                    title = "Чемодан";
+                    items = luggage;
+                    maskDone = (state.photoTaken ? 1 : 0) | (state.leaseTaken ? 2 : 0) | (state.keyTaken ? 4 : 0);
+                    progress = packed / 3f;
+                    task = !state.photoTaken ? "Осмотрите фото на чемодане" : !state.leaseTaken ? "Прочитайте договор"
+                        : !state.keyTaken ? "Заберите ключ" : "Возьмите чемодан";
+                }
+                else if (arrival.Goal.Length > 0)
+                    task = !state.unlocked ? "Откройте дверь C-07" : !session.Opening.HasStartedShift ? "Включите свет в мастерской"
+                        : state.caseCarried ? "Поставьте чемодан у стеллажа" : !state.tabletTaken ? "Достаньте планшет из чемодана"
+                        : !state.connected ? "Подключите планшет к сети C-07" : !state.messageSeen ? "Откройте письмо Миры"
+                        : "Вызовите Бориса кнопкой у окна";
+                if (hints) keys = state.tabletTaken && !state.messageSeen ? "Tab  Планшет" : "ЛКМ  Взаимодействовать";
+            }
+            else if (window.CanCallVisitor) task = session.EquipmentOfferPending
+                ? "Проверьте предложение на терминале" : "Вызовите клиента у окна";
+            if (hintHighlight != null)
+            {
+                Transform target = null;
+                if (showHelp && !window.IsBusy && !session.ParcelPending)
+                {
+                    if (session.ActiveOrder != null)
+                        target = session.IsRepairComplete ? session.Transport.IsAtDelivery ? window.SendButton.transform
+                            : session.Transport.DeliveryZone.transform : session.BenchTarget;
+                    else if (window.CardAvailable) target = window.SendButton.transform;
+                    else if (session.IsIntroductionPending && session.Arrival != null) target = session.Arrival.GuideTarget;
+                    if (target == null && window.CanCallVisitor && !session.EquipmentOfferPending) target = window.SendButton.transform;
+                }
+                if (target != null) hintHighlight.Show(target, interaction.View, 6);
+                else hintHighlight.Hide();
+            }
+            if (hints && !session.Transport.IsCarrying && !window.IsBusy && !session.ParcelPending)
+                keys += showHelp ? "    F1  Скрыть" : "    F1  Помощь";
+            if (task.Length == 0) checklist.HideGuide();
+            else checklist.Guide(title,task,progress,keys,items,maskDone);
         }
 
         static string SolderHint(SolderingTool tool, SolderJoint joint)

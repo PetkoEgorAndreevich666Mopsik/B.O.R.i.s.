@@ -46,14 +46,21 @@ namespace BORis
             // Only point to a physical operation or a repeatable test, never a hidden fault.
             if (robot.IsIntroduction && !cover.IsInstalled)
             {
-                if (drive == null) return null;
+                if (drive == null)
+                {
+                    foreach (var part in robot.GetComponentsInChildren<RepairPart>())
+                        if (part.Kind == RepairPartKind.Drive && !part.WasInitiallyInstalled
+                            && robot.CanPlace(part, true, out _)) return part.transform;
+                    return null;
+                }
                 if (drive.WasInitiallyInstalled && robot.Connector.IsConnected && robot.LastProbe == ArmProbe.NoPower)
                     return robot.Connector.transform;
                 if (drive.WasInitiallyInstalled && !robot.Connector.IsConnected)
                     return ScrewTarget(robot, drive, false) ?? drive.transform;
                 if (!RobotRepair.FullyTightened(drive)) return ScrewTarget(robot, drive, true);
                 if (robot.LastProbe == ArmProbe.Response && robot.HasDrivePower) return cover.transform;
-                if (robot.LastProbe == ArmProbe.Silent && !robot.SolderJoint.IsRepaired) return null;
+                if (robot.LastProbe == ArmProbe.Silent && !robot.SolderJoint.IsRepaired)
+                    return robot.Connector.IsConnected ? robot.Connector.transform : robot.SolderJoint.transform;
                 return robot.Connector.IsConnected ? testButton : robot.Connector.transform;
             }
 
@@ -118,6 +125,8 @@ namespace BORis
                     : SettingsMenu.ToggleHoldEnabled ? "Выберите гнездо для детали" : "Перетащите деталь в гнездо";
             if (target.TryGetComponent<RepairConnector>(out var connector))
                 return connector.IsConnected ? "ЛКМ · Отключить питание" : "ЛКМ · Подключить питание";
+            if (target.TryGetComponent<SolderJoint>(out _) && robot.IsIntroduction && !robot.JointFaultFound)
+                return "ЛКМ · Осмотреть дорожку";
             if (target.TryGetComponent<SolderJoint>(out _)) return SettingsMenu.ToggleHoldEnabled
                 ? "ЛКМ · ведите по шву, ещё раз — стоп" : "Удерживайте ЛКМ · ведите по шву";
             return "";

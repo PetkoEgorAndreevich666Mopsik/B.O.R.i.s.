@@ -139,13 +139,23 @@ namespace BORis
             }
         }
 
+        internal System.Func<bool> HandleJournal;
+        bool journal;
+
         void Update()
         {
             if (rig == null || Time.timeScale == 0) return;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
+            journal = !Busy && HandleJournal?.Invoke() == true;
+            if (journal) return;
             var mouse = Mouse.current;
             var keys = Keyboard.current;
+            if (!Demo && keys?.f1Key.wasPressedThisFrame == true)
+            {
+                guiding = !guiding;
+                WorkshopAudio.Play(WorkshopSound.Hint, .12f);
+            }
             if (!Demo && keys?.escapeKey.wasPressedThisFrame == true) { Leave(); return; }
             if (mouse == null || keys == null || Busy) return;
             pointer = mouse.position.ReadValue();

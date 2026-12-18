@@ -13,6 +13,7 @@ namespace BORis
         static readonly Color Wine = new(.48f,.13f,.18f);
         static readonly Color Mint = new(.45f,.865f,.78f);
         GUIStyle label;
+        bool guiding;
         float Scale => GameplaySettings.BenchScale(1000, 710);
         float W => Screen.width / Scale;
         float H => Screen.height / Scale;
@@ -41,7 +42,7 @@ namespace BORis
             }
             string name = NameOf(hover);
             bool off = State.Off(hover);
-            if (Bolt(hover)) return !RepairHUD.ShowControlHints ? name
+            if (Bolt(hover)) return !RepairHUD.ShowControlHints && !guiding ? name
                 : name + (SettingsMenu.ToggleHoldEnabled ? "   ·   ЛКМ" : "   ·   держите ЛКМ");
             if (hover == Part.Tension) return name + (off ? "   ·   прижать" : "   ·   отвести");
             if (hover == Part.Drive) return name + (off ? "   ·   вернуть в корпус" : "   ·   на стенд");
@@ -100,9 +101,66 @@ namespace BORis
             Text(r,caption,over ? Ink : Paper,16,true,active);
         }
 
+        internal RepairHUD GuideHud;
+
+        void DrawGoal(bool hints)
+        {
+            Part target = Part.None;
+            Button? button = null;
+            string task;
+            if (State.Finished) task = hints ? "Esc   К окну выдачи" : "Отнесите Боба к окну выдачи";
+            else if (!service && State.SawFault && !State.Fixed)
+            { task = "Осмотрите привод на верстаке"; button = Button.View; }
+            else if (!service && load != Load.Meal)
+            { task = "Выберите обед для проверки"; button = Button.Meal; }
+            else if (!service) { task = "Поднимите поднос с обедом"; button = Button.Test; }
+            else if (State.Fixed && State.Complete) { task = "Вернитесь к подносу"; button = Button.View; }
+            else if (OnPad && !stand) { task = "Перейдите к стенду"; button = Button.Focus; }
+            else if (OpenLid && State.Fixed) { task = "Закройте редуктор"; button = Button.Lid; }
+            else if (OpenLid)
+            {
+                target = Part.Gear;
+                task = State.Off(target) ? "Установите целую шестерню" : "Снимите изношенную шестерню";
+            }
+            else if (OnPad && State.Fixed) { task = "Верните привод в корпус"; button = Button.Drive; }
+            else if (OnPad && !State.TestedDrive) { task = "Проверьте привод на стенде"; button = Button.Test; }
+            else if (OnPad) { task = "Откройте редуктор или смените ПР-2"; button = Button.Lid; }
+            else
+            {
+                for (int i = (int)Part.StudTop; i <= (int)Part.Drive; i++)
+                {
+                    var part = (Part)i;
+                    if (State.Off(part) == State.Fixed && State.Blocked(part) == null) { target = part; break; }
+                }
+                task = target == Part.None ? session.RoomGoal : NameOf(target) + "   ·   " +
+                    (State.Fixed ? Bolt(target) ? "закрепить" : "вернуть" : Bolt(target) ? "освободить" : "снять");
+                if (guiding && Bolt(target)) task += SettingsMenu.ToggleHoldEnabled ? " · ЛКМ" : " · держите ЛКМ";
+            }
+            string keys = hints ? (guiding ? "F1  Скрыть" : "F1  Помощь") + (session.TabletConnected ? "    Tab  Журнал" : "") : "";
+            if (GuideHud != null) GuideHud.ShowBobGuide(State,task,keys);
+            if (!guiding || Busy) return;
+            if (button.HasValue)
+            {
+                Rect r = Box(button.Value);
+                Fill(new Rect(r.x,r.y-5,r.width,3),Mint);
+            }
+            else if (target != Part.None)
+            {
+                Vector2 p = ScreenPoint(target)/Scale;
+                float d = 19+3*Mathf.Sin(Time.unscaledTime*4);
+                for (int i=-1;i<=1;i+=2)
+                    for (int j=-1;j<=1;j+=2)
+                    {
+                        float a = p.x+i*d, b = H-p.y+j*d;
+                        Fill(new Rect(a-(i>0?10:0),b-1,10,2),Mint);
+                        Fill(new Rect(a-1,b-(j>0?10:0),2,10),Mint);
+                    }
+            }
+        }
+
         void OnGUI()
         {
-            if (rig == null || Time.timeScale == 0 || Event.current.type != EventType.Repaint) return;
+            if (rig == null || journal || Time.timeScale == 0 || Event.current.type != EventType.Repaint) return;
             label ??= new GUIStyle(GUI.skin.label) { normal = { textColor = Color.white }, padding = new RectOffset() };
             var matrix = GUI.matrix;
             var color = GUI.color;
@@ -112,7 +170,7 @@ namespace BORis
             Text(new Rect(35,24,250,24),Demo ? $"БОБ     /     ПРОБА   0{index+1}" : "БОБ     /     B-001",Brass,14,false,true);
             string where = service ? stand ? "Стенд ПР-2" : "Ремонт на верстаке" : "Проверка подноса";
             Text(new Rect(35,46,250,28),State.Finished ? "Обед подан" : where,State.Finished ? Mint : Paper,20,false,true);
-            bool hints = RepairHUD.ShowControlHints;
+            bool hints = RepairHUD.ShowControlHints || guiding;
             Control(Button.View,service ? hints ? "B    К подносу" : "К подносу" : hints ? "B    На верстак" : "На верстак");
             Fill(new Rect(0,H-66,W,66),Ink);
             if (!service)
@@ -148,6 +206,7 @@ namespace BORis
             if (!OnPad && Demo) Text(new Rect(service ? W-242 : 400,H-53,service ? 225 : W-660,40),help,Mint,15,true);
             if (!Demo)
             {
+                DrawGoal(hints);
                 Fill(new Rect(18,82,283,36),Ink);
                 Text(new Rect(35,82,260,36),$"К выплате   {session.NetReward}" + (hints ? "     ·     Esc   Выйти" : ""),Mint,16);
                 if (session.CustomerCheckpointPending || stand && OpenLid && !State.GearUsed)

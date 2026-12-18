@@ -18,6 +18,8 @@ namespace BORis
         [SerializeField] RobotTransport transport;
         [SerializeField] ServiceWindow serviceWindow;
         public RobotTransport Transport => transport;
+        internal bool OnWorkbench => workbench != null && workbench.HasRobot;
+        internal Transform BenchTarget => workbench != null ? workbench.transform.Find("ServiceMat") : null;
         public ServiceWindow Window => serviceWindow;
         public WorkshopOpening Opening => opening;
         public FirstArrival Arrival { get; private set; }

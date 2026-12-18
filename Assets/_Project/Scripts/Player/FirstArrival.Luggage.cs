@@ -26,6 +26,10 @@ namespace BORis
         static readonly Vector3 RestingTablet = new(-.09f, .157f, 0);
         bool Riding => !state.caseCarried && !state.casePlaced;
         bool Packed => state.photoTaken && state.leaseTaken && state.keyTaken;
+        internal Transform GuideTarget => Riding
+            ? !state.photoTaken ? photoHit.transform : !state.leaseTaken ? leaseHit.transform : !state.keyTaken ? keyHit.transform : Suitcase
+            : !state.unlocked ? session.Opening.EntryDoor.transform : !session.Opening.HasStartedShift ? session.Opening.MainSwitch.transform
+            : state.caseCarried ? placement.transform : !state.tabletTaken ? Suitcase : null;
         Transform Suitcase => caseHandle.transform;
 
         static BoxCollider Pickup(Transform item, float width, float depth)

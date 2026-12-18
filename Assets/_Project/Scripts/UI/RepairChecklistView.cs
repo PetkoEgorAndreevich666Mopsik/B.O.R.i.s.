@@ -3,8 +3,7 @@ using UnityEngine.UI;
 
 namespace BORis
 {
-    // The journal summarizes visible facts. Only a stamped intake card can
-    // trigger a notice outside the journal.
+    // The journal keeps the detailed observations. The corner shows one action.
     public sealed class RepairChecklistView : MonoBehaviour
     {
         [SerializeField] Text heading;
@@ -181,8 +180,94 @@ namespace BORis
             background.color = new Color(.035f, .09f, .105f, .93f);
             orderName = Label(background.rectTransform, "OrderName", 21, new(.99f, .96f, .84f), true);
             orderName.alignment = TextAnchor.MiddleCenter;
+            BuildGuide();
             Hide();
         }
+
+        RectTransform guide, meter, track, focus;
+        Text stage, action, keys, counter;
+        readonly Text[] lines = new Text[4];
+        static readonly Color Pencil = new(.08f,.09f,.07f);
+        static readonly Color Teal = new(.04f,.28f,.22f);
+
+        RectTransform Strip(string name, Color tint, float x, float y, float w, float h)
+        {
+            var rect = new GameObject(name, typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
+            rect.SetParent(guide, false);
+            var image = rect.GetComponent<Image>();
+            image.raycastTarget = false;
+            image.color = tint;
+            Place(rect,x,y,w,h);
+            return rect;
+        }
+
+        void BuildGuide()
+        {
+            guide = new GameObject("RepairGuide", typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
+            guide.SetParent(canvas, false);
+            guide.anchorMin = guide.anchorMax = guide.pivot = Vector2.one;
+            var bg = guide.GetComponent<Image>();
+            bg.color = new Color(.96f,.90f,.76f,.99f);
+            bg.raycastTarget = false;
+            var shadow = guide.gameObject.AddComponent<Shadow>();
+            shadow.effectDistance = new Vector2(3,-4);
+            shadow.effectColor = new Color(0,0,0,.32f);
+            Strip("Bookmark",new Color(.82f,.34f,.15f),16,-3,9,29);
+            Strip("Rule",new Color(.34f,.30f,.24f,.35f),14,36,240,1);
+            stage = Label(guide,"Stage",18,Pencil,true,34,8,171,24);
+            counter = Label(guide,"Count",16,Teal,true,205,8,48,24);
+            counter.alignment = TextAnchor.MiddleRight;
+            focus = Strip("Highlight",new Color(1,.67f,.18f,.60f),9,42,250,24);
+            for (int i=0;i<lines.Length;i++)
+                lines[i] = Label(guide,"Item"+i,16,Pencil,false,16,44+24*i,238,23);
+            track = Strip("Track",new Color(.33f,.29f,.22f,.19f),15,0,238,4);
+            meter = Strip("Progress",Teal,15,0,0,4);
+            action = Label(guide,"Action",16,Pencil,true,15,0,238,80);
+            keys = Label(guide,"Keys",14,Teal,true,15,0,238,21);
+            keys.resizeTextForBestFit = stage.resizeTextForBestFit = true;
+            keys.resizeTextMinSize = stage.resizeTextMinSize = 12;
+            keys.resizeTextMaxSize = 14;
+            stage.resizeTextMaxSize = 18;
+        }
+
+        internal void Guide(string title, string task, float fraction, string shortcuts,
+            string[] items = null, int completed = 0, bool bob = false)
+        {
+            guide.gameObject.SetActive(true);
+            guide.anchoredPosition = new Vector2(-18,bob ? -78 : -18);
+            stage.text = title;
+            int n = items?.Length ?? 0;
+            stage.rectTransform.sizeDelta = new Vector2(n>0 ? 171 : 218,24);
+            int done = 0, active = -1;
+            for (int i=0;i<lines.Length;i++)
+            {
+                var line = lines[i];
+                line.gameObject.SetActive(i<n);
+                if (i>=n) continue;
+                bool finished = (completed & (1<<i)) != 0;
+                if (finished) done++;
+                else if (active<0) active=i;
+                line.text = (finished ? "✓  " : active==i ? "›   " : "·   ") + items[i];
+                line.fontStyle = active==i ? FontStyle.Bold : FontStyle.Normal;
+                line.color = finished ? Teal : active==i ? Pencil : new Color(.22f,.20f,.17f);
+            }
+            focus.gameObject.SetActive(active>=0);
+            focus.anchoredPosition = new Vector2(9,-42-24*active);
+            counter.text = n>0 ? $"{done}/{n}" : "";
+            float y = n>0 ? 47+24*n : 42;
+            track.anchoredPosition = new Vector2(15,-y);
+            Place(meter,15,y,238*Mathf.Clamp01(fraction),4);
+            y+=11;
+            action.text = task;
+            float h = Mathf.Ceil(action.preferredHeight)+3;
+            Place(action.rectTransform,15,y,238,h);
+            y+=h;
+            keys.text = shortcuts.Trim();
+            keys.rectTransform.anchoredPosition = new Vector2(15,-y);
+            guide.sizeDelta = new Vector2(268,y+(keys.text.Length>0 ? 29 : 9));
+        }
+
+        internal void HideGuide() => guide.gameObject.SetActive(false);
 
         RectTransform Line(float x, float y, float w, float h, Color color)
         {
@@ -237,6 +322,7 @@ namespace BORis
 
         public void Hide()
         {
+            if (guide != null) HideGuide();
             CloseRequested = false;
             gameObject.SetActive(false);
             if (shade != null) shade.SetActive(false);
@@ -264,6 +350,7 @@ namespace BORis
 
         internal void Read(WorkshopSession workshop, string step, RobotRepair benchRobot = null)
         {
+            HideGuide();
             var current = workshop != null ? workshop.ActiveRobot : benchRobot;
             if (IsOpen && session == workshop && robot == current && nextStep.text == step
                 && lastHints == RepairHUD.ShowControlHints && lastToggle == SettingsMenu.ToggleHoldEnabled

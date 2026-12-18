@@ -91,6 +91,7 @@ public sealed class RepairChecklistTests
         Assert.That(checklist.IsOpen, Is.EqualTo(open));
         Assert.That(checklist.gameObject.activeInHierarchy, Is.EqualTo(open));
         Assert.That(canvas.transform.Find("CurrentGoal"), Is.Null);
+        if (open) Assert.That(canvas.transform.Find("RepairGuide").gameObject.activeInHierarchy, Is.False);
         Assert.That(canvas.transform.Find("AcceptedOrder").gameObject.activeInHierarchy, Is.False);
         Assert.That(canvas.GetComponentsInChildren<Button>().Any(b => b.name == "DiagnosisButton"), Is.False);
     }
@@ -291,6 +292,15 @@ public sealed class RepairChecklistTests
         foreach (var patch in robot.DirtPatches.Where(p => !p.RequiresOpenCover))
             patch.CleanStroke(Vector2.zero, Vector2.one, 10f);
         yield return Refresh(.8f);
+        var guide = canvas.transform.Find("RepairGuide");
+        Assert.That(guide.gameObject.activeInHierarchy, Is.True);
+        Assert.That(guide.Find("Stage").GetComponent<Text>().text, Does.Contain("67%"));
+        Assert.That(guide.Find("Count").GetComponent<Text>().text, Is.EqualTo("1/3"));
+        Assert.That(guide.Find("Item0").GetComponent<Text>().text, Does.StartWith("✓"));
+        Assert.That(guide.Find("Item1").GetComponent<Text>().text, Does.Contain("Снять крышку"));
+        Assert.That(guide.Find("Action").GetComponent<Text>().text, Does.Contain("винты крышки"));
+        Assert.That(guide.GetComponentsInChildren<Graphic>().Any(g => g.raycastTarget), Is.False);
+        Capture("02-screws");
         yield return ToggleJournal(true);
         Assert.That(Label("Percentage").text, Is.EqualTo("67%"));
         Assert.That(Label("Surface").text, Is.EqualTo("Все видимые поверхности чистые"));
@@ -410,6 +420,11 @@ public sealed class RepairChecklistTests
 
         saved.introductionRepair.weldedLimbs = 1;
         yield return Load(saved);
+        var guide = canvas.transform.Find("RepairGuide");
+        Assert.That(guide.Find("Count").GetComponent<Text>().text, Is.EqualTo("1/4"));
+        Assert.That(guide.Find("Item0").GetComponent<Text>().text, Does.StartWith("✓"));
+        Assert.That(guide.Find("Item1").GetComponent<Text>().fontStyle, Is.EqualTo(FontStyle.Bold));
+        Capture("05b-first-weld");
         yield return ToggleJournal(true);
         Assert.That(Label("Task1").text, Does.StartWith("✓"));
         Assert.That(Label("Task2").text, Does.Not.StartWith("✓"));

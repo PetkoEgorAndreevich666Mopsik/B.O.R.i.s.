@@ -534,7 +534,12 @@ namespace BORis
                         CanInteract = false;
                         if (repairHUD != null) repairHUD.ShowShop("");
                         else if (hint != null) hint.text = "";
-                        try { bobBench = BobBench.Open(session, activeWorkbench, player.View, LeaveBob); }
+                        try
+                        {
+                            bobBench = BobBench.Open(session, activeWorkbench, player.View, LeaveBob);
+                            bobBench.GuideHud = repairHUD;
+                            bobBench.HandleJournal = () => repairHUD != null && repairHUD.HandleRoomJournal(this);
+                        }
                         finally { if (!AtBobBench) ExitWorkbench(); }
                         return;
                     }
