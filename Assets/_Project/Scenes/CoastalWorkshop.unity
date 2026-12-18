@@ -9795,7 +9795,6 @@ MonoBehaviour:
   player: {fileID: 1639666792}
   input: {fileID: 585079247}
   ambience: {fileID: 1008093853}
-  threshold: {fileID: 1675265303}
 --- !u!114 &129766047
 MonoBehaviour:
   m_ObjectHideFlags: 0

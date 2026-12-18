@@ -11,7 +11,7 @@ namespace BORis
         AspectRatioFitter fit;
         AudioSource surf, factory;
         AudioClip breakers, motors;
-        float gain, exposure;
+        float gain, exposure, exitGain = 1;
         internal WorkshopProgress Snapshot { get; private set; }
         internal MenuWorkshopView View { get; set; }
         internal bool Live => showRoom && View != null && View.Ready;
@@ -127,9 +127,26 @@ namespace BORis
             if (gain < 1f)
             {
                 gain = Mathf.MoveTowards(gain, 1f, Time.unscaledDeltaTime * .7f);
-                WorkshopMix.Set(surf, gain * .105f, WorkshopMix.Channel.Ambience);
-                WorkshopMix.Set(factory, gain * .046f, WorkshopMix.Channel.Ambience);
+                ApplyGain();
             }
+        }
+
+        internal void FadeOut(float progress)
+        {
+            exitGain = 1 - progress;
+            ApplyGain();
+        }
+
+        void ApplyGain()
+        {
+            WorkshopMix.Set(surf, gain * exitGain * .105f, WorkshopMix.Channel.Ambience);
+            WorkshopMix.Set(factory, gain * exitGain * .046f, WorkshopMix.Channel.Ambience);
+        }
+
+        internal void HandOffSurf(CoastalSurf coast)
+        {
+            coast.ResumeLoops(breakers, motors, surf.timeSamples);
+            breakers = motors = null;
         }
 
         public void Click(bool paper = false)

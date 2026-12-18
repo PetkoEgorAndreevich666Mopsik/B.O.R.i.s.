@@ -19,6 +19,7 @@ namespace BORis
         RectTransform screen;
         Canvas display;
         bool border, printed;
+        float trim = 1f;
         public override Texture mainTexture => border ? base.mainTexture : Atlas;
 
         public static WorkshopTablet Mount(RectTransform screen)
@@ -55,7 +56,7 @@ namespace BORis
             base.OnEnable();
             if (!screen) return;
             // The scaler can change even if the fixed inner screen doesn't resize.
-            Canvas.willRenderCanvases += Fit;
+            Canvas.preWillRenderCanvases += Fit;
             Fit();
             if (printed) return;
             printed = true;
@@ -72,7 +73,7 @@ namespace BORis
 
         protected override void OnDisable()
         {
-            Canvas.willRenderCanvases -= Fit;
+            Canvas.preWillRenderCanvases -= Fit;
             base.OnDisable();
         }
 
@@ -85,8 +86,17 @@ namespace BORis
                 var pixels = display.worldCamera.pixelRect;
                 if (pixels.width > 0) size.y = size.x * pixels.height / pixels.width;
             }
-            float scale = GameplaySettings.DocumentScale *
-                Mathf.Min(size.x / (screen.rect.width * 1.24f), size.y / (screen.rect.height * 1.51f));
+            // The folio and the pen take up a third of the height. Thin the
+            // casing around the paper so print and buttons grow together.
+            float next = Mathf.Lerp(1f, .6f, GameplaySettings.DocumentZoom);
+            if (!Mathf.Approximately(trim, next))
+            {
+                trim = next;
+                SetVerticesDirty();
+            }
+            float scale = Mathf.Min(1f, GameplaySettings.UiScale * .01f) * Mathf.Min(
+                size.x / (screen.rect.width * (1f + .24f * trim)),
+                size.y / (screen.rect.height * (1f + .51f * trim)));
             if (scale > 0 && !Mathf.Approximately(screen.localScale.x, scale))
                 screen.localScale = Vector3.one * scale;
         }
@@ -162,9 +172,17 @@ namespace BORis
                 return;
             }
 
+            // Keep the paper in its original coordinate system so the masthead
+            // and hit targets align at every zoom. Only inset the outer strips.
+            float Inset(float value, float min, float max) => Mathf.Lerp(Mathf.Clamp(value, min, max), value, trim);
+            // The lighthouse photo sticks out of the top seam. Scale it uniformly
+            // and let the plain spine to its right absorb the extra width.
+            float Horizontal(float x, float y) => y < 155 && x > 308 && x <= 468
+                ? Mathf.Lerp(308, x, Mathf.Lerp(trim, 1f, Mathf.InverseLerp(132, 155, y)))
+                : Inset(x, 308, 1356);
             void Point(float x, float y, float u, float v) => mesh.AddVert(new Vector3(
-                area.xMin + area.width * (x - ScreenLeft) / Width,
-                area.yMax - area.height * (y - ScreenTop) / Height), color, new Vector2(u / AtlasWidth, 1 - v / AtlasHeight));
+                area.xMin + area.width * (Horizontal(x, y) - ScreenLeft) / Width,
+                area.yMax - area.height * (Inset(y, 168, 766) - ScreenTop) / Height), color, new Vector2(u / AtlasWidth, 1 - v / AtlasHeight));
             void Strip(float top, float bottom, float l1, float r1, float l2, float r2)
             {
                 Point(l1, top, l1, top);
@@ -178,11 +196,18 @@ namespace BORis
                 var a = Sections[i - 1];
                 var b = Sections[i];
                 if (a.x == b.x) continue;
-                if (a.x < 168 || a.x >= 766)
+                if (a.z <= 1356)
                     Strip(a.x, b.x, a.y, a.z, b.y, b.z);
                 else
                 {
                     Strip(a.x, b.x, a.y, 308, b.y, 308);
+                    if (a.x < 155)
+                    {
+                        Strip(a.x, b.x, 308, 468, 308, 468);
+                        Strip(a.x, b.x, 468, 1356, 468, 1356);
+                    }
+                    else if (a.x < 168 || a.x >= 766)
+                        Strip(a.x, b.x, 308, 1356, 308, 1356);
                     Strip(a.x, b.x, 1356, a.z, 1356, b.z);
                 }
             }

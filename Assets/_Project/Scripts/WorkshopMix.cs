@@ -78,21 +78,18 @@ namespace BORis
             // spoken word finish instead of retriggering its attack on every repeat.
             if (preview.isPlaying && sources.TryGetValue(preview, out var current) && current.channel == group) return;
             StopPreview();
-            var (name, level, start, length) = group switch
+            var (clip, level) = group switch
             {
-                Channel.Music => ("FirstLight", .26f, .52f, 1.8f),
-                Channel.Ambience => ("WorkshopPower", .049f, 1f, 1.3f),
-                Channel.Voices => ("BorisStay", .64f, 0f, 1.09f), // «Договорились».
-                _ => ("PaperLift", .26f, 0f, 0f)
+                Channel.Master => (Sample(group, "LevelChime"), .34f),
+                // Let the opening phrase resolve and the next chord decay.
+                Channel.Music => (Sample(group, "FirstLight", .52f, 4.68f, release: .5f), .26f),
+                Channel.Effects => (Sample(group, "BorisServo", 0, .64f, .01f, .025f), .18f),
+                // Bring the ceiling hum forward over the menu surf for the audition only.
+                Channel.Ambience => (Sample(group, "WorkshopPower", 1, 4.6f, .22f, .65f), .165f),
+                _ => (Sample(group, "BorisStay", 0, 1.09f), .64f) // «Договорились».
             };
-            if (!samples[channel])
-            {
-                var clip = Resources.Load<AudioClip>("WorkshopSounds/" + name);
-                if (!clip) return;
-                samples[channel] = length > 0 ? Excerpt(clip, start, length) : clip;
-            }
-            preview.clip = samples[channel];
-            if (!preview.clip) return;
+            if (!clip) return;
+            preview.clip = clip;
             Set(preview, level, group);
             preview.Play();
         }
@@ -102,20 +99,25 @@ namespace BORis
             if (preview) preview.Stop();
         }
 
-        static AudioClip Excerpt(AudioClip clip, float start, float length)
+        static AudioClip Sample(Channel group, string name, float start = 0, float length = 0,
+            float attack = .02f, float release = .24f)
         {
+            int index = (int)group;
+            if (samples[index]) return samples[index];
+            var clip = Resources.Load<AudioClip>("WorkshopSounds/" + name);
+            if (!clip || length == 0) return samples[index] = clip;
             int frames = Mathf.RoundToInt(length * clip.frequency);
             var data = new float[frames * clip.channels];
             if (!clip.GetData(data, Mathf.RoundToInt(start * clip.frequency))) return null;
             for (int i = 0; i < frames; i++)
             {
-                float envelope = Mathf.SmoothStep(0, 1, i / (.02f * clip.frequency))
-                    * Mathf.SmoothStep(0, 1, (frames - i - 1) / (.24f * clip.frequency));
+                float envelope = Mathf.SmoothStep(0, 1, i / (attack * clip.frequency))
+                    * Mathf.SmoothStep(0, 1, (frames - i - 1) / (release * clip.frequency));
                 for (int c = 0; c < clip.channels; c++) data[i * clip.channels + c] *= envelope;
             }
             var sample = AudioClip.Create(clip.name + " preview", frames, clip.channels, clip.frequency, false);
             sample.SetData(data, 0);
-            return sample;
+            return samples[index] = sample;
         }
     }
 }

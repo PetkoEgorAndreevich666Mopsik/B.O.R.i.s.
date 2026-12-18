@@ -128,6 +128,8 @@ namespace BORis
             Heading("Авторы", showWorkshop: false);
             Label(sheet, "Team", "Бакалдин Кирилл\nМадреимов Алан\nПетько Егор\nТрепов Михаил",
                 114, 248, 800, 374, 40, Cream).lineSpacing = 1.6f;
+            Label(sheet, "ToolIconCredit", "Значки инструментов     Icons8 (icons8.com)",
+                812, 800, 672, 54, 18, Muted, false, TextAnchor.MiddleRight);
             actions.Add(BackButton());
             Navigate(actions[0]);
         }

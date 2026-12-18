@@ -155,7 +155,6 @@ namespace BORis
             slatOrigins = new Vector3[beltSlats.Length];
             for (int i = 0; i < beltSlats.Length; i++) slatOrigins[i] = beltSlats[i].localPosition;
             lightProperties = new MaterialPropertyBlock();
-            view = Camera.main;
             if (speech != null) speech.gameObject.SetActive(false);
             bellClip = MakeSound(false);
             motorClip = MakeSound(true);
@@ -166,6 +165,8 @@ namespace BORis
             motor.loop = true;
             nextArrival = Time.time + .7f;
         }
+
+        void OnEnable() => view = Camera.main;
 
         void Update()
         {

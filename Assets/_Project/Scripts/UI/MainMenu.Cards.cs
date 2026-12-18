@@ -17,7 +17,7 @@ namespace BORis
             var stamp = data.savedUtcTicks > 0 ? new DateTime(data.savedUtcTicks, DateTimeKind.Utc).ToLocalTime()
                 : File.GetLastWriteTime(WorkshopProfiles.PathFor(last));
             var date = stamp.Date == DateTime.Today ? "Сегодня" : stamp.ToString("dd.MM.yyyy");
-            history.text = $"{date}   ·   {Duration(data)} в игре";
+            history.text = $"{date}, {stamp:HH:mm}   ·   {Duration(data)} в игре";
         }
 
         Button Card(int slot, bool replace, UnityEngine.Events.UnityAction choose)

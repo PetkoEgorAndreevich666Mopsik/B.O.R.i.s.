@@ -10,11 +10,25 @@ namespace BORis
         AudioSource power, ballast;
         WorkshopAmbience ambience;
         WorkshopOpening opening;
+        int resumeSample;
+
+        internal void ResumeLoops(AudioClip waves, AudioClip factory, int sample)
+        {
+            breakers = waves;
+            motors = factory;
+            resumeSample = sample;
+        }
 
         void Awake()
         {
-            (breakers, motors) = StartLoops(transform.Find("BalconyWind").GetComponent<AudioSource>(),
-                transform.Find("DistantTraffic").GetComponent<AudioSource>());
+            var wind = transform.Find("BalconyWind").GetComponent<AudioSource>();
+            var traffic = transform.Find("DistantTraffic").GetComponent<AudioSource>();
+            if (breakers == null) (breakers, motors) = StartLoops(wind, traffic);
+            else
+            {
+                Play(wind, breakers, resumeSample);
+                Play(traffic, motors, resumeSample);
+            }
         }
 
         // Shared with the title screen. The caller owns the generated clips.
@@ -87,9 +101,15 @@ namespace BORis
         {
             var clip = AudioClip.Create(label, samples.Length, 1, rate, false);
             clip.SetData(samples, 0);
+            Play(source, clip, 0);
+        }
+
+        static void Play(AudioSource source, AudioClip clip, int sample)
+        {
             // Start at silence, even before WorkshopAmbience has sampled the closed door.
             WorkshopMix.Set(source, 0, WorkshopMix.Channel.Ambience);
             source.clip = clip;
+            source.timeSamples = sample;
             source.loop = true;
             source.Play();
         }

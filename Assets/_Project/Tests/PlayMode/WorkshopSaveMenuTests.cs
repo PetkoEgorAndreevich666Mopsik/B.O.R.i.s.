@@ -66,8 +66,16 @@ public sealed class WorkshopSaveMenuTests
         Assert.That(store.TryLoad(out var state, out var reason), Is.True, reason);
         Assert.That(state.savedUtcTicks, Is.EqualTo(session.LastSavedUtcTicks).And.Positive);
         Assert.That(GameObject.Find("QuickSaveStatus").GetComponent<Text>().text, Does.Contain("сохранена"));
+        yield return new WaitForSecondsRealtime(.23f);
+        var receipt = GameObject.Find("QuickSave").GetComponent<CanvasGroup>();
+        Assert.That(receipt.alpha, Is.EqualTo(1));
+        Assert.That(receipt.blocksRaycasts, Is.False);
+        Assert.That(GameObject.Find("SavedAt").GetComponent<Text>().text, Does.Contain(
+            new System.DateTime(state.savedUtcTicks, System.DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss")));
+        Capture("saved");
         var cursor = Cursor.lockState;
         yield return Tap(Key.P);
+        Assert.That(receipt.gameObject.activeSelf, Is.False);
         Assert.That(menu.IsOpen && AudioListener.pause, Is.True);
         Assert.That(Time.timeScale, Is.Zero);
         Assert.That(Cursor.visible, Is.True);
@@ -93,6 +101,27 @@ public sealed class WorkshopSaveMenuTests
         Click("ResumeWorkshop");
         yield return null;
         Assert.That(menu.IsOpen, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator FailedQuickSaveKeepsTheOldFileAndRetriesWithoutStacking()
+    {
+        yield return Tap(Key.F5);
+        var file = session.SavePath;
+        var saved = File.ReadAllBytes(file);
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+            yield return Tap(Key.F5);
+        Assert.That(File.ReadAllBytes(file), Is.EqualTo(saved));
+        var label = GameObject.Find("QuickSaveStatus").GetComponent<Text>();
+        Assert.That(label.text, Does.Contain("Не удалось"));
+        Assert.That(GameObject.Find("SavedAt"), Is.Null);
+        Capture("save-error");
+        yield return Tap(Key.F5);
+        Assert.That(label.text, Does.Contain("сохранена"));
+        Assert.That(GameObject.Find("SavedAt"), Is.Not.Null);
+        Assert.That(GameObject.Find("QuickSave").GetComponentsInChildren<Text>().Length, Is.EqualTo(2));
+        yield return new WaitForSecondsRealtime(2.15f);
+        Assert.That(label.gameObject.activeInHierarchy, Is.False);
     }
 
     [UnityTest]
@@ -156,7 +185,7 @@ public sealed class WorkshopSaveMenuTests
         Assert.That(menu.IsOpen, Is.True);
         Click("WorkshopControls");
         yield return null;
-        Assert.That(GameObject.Find("ToolIconCredit").GetComponent<Text>().text, Does.Contain("Icons8"));
+        Assert.That(GameObject.Find("ToolIconCredit"), Is.Null);
         Capture("controls");
         yield return Tap(Key.Escape);
         Assert.That(menu.IsOpen, Is.True);

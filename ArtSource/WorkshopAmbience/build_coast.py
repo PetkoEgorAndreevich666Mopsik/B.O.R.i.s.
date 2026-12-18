@@ -1,4 +1,4 @@
-"""Rebuild only the C-07 curtain motor and original short score with python -B build_coast.py."""
+"""Rebuild the C-07 curtain motor, score and level chime with python -B build_coast.py."""
 from array import array
 from math import cos, exp, sin, sqrt, tau
 from random import Random
@@ -91,6 +91,23 @@ def theme():
         track.writeframes(data.tobytes())
 
 
+def level_chime():
+    """Two felt strikes on steel tines, tuned to the opening D and A of FirstLight."""
+    data = [0.] * round(1.20 * RATE)
+    for delay, hz, gain in ((.012, 293.66, 1.), (.215, 440., .69)):
+        offset = round(delay * RATE)
+        for i in range(offset, len(data)):
+            t = (i - offset) / RATE
+            p = tau * hz * t
+            body = .39 * sin(.5 * p) + sin(p) + .38 * sin(1.0031 * p)
+            ring = .36 * sin(2.003 * p) + .18 * sin(3.922 * p) + .086 * sin(6.33 * p)
+            attack = 1 - exp(-230 * t)
+            sound = body * exp(-4.6 * t) + ring * exp(-12 * t)
+            data[i] += gain * attack * sound * min(1, (len(data) - i - 1) / (.18 * RATE))
+    save("LevelChime", data)
+
+
 if __name__ == "__main__":
     motor()
     theme()
+    level_chime()

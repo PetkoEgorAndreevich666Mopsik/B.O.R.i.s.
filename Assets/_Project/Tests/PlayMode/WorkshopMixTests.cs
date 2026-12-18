@@ -85,7 +85,7 @@ public sealed class WorkshopMixTests
         yield return new WaitForSecondsRealtime(.4f);
         Assert.That(fan.ignoreListenerPause, Is.True);
         Assert.That(fan.volume, Is.EqualTo(normal * .22f).Within(.0001f));
-        float[] expected = { .26f, .26f * .5f, .26f * .6f, .049f * .7f, .64f * .8f };
+        float[] expected = { .34f, .26f * .5f, .18f * .6f, .165f * .7f, .64f * .8f };
         for (int i = 0; i < expected.Length; i++)
         {
             WorkshopMix.Preview(i);
@@ -93,7 +93,6 @@ public sealed class WorkshopMixTests
             Assert.That(sample.ignoreListenerPause && !sample.ignoreListenerVolume, Is.True);
             Assert.That(sample.isPlaying, Is.True, $"Preview {i}");
             Assert.That(sample.volume, Is.EqualTo(expected[i]).Within(.0001f));
-            Assert.That(sample.clip.length, Is.LessThan(2f));
             WorkshopMix.StopPreview();
             Assert.That(sample.isPlaying, Is.False);
         }
@@ -109,5 +108,32 @@ public sealed class WorkshopMixTests
         Time.timeScale = 1;
         yield return new WaitForSecondsRealtime(.4f);
         Assert.That(fan.volume, Is.EqualTo(normal).Within(.0001f));
+    }
+
+    [UnityTest]
+    public IEnumerator SliderAuditionsHaveDistinctSoundsAndCleanEdges()
+    {
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        WorkshopMix.Apply(1, 1, 0, 1, 1);
+        var expected = new[]
+        {
+            ("LevelChime", 1.2f), ("FirstLight preview", 4.68f), ("BorisServo preview", .64f),
+            ("WorkshopPower preview", 4.6f), ("BorisStay preview", 1.09f)
+        };
+        for (int i = 0; i < expected.Length; i++)
+        {
+            WorkshopMix.Preview(i);
+            var source = GameObject.Find("Sound preview").GetComponent<AudioSource>();
+            var clip = source.clip;
+            Assert.That(clip.name, Is.EqualTo(expected[i].Item1));
+            Assert.That(clip.length, Is.EqualTo(expected[i].Item2).Within(.001f));
+            Assert.That(source.volume == 0, Is.EqualTo(i == 2), "Muting effects must spare the master chime");
+            var edge = new float[clip.channels];
+            foreach (int offset in new[] { 0, clip.samples - 1 })
+            {
+                Assert.That(clip.GetData(edge, offset), Is.True);
+                foreach (float value in edge) Assert.That(Mathf.Abs(value), Is.LessThan(.0001f), clip.name);
+            }
+        }
     }
 }

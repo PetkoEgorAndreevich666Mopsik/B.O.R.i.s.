@@ -102,7 +102,8 @@ public sealed class MainMenuFlowTests
         yield return MenuCapture("02-credits");
         CollectionAssert.AreEqual(new[]
         {
-            "Авторы", "Бакалдин Кирилл\nМадреимов Алан\nПетько Егор\nТрепов Михаил", "Esc     Назад"
+            "Авторы", "Бакалдин Кирилл\nМадреимов Алан\nПетько Егор\nТрепов Михаил",
+            "Значки инструментов     Icons8 (icons8.com)", "Esc     Назад"
         }, GameObject.Find("Credits").GetComponentsInChildren<Text>().Select(t => t.text));
         Click(ButtonNamed("ReturnButton"));
         Click(ButtonNamed("QuitButton"));
@@ -221,6 +222,10 @@ public sealed class MainMenuFlowTests
         yield return SceneManager.LoadSceneAsync("main_menu");
         yield return MenuCapture("10-morning");
         Assert.That(GameObject.Find("Illustration").GetComponent<RawImage>().texture.name, Is.EqualTo("morning"));
+        // The Editor may move the pointer off the menu when its Game view gains focus.
+        // Start the keyboard sequence on Continue, just as a player hovering it would.
+        yield return Hover(ButtonNamed("ContinueButton"));
+        Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(ButtonNamed("ContinueButton").gameObject));
         yield return KeyStroke(Key.DownArrow);
         Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("NewGameButton"));
         yield return KeyStroke(Key.DownArrow);

@@ -44,9 +44,19 @@ namespace BORis
             scaler.referenceResolution = new Vector2(1280, 720) * (100f / UiScale);
         }
 
-        // Tablet, terminal and card already fill the available height. Leave the
-        // buttons on screen at large scales and honour a smaller size on request.
-        internal static float DocumentScale => Mathf.Min(1f, UiScale / 100f);
+        // Above 100% reclaim margins and let the existing best-fit labels use
+        // spare room. Keep the authored fontSize as the baseline for live changes.
+        internal static float DocumentZoom => Mathf.InverseLerp(100, 150, UiScale);
+        internal static void FitDocumentText(RectTransform panel, ref int appliedScale)
+        {
+            int scale = UiScale;
+            if (scale == appliedScale) return;
+            appliedScale = scale;
+            float factor = Mathf.Lerp(1f, 1.22f, DocumentZoom);
+            foreach (var label in panel.GetComponentsInChildren<Text>(true))
+                if (label.resizeTextForBestFit)
+                    label.resizeTextMaxSize = Mathf.RoundToInt(label.fontSize * factor);
+        }
 
         // The fixed rows of buttons must still fit in the same space as their hit targets.
         internal static float BenchScale(float width, float height)

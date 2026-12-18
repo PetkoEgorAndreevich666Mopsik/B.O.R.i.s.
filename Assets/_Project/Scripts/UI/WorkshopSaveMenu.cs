@@ -15,12 +15,16 @@ namespace BORis
         InteractionController interaction;
         SettingsMenu settings;
         RectTransform veil, home, sheet;
-        GameObject toast, previousFocus;
+        GameObject previousFocus;
+        CanvasGroup toast;
+        RectTransform receipt;
+        Image seal;
+        Text savedAt;
         Button resume, save, options, load, controls, exit, quit, returnTo, first;
         Text status, notice, summary, order, stamp, shortcuts, error;
         CursorLockMode previousCursor;
         bool previousVisibility, previousAudioPause, closing, leaving;
-        float previousScale, dismissAt;
+        float previousScale, shownAt, dismissAt;
         Action back;
 
         public bool IsOpen { get; private set; }
@@ -65,12 +69,33 @@ namespace BORis
             status = Label(home, "SaveStatus", "", 785, 679, 670, 96, 23, Gold);
             shortcuts = Label(home, "Shortcuts", "", 115, 790, 925, 52, 21, Muted);
             veil.gameObject.SetActive(false);
-            var banner = Box(canvas.transform, "QuickSave", 0, 0, 720, 76, Ink);
-            banner.rectTransform.anchorMin = banner.rectTransform.anchorMax = new Vector2(.5f, 1f);
-            banner.rectTransform.anchoredPosition = Vector2.down * 65;
-            toast = banner.gameObject;
-            notice = Label(toast.transform, "QuickSaveStatus", "", 14, 0, 692, 76, 22, Cream, false, TextAnchor.MiddleCenter);
-            toast.SetActive(false);
+            BuildReceipt(canvas.transform);
+        }
+
+        void BuildReceipt(Transform parent)
+        {
+            receipt = Frame(parent, "QuickSave", 0, 0, 324, 76);
+            receipt.anchorMin = receipt.anchorMax = receipt.pivot = new Vector2(.5f, 1f);
+            toast = receipt.gameObject.AddComponent<CanvasGroup>();
+            toast.blocksRaycasts = toast.interactable = false;
+            Box(receipt, "Shadow", 2, 4, 324, 76, new Color(0, 0, 0, .32f));
+            Box(receipt, "Paper", 0, 0, 324, 76, Ink);
+            Box(receipt, "Spine", 0, 0, 4, 76, Gold);
+            seal = Box(receipt, "Saved", 21, 19, 38, 38, Gold);
+            Box(seal.transform, "Check", 7, 21, 12, 4, Ink).transform.localRotation = Quaternion.Euler(0, 0, -45);
+            Box(seal.transform, "Tick", 12, 17, 21, 4, Ink).transform.localRotation = Quaternion.Euler(0, 0, 45);
+            notice = Label(receipt, "QuickSaveStatus", "", 75, 8, 243, 34, 22, Cream, true);
+            savedAt = Label(receipt, "SavedAt", "", 75, 37, 243, 30, 18, Muted);
+            receipt.gameObject.SetActive(false);
+        }
+
+        void AnimateReceipt()
+        {
+            float now = Time.unscaledTime;
+            if (now >= dismissAt) { receipt.gameObject.SetActive(false); return; }
+            float opacity = Mathf.SmoothStep(0, 1, Mathf.Min((now - shownAt) / .18f, (dismissAt - now) / .32f));
+            toast.alpha = opacity;
+            receipt.anchoredPosition = Vector2.down * (12 + 14 * opacity);
         }
 
         RectTransform Page(string name, string title)
@@ -100,7 +125,7 @@ namespace BORis
         void Update()
         {
             if (leaving || closing) return;
-            if (toast.activeSelf && Time.unscaledTime >= dismissAt) toast.SetActive(false);
+            if (receipt.gameObject.activeSelf) AnimateReceipt();
             var keys = Keyboard.current;
             if (keys == null) return;
             bool escape = keys.escapeKey.wasPressedThisFrame;
@@ -134,7 +159,7 @@ namespace BORis
             Time.timeScale = 0;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
-            toast.SetActive(false);
+            receipt.gameObject.SetActive(false);
             veil.gameObject.SetActive(true);
             bool ready = session.IsProgressReady;
             save.interactable = ready;
@@ -210,8 +235,6 @@ namespace BORis
                 ("R", "Выровнять"),
                 ("Esc", "Отменить действие или выйти")
             });
-            Label(sheet, "ToolIconCredit", "Значки инструментов     Icons8 (icons8.com)",
-                812, 790, 620, 54, 18, Muted, false, TextAnchor.MiddleRight);
             Focus(first = Item(sheet, "BackToPause", "Esc     Назад", 790, Home));
         }
 
@@ -352,19 +375,37 @@ namespace BORis
         {
             if (leaving || closing) return;
             bool saved = session.TrySaveNow(out string message);
-            if (saved) message = "Мастерская сохранена.";
-            WorkshopAudio.Play(saved ? WorkshopSound.PaperLift : WorkshopSound.Hint, .19f);
+            if (saved) message = "Мастерская сохранена";
+            WorkshopAudio.Play(saved ? WorkshopSound.PaperLift : WorkshopSound.Hint, saved ? .38f : .19f);
             if (IsOpen)
             {
-                status.text = message;
+                status.text = saved ? "Сохранено. Можно продолжать работу." : message;
                 RefreshStamp();
             }
             else
             {
+                seal.gameObject.SetActive(saved);
+                savedAt.gameObject.SetActive(saved);
+                if (saved)
+                {
+                    Place(notice, 75, 8, 243, 34);
+                    var time = new DateTime(session.LastSavedUtcTicks, DateTimeKind.Utc).ToLocalTime();
+                    savedAt.text = $"День {session.Day}    ·    {time:HH:mm:ss}";
+                }
+                else
+                {
+                    Place(notice, 16, 3, 296, 70);
+                    if (session.IsProgressReady) message = "Не удалось сохранить игру. Повторите попытку.";
+                }
                 notice.text = message;
+                notice.fontSize = saved ? 22 : 18;
+                notice.fontStyle = saved ? FontStyle.Bold : FontStyle.Normal;
                 notice.color = saved ? Cream : Gold;
+                receipt.localScale = Vector3.one * Mathf.Clamp(GameplaySettings.UiScale / 100f, .9f, 1.3f);
+                shownAt = Time.unscaledTime - (receipt.gameObject.activeSelf ? .18f : 0);
                 dismissAt = Time.unscaledTime + (saved ? 2f : 5f);
-                toast.SetActive(true);
+                receipt.gameObject.SetActive(true);
+                AnimateReceipt();
             }
         }
     }

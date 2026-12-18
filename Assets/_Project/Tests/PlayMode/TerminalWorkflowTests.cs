@@ -82,6 +82,46 @@ public sealed class TerminalWorkflowTests
     }
 
     [UnityTest]
+    public IEnumerator LargePanelsKeepTheProjectionAndCardActionsOnScreen()
+    {
+        using var preferences = new SettingsSnapshot();
+        GameplaySettings.UiScale = 150;
+        yield return OpenTerminal(new WorkshopProgress
+            { version = 2, nextOrder = "A-001", visitorCalled = true, hasSolderingStation = true });
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var description = GameObject.Find("EquipmentDescription").GetComponent<Text>();
+        yield return WorkshopTabletTests.CheckPanel(player.View, (RectTransform)description.transform.parent, "terminal");
+        yield return null;
+        var projection = GameObject.Find("Terminal model projection").GetComponent<RawImage>().rectTransform;
+        Assert.That(projection.rect.height, Is.EqualTo(projection.rect.width));
+        Assert.That(description.resizeTextMaxSize, Is.GreaterThan(description.fontSize));
+        yield return Click("MailTab");
+        Assert.That(Read("Terminal title"), Is.EqualTo("Мира"));
+        yield return Click("CloseEquipmentButton");
+        Assert.That(interaction.IsAtEquipmentShop, Is.False);
+
+        var window = session.Window;
+        var from = window.SendButton.bounds.center + window.transform.forward * 1.65f;
+        var controller = player.GetComponent<CharacterController>();
+        controller.enabled = false;
+        player.transform.position = new Vector3(from.x, .05f, from.z);
+        controller.enabled = true;
+        MainMenuFlowTests.LookAt(player, window.SendButton.bounds.center);
+        yield return null;
+        yield return PlayInput.Click();
+        yield return new WaitForSeconds(.25f);
+        Assert.That(interaction.ReadingCard, Is.True);
+        var accept = (RectTransform)ButtonNamed("AcceptOrder").transform;
+        yield return WorkshopTabletTests.CheckPanel(player.View, (RectTransform)accept.parent, "card");
+        yield return null;
+        yield return PlayInput.Click(accept.TransformPoint(accept.rect.center));
+        Assert.That(session.ActiveOrder?.OrderId, Is.EqualTo("A-001"));
+        var close = (RectTransform)ButtonNamed("CloseCard").transform;
+        yield return PlayInput.Click(close.TransformPoint(close.rect.center));
+        Assert.That(interaction.ReadingCard, Is.False);
+    }
+
+    [UnityTest]
     public IEnumerator LetterOpensSameRequestAndCallingDoesNotAcceptIt()
     {
         yield return OpenTerminal(new WorkshopProgress { version = 2, nextOrder = "A-001", hasSolderingStation = true });

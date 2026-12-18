@@ -15,7 +15,7 @@ public sealed class MenuWorkshopViewTests
 {
     const string Mira = "A-001";
 
-    static string Seed(float hour, float storm)
+    internal static string Seed(float hour, float storm)
     {
         string path = WorkshopProfiles.PathFor(2);
         var snapshot = new WorkshopProgress
@@ -31,7 +31,7 @@ public sealed class MenuWorkshopViewTests
         return path;
     }
 
-    static IEnumerator WaitForRoom()
+    internal static IEnumerator WaitForRoom()
     {
         yield return new WaitUntil(() => Object.FindAnyObjectByType<MenuWorkshopView>()?.Ready == true,
             TimeSpan.FromSeconds(20), () => Assert.Fail("The live menu did not load"));
@@ -81,7 +81,7 @@ public sealed class MenuWorkshopViewTests
 
 #if UNITY_EDITOR
     [UnityTest]
-    public IEnumerator LockedWorkshopCanRetryAndMoveTheCamera()
+    public IEnumerator LockedWorkshopCanRetryThenFadeIntoTheSameRoom()
     {
         var file = Seed(9.25f, 0);
         yield return SceneManager.LoadSceneAsync("main_menu");
@@ -93,21 +93,96 @@ public sealed class MenuWorkshopViewTests
         yield return null;
         Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("main_menu"));
         Assert.That(preview.Ready, Is.True);
-        preview.TryCameraMove = true;
-        var view = Camera.main;
-        var eye = view.transform.position;
-        var label = GameObject.Find("MenuCanvas").GetComponentInChildren<Text>();
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        var camera = Camera.main;
+        var surf = GameObject.Find("MenuBackdrop").GetComponents<AudioSource>()[0].clip;
+        var eye = camera.transform.position;
         menu.ContinueIntroduction();
-        for (int i = 1; i <= 3; i++)
-        {
-            yield return new WaitForSecondsRealtime(.28f);
-            Assert.That(view != null && Vector3.Distance(view.transform.position, eye) > .01f);
-            MainMenuFlowTests.SaveFrame(view, label, "move-" + i);
-        }
-        yield return new WaitUntil(() => SceneManager.GetActiveScene().name == "CoastalWorkshop",
-            TimeSpan.FromSeconds(20), () => Assert.Fail("Could not retry"));
         yield return null;
+        var cover = GameObject.Find("Transition").GetComponent<Image>();
+        float previous = 0;
+        int closing = 0, opening = 0;
+        bool dark = false;
+        float deadline = Time.realtimeSinceStartup + 15;
+        while (cover)
+        {
+            Assert.That(Time.realtimeSinceStartup, Is.LessThan(deadline), "Fade did not end");
+            float alpha = cover.color.a;
+            Assert.That(Mathf.Abs(alpha - previous), Is.LessThan(.19f));
+            if (alpha == 1) dark = true;
+            if (alpha < previous) { Assert.That(dark); opening++; }
+            if (alpha > previous) { Assert.That(!dark || alpha == 1); closing++; }
+            if (!dark) Assert.That(camera.transform.position, Is.EqualTo(eye));
+            previous = alpha;
+            yield return null;
+        }
+        Assert.That(closing, Is.GreaterThan(6));
+        Assert.That(opening, Is.GreaterThan(6));
+        Assert.That(previous, Is.LessThan(.05f));
+        Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("CoastalWorkshop"));
+        Assert.That(SceneManager.sceneCount, Is.EqualTo(1));
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>(), Is.SameAs(session));
+        Assert.That(Object.FindObjectsByType<AudioListener>(), Has.Length.EqualTo(1));
+        Assert.That(Object.FindObjectsByType<EventSystem>(), Has.Length.EqualTo(1));
+        Assert.That(session.Arrival.Connected && session.Window.enabled && session.enabled, Is.True);
+        Assert.That(session.Companion.Walk.AtCounter, Is.True);
+        Assert.That(session.SavePath, Is.EqualTo(file));
+        var wind = Object.FindAnyObjectByType<WorkshopAmbience>().transform.Find("BalconyWind").GetComponent<AudioSource>();
+        Assert.That(wind.clip, Is.SameAs(surf));
+        Assert.That(wind.loop && wind.isPlaying, Is.True);
+        Assert.That(session.TrySaveNow(out var reason), Is.True, reason);
+        Assert.That(new WorkshopProgressStore(file, 2).TryLoad(out var data, out reason), Is.True, reason);
+        Assert.That(data.activeOrder, Is.EqualTo(Mira));
+        Assert.That(data.customer.stickerLifted, Is.True);
+        Assert.That(data.playSeconds, Is.GreaterThan(172));
+        Assert.That(data.coast.hour, Is.GreaterThan(9.25f));
+        Assert.That(data.arrival.connected, Is.True);
+    }
+
+    [UnityTest]
+    public IEnumerator ChangingSlotDuringFadeCancelsWithoutWritingAndAllowsRetry()
+    {
+        string other = WorkshopProfiles.PathFor(1);
+        Assert.That(new WorkshopProgressStore(other, 2).TryReset(new WorkshopProgress
+            { version = 2, day = 1, nextOrder = "boris-introduction", hasSolderingStation = true }, out _));
+        var file = Seed(9.25f, 0);
+        var before = File.ReadAllBytes(file);
+        var neighbour = File.ReadAllBytes(other);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return WaitForRoom();
+        var menu = Object.FindAnyObjectByType<MainMenu>();
+        menu.ContinueIntroduction();
+        Assert.That(WorkshopProfiles.TrySelect(1, out _));
+        yield return new WaitUntil(() => !Object.FindAnyObjectByType<WorkshopTransition>(),
+            TimeSpan.FromSeconds(10), () => Assert.Fail("Failed to cancel"));
+        Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("main_menu"));
+        Assert.That(GameObject.Find("MenuCanvas").GetComponent<GraphicRaycaster>().enabled);
+        Assert.That(GameObject.Find("ContinueButton").GetComponent<Button>().IsInteractable());
+        CollectionAssert.AreEqual(before, File.ReadAllBytes(file));
+        CollectionAssert.AreEqual(neighbour, File.ReadAllBytes(other));
+        menu.ContinueIntroduction();
+        yield return new WaitUntil(() => !Object.FindAnyObjectByType<WorkshopTransition>(),
+            TimeSpan.FromSeconds(10), () => Assert.Fail("Could not retry"));
         Assert.That(Object.FindAnyObjectByType<WorkshopSession>().SavePath, Is.EqualTo(file));
+        CollectionAssert.AreEqual(neighbour, File.ReadAllBytes(other));
+    }
+
+    [UnityTest]
+    public IEnumerator ChangedFileWhileMenuIsOpenReloadsFromDisk()
+    {
+        var store = new WorkshopProgressStore(Seed(9.25f, 0), 2);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return WaitForRoom();
+        var staged = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(store.TryLoad(out var data, out _));
+        data.balance = 419;
+        Assert.That(store.TrySave(data, out _));
+        Object.FindAnyObjectByType<MainMenu>().ContinueIntroduction();
+        yield return new WaitUntil(() => !Object.FindAnyObjectByType<WorkshopTransition>(),
+            TimeSpan.FromSeconds(20), () => Assert.Fail("Continue did not complete"));
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(staged == null, Is.True);
+        Assert.That(session.Balance, Is.EqualTo(419));
     }
 
     // Batch mode has no visible Game view. Draw a real 720p frame including the
@@ -125,7 +200,7 @@ public sealed class MenuWorkshopViewTests
 
         public void Draw()
         {
-            if (!camera)
+            if (!camera || !camera.isActiveAndEnabled)
             {
                 camera = Camera.main;
                 previous = camera.targetTexture;
@@ -165,14 +240,14 @@ public sealed class MenuWorkshopViewTests
     }
 
     [UnityTest]
-    public IEnumerator CompareCameraWithFade()
+    public IEnumerator MeasureContinueWithStagedRoom()
     {
         if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
             Assert.Ignore("The transition benchmark requires graphics.");
-        var rows = new List<string> { "run,mode,menuToRoomMs,clickToPlayMs,frame,elapsedMs,frameMs,phase" };
+        var rows = new List<string> { "run,mode,menuToRoomMs,clickToActiveMs,frame,elapsedMs,frameMs,phase,clickToVisibleMs" };
         int run = 0;
         Seed(18.75f, .86f);
-        foreach (bool move in new[] { false, true, true, false })
+        while (run < 4)
         {
             double menuStart = Time.realtimeSinceStartupAsDouble;
             yield return SceneManager.LoadSceneAsync("main_menu");
@@ -180,8 +255,7 @@ public sealed class MenuWorkshopViewTests
                 TimeSpan.FromSeconds(20), () => Assert.Fail("No preview"));
             double background = (Time.realtimeSinceStartupAsDouble - menuStart) * 1000;
             yield return new WaitForSecondsRealtime(.7f);
-            var preview = Object.FindAnyObjectByType<MenuWorkshopView>();
-            preview.TryCameraMove = move;
+            var staged = Object.FindAnyObjectByType<WorkshopSession>();
             var menu = Object.FindAnyObjectByType<MainMenu>();
             var frames = new List<double>(512);
             using var output = new OffscreenView();
@@ -203,15 +277,19 @@ public sealed class MenuWorkshopViewTests
             Assert.That(Object.FindAnyObjectByType<InteractionController>(), Is.Not.Null);
             Assert.That(Object.FindAnyObjectByType<WorkshopSession>().ActiveOrder.OrderId, Is.EqualTo(Mira));
             double total = frames[^1];
-            string mode = move ? "camera" : "fade";
+            Assert.That(Object.FindAnyObjectByType<WorkshopSession>(), Is.SameAs(staged));
+            string mode = "fade";
             run++;
+            yield return new WaitUntil(() => !Object.FindAnyObjectByType<WorkshopTransition>(),
+                TimeSpan.FromSeconds(20), () => Assert.Fail("Transition did not finish"));
+            double visible = (Time.realtimeSinceStartupAsDouble - start) * 1000;
             for (int i = 0; i < frames.Count; i++)
             {
                 double dt = frames[i] - (i > 0 ? frames[i - 1] : 0);
                 string phase = i == frames.Count - 1 ? "activation" : "transition";
-                rows.Add(FormattableString.Invariant($"{run},{mode},{background:F3},{total:F3},{i + 1},{frames[i]:F3},{dt:F3},{phase}"));
+                rows.Add(FormattableString.Invariant($"{run},{mode},{background:F3},{total:F3},{i + 1},{frames[i]:F3},{dt:F3},{phase},{visible:F3}"));
             }
-            Debug.Log($"Menu trial {run} {mode}: {background:F1} ms to preview, {total:F1} ms to play, {frames.Count} frames.");
+            Debug.Log($"Menu trial {run} {mode}: {background:F1} ms to preview, {total:F1} ms to activate, {visible:F1} ms to full visibility.");
         }
         string directory = Environment.GetEnvironmentVariable("BORIS_EVIDENCE");
         if (!string.IsNullOrEmpty(directory))

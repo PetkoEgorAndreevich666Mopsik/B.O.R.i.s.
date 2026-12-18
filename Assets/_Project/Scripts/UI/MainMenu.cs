@@ -278,9 +278,19 @@ namespace BORis
         {
             starting = true;
             canvas.GetComponent<GraphicRaycaster>().enabled = false;
+            if (resume && workshopScene == "CoastalWorkshop")
+            {
+                WorkshopTransition.Begin(atmosphere, WorkshopProfiles.PathFor(last), () =>
+                {
+                    starting = false;
+                    canvas.GetComponent<GraphicRaycaster>().enabled = true;
+                    status.text = "Запись недоступна. Выберите мастерскую заново.";
+                    Focus(continueButton);
+                });
+                return;
+            }
             WorkshopSession.SelectMenuProfile(introduction);
-            var loading = SceneManager.LoadSceneAsync(introduction ? workshopScene : "WorkshopPrototype");
-            if (resume && atmosphere.Live) atmosphere.View.Enter(loading);
+            SceneManager.LoadSceneAsync(introduction ? workshopScene : "WorkshopPrototype");
         }
 
         public void Quit()

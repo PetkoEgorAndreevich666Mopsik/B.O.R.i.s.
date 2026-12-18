@@ -17,6 +17,7 @@ namespace BORis
         static readonly Quaternion Across = Quaternion.Euler(0, -90f, 0);
         static readonly Quaternion CounterFacing = Quaternion.Euler(0, 90f, 0);
         static readonly Quaternion WorkshopFacing = Quaternion.Euler(0, -57f, 0);
+        static readonly Quaternion MenuFacing = Quaternion.Euler(0, -21f, 0);
         static readonly Quaternion RightRest = Quaternion.Euler(0, 0, -70f);
         static readonly Quaternion LeftRest = Quaternion.Euler(0, 0, -10f);
         readonly Transform[] legs = new Transform[2], feet = new Transform[2];
@@ -24,6 +25,7 @@ namespace BORis
         readonly Pose[] planted = new Pose[2];
         readonly Quaternion[] seated = new Quaternion[2];
         Transform pivot, left, right, head, player;
+        BorisMount menuArm;
         BorisRamp ramp;
         Pose rest;
         Quaternion seatedRight, seatedLeft, seatedHead;
@@ -128,19 +130,60 @@ namespace BORis
             AtCounter = true;
         }
 
-        // Menu Boris starts turned towards the camera, already on his feet.
-        // Use the same two planted steps as the final turn of the opening.
-        internal IEnumerator FaceWorkshopFromMenu()
+        // The camera-facing stance puts the new gripper beside the belt vents.
+        // Give it room without changing the end of the walk in the workshop.
+        internal void BeginMenuPose()
         {
-            if (!AtCounter || IsWalking) yield break;
+            menuArm = left.GetComponentInParent<BorisMount>();
+            pivot.SetPositionAndRotation(ramp.Counter + new Vector3(.22f, BodyHeight, 0), MenuFacing);
             for (int i = 0; i < 2; i++)
             {
                 scale[i] = legs[i].localScale;
                 planted[i] = CurrentSole(i);
                 feet[i].SetParent(legs[i].parent, true);
             }
-            yield return Turn(ramp.Counter, WorkshopFacing);
+            PoseInMenu(0);
+        }
+
+        internal void PoseInMenu(float elapsed)
+        {
+            const float lookTime = 9.5f;
+            float cycle = Mathf.Repeat(elapsed, lookTime * 2);
+            float t = Mathf.Repeat(cycle, lookTime);
+            float look = Ease(t, 3.6f, 4.47f) - Ease(t, 8f, 8.68f);
+            // Eyes lead. The struts take the weight a moment later, with both soles planted.
+            float follow = Ease(t, 3.86f, 4.98f) - Ease(t, 8.18f, 9.26f);
+            float settle = Ease(t, 4.12f, 4.85f) - Ease(t, 4.85f, 5.58f);
+            float weight = follow * (cycle < lookTime ? 1f : .65f);
+
+            // A single greeting on arrival, then an occasional check of the repaired claw.
+            float greet = Ease(elapsed, .68f, 1.52f) - Ease(elapsed, 2.24f, 3.15f);
+            float flick = Ease(elapsed, 1.52f, 1.84f) - Ease(elapsed, 1.84f, 2.17f);
+            float check = Ease(cycle, 10.2f, 10.94f) - Ease(cycle, 11.92f, 12.65f);
+            float pinch = Ease(cycle, 11.06f, 11.32f) - Ease(cycle, 11.52f, 11.91f);
+            Vector3 centre = (planted[0].position + planted[1].position) * .5f;
+            var shift = new Vector3(.042f * weight - .017f * greet,
+                BodyHeight - .011f * weight - .007f * settle, -.012f * check);
+            pivot.SetPositionAndRotation(centre + MenuFacing * shift,
+                MenuFacing * Quaternion.Euler(1.2f * check, -7f * weight, -1.65f * weight + 1.1f * greet));
+            for (int i = 0; i < 2; i++) PoseLeg(i, planted[i]);
+
+            right.localRotation = Quaternion.Euler(12f * greet - 6f * weight, 0,
+                102f * greet - 15f * flick + 4f * settle) * RightRest;
+            left.localRotation = Quaternion.Euler(27f * check + 7f * weight, 0,
+                -5f * check - 5f * weight + 2f * greet) * LeftRest;
+            menuArm.SetGrip(2f * pinch - check);
+
+            // Compensate the torso turn at the neck to keep the original gaze in world space.
+            float pitch = 2 - 11 * look + .9f * Mathf.Sin(t * (6 * Mathf.PI / lookTime));
+            head.rotation = MenuFacing * Quaternion.Euler(pitch, 19 - 36 * look, -3 + 4 * look);
+        }
+
+        internal void EndMenuPose()
+        {
+            menuArm.SetGrip(0);
             for (int i = 0; i < 2; i++) ResetLeg(i, Quaternion.identity);
+            PlaceAtCounter();
         }
 
         // The coast route uses the clear aisle on the sea side of the bench.

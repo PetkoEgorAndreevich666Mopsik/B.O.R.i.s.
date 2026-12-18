@@ -19,6 +19,7 @@ namespace BORis
         bool left;
         float openedAt, stampedAt;
         int closedFrame = -1;
+        int textScale;
         public bool Visible => root != null && root.gameObject.activeSelf;
         public bool BlocksInput => Visible || closedFrame == Time.frameCount;
 
@@ -142,10 +143,16 @@ namespace BORis
         void UpdateLayout()
         {
             closeLabel.text = RepairHUD.ShowControlHints ? "Esc   Закрыть" : "Закрыть";
-            float scale = GameplaySettings.DocumentScale * Mathf.Min(root.rect.width / 1150f, root.rect.height / 706f);
+            GameplaySettings.FitDocumentText(sheet, ref textScale);
+            float zoom = GameplaySettings.DocumentZoom;
+            // Leave the opposite half free for the visitor, even at 4:3.
+            float inset = Mathf.Lerp(38, 18, zoom);
+            float scale = Mathf.Min(1f, GameplaySettings.UiScale * .01f) * Mathf.Min(
+                root.rect.width / (2 * (sheet.rect.width + inset + 7)),
+                root.rect.height / (sheet.rect.height + Mathf.Lerp(96, 32, zoom)));
             float t = Mathf.SmoothStep(0, 1, (Time.time - openedAt) / .22f);
             sheet.localScale = Vector3.one * scale;
-            sheet.anchoredPosition = new Vector2((left ? 1 : -1) * (8 + 30 * t), -14 * (1 - t)) * scale;
+            sheet.anchoredPosition = new Vector2((left ? 1 : -1) * Mathf.Lerp(8, inset, t), -14 * (1 - t)) * scale;
             if (!stamp.gameObject.activeSelf) return;
             error.text = RepairHUD.ShowControlHints
                 ? SettingsMenu.ToggleHoldEnabled ? "Нажмите на корпус, затем на опору верстака." : "Удерживайте ЛКМ на корпусе и отпустите над опорой верстака."

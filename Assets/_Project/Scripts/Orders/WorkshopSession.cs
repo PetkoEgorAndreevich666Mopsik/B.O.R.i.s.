@@ -5,6 +5,7 @@ namespace BORis
     public sealed partial class WorkshopSession : MonoBehaviour
     {
         static bool loadIntroduction;
+        static string selectedPath;
         [SerializeField] bool standaloneIntroduction;
         bool savedAtWorkbench, savedCoverParked;
         int savedCleanZones;
@@ -127,7 +128,11 @@ namespace BORis
         public bool IsBorisWalking => IsIntroductionPending && workbench != null && workbench.LeavingBench;
         public RobotRepair Companion { get; private set; }
         public bool IntroductionCheckpointPending { get; private set; }
-        internal static void SelectMenuProfile(bool introduction) => loadIntroduction = introduction;
+        internal static void SelectMenuProfile(bool introduction, string path = null)
+        {
+            loadIntroduction = introduction;
+            selectedPath = path;
+        }
         public OrderDefinition OfferedOrder
         {
             get
@@ -164,12 +169,14 @@ namespace BORis
 
         void Start()
         {
+            if (IsProgressReady) return; // Already restored by the title screen.
             if (standaloneIntroduction) weather = FindAnyObjectByType<CoastalWeather>();
             UsesIntroductionProfile = standaloneIntroduction || loadIntroduction;
             loadIntroduction = false;
             string path = standaloneIntroduction
-                ? WorkshopProgressStore.CoastalPath
+                ? selectedPath ?? WorkshopProgressStore.CoastalPath
                 : UsesIntroductionProfile ? WorkshopProgressStore.IntroductionPath : WorkshopProgressStore.DefaultPath;
+            selectedPath = null;
             progressStore = new WorkshopProgressStore(path, UsesIntroductionProfile ? 2 : 1);
             PrepareBench();
             TryReloadProgress(out _);
@@ -196,6 +203,29 @@ namespace BORis
             PrepareBench();
             string reason = "";
             return RestoreSnapshot(data, ref reason);
+        }
+
+        // Only a matching, freshly read file may turn the staged room into a writable session.
+        internal void ResumeMenu(WorkshopProgressStore store, WorkshopProgress data, PlayerController player)
+        {
+            progressStore = store;
+            PreparePlayer(player, false, data);
+            leavingWorkshop = false;
+            enabled = true;
+        }
+
+        void PreparePlayer(PlayerController player, bool firstArrival, WorkshopProgress data)
+        {
+            if (player == null) return;
+            Transform start = firstArrival && opening != null ? opening.CorridorStart : introductionStart;
+            if (start != null) player.PlaceAt(start);
+            if (!standaloneIntroduction) return;
+            var arrival = data?.arrival ?? default;
+            // Pre-tablet v2 repairs already had access to the repair journal.
+            if (!arrival.visited && (!IsIntroductionPending || ActiveOrder != null))
+                arrival.visited = arrival.caseOpen = arrival.tabletTaken = arrival.connected = arrival.messageSeen = true;
+            Arrival = gameObject.AddComponent<FirstArrival>();
+            Arrival.Prepare(this, player, firstArrival && !arrival.visited, arrival);
         }
 
         public bool TryReloadProgress(out string reason)
@@ -295,18 +325,7 @@ namespace BORis
                     if (weather != null && data != null) coast = weather.Restore(data.coast);
                     bool firstArrival = introduction && restoredOrder == null && !visitorCalled && !coast.started;
                     if (opening != null) opening.Prepare(firstArrival, standaloneIntroduction && introduction);
-                    Transform start = firstArrival && opening != null ? opening.CorridorStart : introductionStart;
-                    var player = FindAnyObjectByType<PlayerController>();
-                    if (start != null && player != null) player.PlaceAt(start);
-                    if (standaloneIntroduction && player != null)
-                    {
-                        var arrival = data?.arrival ?? default;
-                        // Pre-tablet v2 repairs already had access to the repair journal.
-                        if (!arrival.visited && (!introduction || restoredOrder != null))
-                            arrival.visited = arrival.caseOpen = arrival.tabletTaken = arrival.connected = arrival.messageSeen = true;
-                        Arrival = gameObject.AddComponent<FirstArrival>();
-                        Arrival.Prepare(this, player, firstArrival && !arrival.visited, arrival);
-                    }
+                    PreparePlayer(FindAnyObjectByType<PlayerController>(), firstArrival, data);
                     if (standaloneIntroduction)
                     {
                         if (opening != null && data != null) opening.Restore(data.room);

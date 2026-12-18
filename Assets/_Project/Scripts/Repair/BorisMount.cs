@@ -17,6 +17,7 @@ namespace BORis
         static readonly Color Cooled = new(.46f, .51f, .5f);
         Material paint;
         Transform slot, receiver, guide;
+        Transform innerFinger, outerFinger;
         Renderer rim;
         BoxCollider socket;
         Vector3 weldPosition;
@@ -133,9 +134,24 @@ namespace BORis
             Piece(Part, "Stripe", new(0, -.195f, 0), new(.14f, .038f, .15f), Accent);
             Piece(Part, "Cuff", new(0, -.355f, 0), new(.15f, .078f, .155f), Steel);
             Piece(Part, "Palm", new(0, -.42f, 0), new(.132f, .061f, .119f), Accent);
-            for (int side = -1; side <= 1; side += 2)
-                Piece(Part, "Finger", new(side * .049f, -.484f, 0), new(.043f, .11f, .075f), Steel)
-                    .transform.localRotation = Quaternion.Euler(0, 0, -side * 9);
+            innerFinger = Piece(Part, "Finger", Vector3.zero, new(.043f, .11f, .075f), Steel).transform;
+            outerFinger = Piece(Part, "Finger", Vector3.zero, new(.043f, .11f, .075f), Steel).transform;
+            SetGrip(0);
+        }
+
+        // The mesh pivots are at the centres of the fingers. Keep their upper
+        // ends fixed at the palm as the jaws open (-1) and close (+1).
+        internal void SetGrip(float amount)
+        {
+            PoseFinger(innerFinger, 1);
+            PoseFinger(outerFinger, -1);
+            void PoseFinger(Transform finger, int side)
+            {
+                var rest = Quaternion.Euler(0, 0, -side * 9);
+                var rotation = Quaternion.Euler(0, 0, -side * (9 + 10 * amount));
+                var hinge = new Vector3(side * .049f, -.484f, 0) + rest * (Vector3.up * .055f);
+                finger.SetLocalPositionAndRotation(hinge + rotation * (Vector3.down * .055f), rotation);
+            }
         }
 
         void BuildLeg(int index)

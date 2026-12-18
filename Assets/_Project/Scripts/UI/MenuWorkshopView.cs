@@ -1,8 +1,5 @@
-using System.Collections;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
-using UnityEngine.UI;
 
 namespace BORis
 {
@@ -13,17 +10,13 @@ namespace BORis
     {
         [SerializeField] InteractionController player;
         [SerializeField] GameObject input, ambience;
-        [SerializeField] Transform threshold;
         WorkshopSession session;
         MenuAtmosphere menu;
         Camera view;
-        Transform head;
         Light bounce;
-        AsyncOperation loading;
+        float poseStart, framedAspect;
+        Vector3 anchor;
         public bool Ready { get; private set; }
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        public bool TryCameraMove { get; set; }
-#endif
 
         void Awake()
         {
@@ -54,98 +47,79 @@ namespace BORis
             var mode = RenderSettings.ambientMode;
             var light = RenderSettings.ambientLight;
             var reflection = RenderSettings.reflectionIntensity;
-            SceneManager.SetActiveScene(title);
+            // Unparented actors and props must belong to the room after the title unloads.
+            bool staged;
+            try { staged = session.StageMenu(menu.Snapshot); }
+            finally { SceneManager.SetActiveScene(title); }
             RenderSettings.sun = sun;
             RenderSettings.skybox = sky;
             RenderSettings.ambientMode = mode;
             RenderSettings.ambientLight = light;
             RenderSettings.reflectionIntensity = reflection;
 
-            if (!session.StageMenu(menu.Snapshot) || session.Companion == null) return;
-            head = session.Companion.TalkAnchor;
+            if (!staged || session.Companion == null) return;
             view = Camera.main;
             view.CopyFrom(player.GetComponent<PlayerController>().View);
             view.fieldOfView = 48;
-            var body = session.Companion.InspectionPivot;
-            body.rotation = Quaternion.Euler(0, -21f, 0);
-            var eye = body.position + new Vector3(.04f, .47f, -2.82f);
-            var focus = body.position + new Vector3(-.84f, -.08f, 0);
-            view.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(focus - eye));
+            session.Companion.Walk.BeginMenuPose();
+            poseStart = Time.unscaledTime;
+            anchor = session.Companion.InspectionPivot.position;
+            FrameCounter();
             if (session.Opening.Capture().windowLight)
             {
                 bounce = new GameObject("Counter reflection").AddComponent<Light>();
                 bounce.transform.SetParent(transform, false);
-                bounce.transform.position = body.position + new Vector3(-1.14f, .97f, -1.04f);
+                bounce.transform.position = anchor + new Vector3(-1.14f, .97f, -1.04f);
                 bounce.color = new Color(1f, .74f, .47f);
                 bounce.range = 3.8f;
                 bounce.intensity = 2.1f;
+                // Catch the edge of the raised hand against the dark window frame.
+                var rim = new GameObject("Window reflection").AddComponent<Light>();
+                rim.transform.SetParent(bounce.transform, false);
+                rim.transform.position = anchor + new Vector3(1.66f, .72f, -.12f);
+                rim.color = new Color(.68f, .84f, 1f);
+                rim.range = 1.65f;
+                rim.intensity = .85f;
             }
             Ready = true;
         }
 
+        void FrameCounter()
+        {
+            // Reframe a resized window from the planted stance, never from a moving shoulder.
+            framedAspect = view.aspect;
+            var eye = anchor + new Vector3(.04f, .47f, -2.82f);
+            float offset = Mathf.Lerp(-.45f, -.84f, Mathf.InverseLerp(1.25f, 1.7f, framedAspect));
+            var focus = anchor + new Vector3(offset, -.08f, 0);
+            view.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(focus - eye));
+        }
+
         void Update()
         {
-            if (!Ready || head == null || loading != null) return;
-            // A quiet look from the receiving counter back to the room.
-            float t = Mathf.Repeat(Time.unscaledTime, 9.5f);
-            float turn = Mathf.SmoothStep(0, 1, (t - 3.6f) / .87f) - Mathf.SmoothStep(0, 1, (t - 8f) / .68f);
-            head.localRotation = Quaternion.Euler(2 - 11 * turn + .9f * Mathf.Sin(t * 1.98f), 19 - 36 * turn, -3 + 4 * turn);
+            if (!Ready) return;
+            if (!Mathf.Approximately(view.aspect, framedAspect)) FrameCounter();
+            session.Companion.Walk.PoseInMenu(Time.unscaledTime - poseStart);
         }
 
-        internal void Enter(AsyncOperation operation)
+        internal AsyncOperation Resume(WorkshopProgressStore store, WorkshopProgress data)
         {
-            loading = operation;
-            loading.allowSceneActivation = false;
-            bool move = false;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            // Both candidates remain available for measurement until the player build.
-            move = TryCameraMove || Keyboard.current?.shiftKey.isPressed == true;
-#endif
-            StartCoroutine(Transition(move));
-        }
-
-        IEnumerator Transition(bool move)
-        {
-            var from = new Pose(view.transform.position, view.transform.rotation);
-            var target = player.GetComponent<PlayerController>().View;
-            var destination = threshold.TransformPoint(target.transform.localPosition);
-            var looking = head.localRotation;
-            if (move) StartCoroutine(session.Companion.Walk.FaceWorkshopFromMenu());
-            var group = menu.gameObject.AddComponent<CanvasGroup>();
-            group.interactable = false;
-            var veil = new GameObject("Transition", typeof(RectTransform)).AddComponent<Image>();
-            veil.rectTransform.SetParent(menu.transform, false);
-            veil.rectTransform.anchorMin = Vector2.zero;
-            veil.rectTransform.anchorMax = Vector2.one;
-            veil.rectTransform.offsetMin = veil.rectTransform.offsetMax = Vector2.zero;
-            float duration = move ? 1.24f : .23f;
-            for (float elapsed = 0; elapsed < duration; elapsed += Time.unscaledDeltaTime)
-            {
-                float t = Mathf.SmoothStep(0, 1, elapsed / duration);
-                if (move)
-                {
-                    group.alpha = 1f - Mathf.SmoothStep(0, 1, elapsed / .22f);
-                    view.transform.SetPositionAndRotation(Vector3.Lerp(from.position, destination, t),
-                        Quaternion.Slerp(from.rotation, threshold.rotation, t));
-                    view.fieldOfView = Mathf.Lerp(48, target.fieldOfView, t);
-                    head.localRotation = Quaternion.Slerp(looking, Quaternion.Euler(3, 0, 0), t);
-                    if (bounce) bounce.intensity = 2.1f * (1 - t);
-                }
-                veil.color = new Color(.01f, .018f, .018f, move ? 0 : t);
-                yield return null;
-            }
-            if (move)
-            {
-                view.transform.SetPositionAndRotation(destination, threshold.rotation);
-                view.fieldOfView = target.fieldOfView;
-            }
-            else veil.color = Color.black;
-            loading.allowSceneActivation = true;
-        }
-
-        void OnDisable()
-        {
-            if (loading != null && !loading.isDone) loading.allowSceneActivation = true;
+            Ready = false;
+            enabled = false;
+            session.Companion.Walk.EndMenuPose();
+            if (bounce) Destroy(bounce.gameObject);
+            var title = menu.gameObject.scene;
+            SceneManager.SetActiveScene(gameObject.scene);
+            menu.HandOffSurf(ambience.GetComponent<CoastalSurf>());
+            // Release the menu camera, listener and event system before activating theirs.
+            foreach (var root in title.GetRootGameObjects()) root.SetActive(false);
+            player.gameObject.SetActive(true);
+            input.SetActive(true);
+            ambience.GetComponent<WorkshopAmbience>().FadeInFromMenu();
+            ambience.SetActive(true);
+            session.ResumeMenu(store, data, player.GetComponent<PlayerController>());
+            session.Window.enabled = true;
+            GetComponent<WorkshopDebugPanel>().enabled = true;
+            return SceneManager.UnloadSceneAsync(title);
         }
     }
 }

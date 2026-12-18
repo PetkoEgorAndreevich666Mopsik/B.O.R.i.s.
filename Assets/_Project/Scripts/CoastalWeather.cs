@@ -56,7 +56,8 @@ namespace BORis
             originalAmbient=RenderSettings.ambientLight;
             clock=transform.Find("Workshop/Shift clock").GetComponentInChildren<UnityEngine.UI.Text>();
             session=FindAnyObjectByType<WorkshopSession>();
-            player=FindAnyObjectByType<InteractionController>();
+            // In the title scene the workshop player stays inactive until Continue.
+            player=FindAnyObjectByType<InteractionController>(FindObjectsInactive.Include);
             daylight=session.Opening.transform.Find("Diffuse daylight from glazing").GetComponent<Light>();
             rain=GetComponentInChildren<ParticleSystem>();
             Apply();

@@ -13,6 +13,8 @@ namespace BORis
         static readonly Color Ink = new Color32(241, 235, 216, 255);
         static readonly Color Mint = new Color32(129, 230, 207, 255);
         static readonly Color Amber = new Color32(255, 184, 94, 255);
+        static readonly Vector2 PanelSize = new(1024, 632);
+        int textScale;
         RectTransform frame, screen;
         Button[] tabs, products;
         Button callButton, mailLink, inventoryLink, deferredButton;
@@ -23,7 +25,7 @@ namespace BORis
         {
             frame = (RectTransform)description.transform.parent;
             screen = (RectTransform)panel.transform;
-            frame.sizeDelta = new Vector2(1024, 632);
+            frame.sizeDelta = PanelSize;
             frame.GetComponent<Image>().color = Casing;
             screen.GetComponent<Image>().color = new Color(.012f, .035f, .04f, .74f);
             Label("Terminal heading", 40, 18, 580, 36, 21, Mint).text = "<b>C-07</b>    /    ТЕРМИНАЛ МАСТЕРСКОЙ";
@@ -69,6 +71,36 @@ namespace BORis
                 362, 552, 306, 52, Mint, () => Purchase(true));
             buyLabel = ConfigureButton(buyButton, 40, 552, 306, 52, Amber, () => Purchase(false));
             ConfigureButton(closeButton, 742, 552, 242, 52, Key, Close).text = "Закрыть";
+
+            // Pin controls around the description. On wide displays it gains
+            // columns, on narrow ones more lines. The projection stays square.
+            Pin(balance, 1, 1);
+            Pin(closeButton, 1, 1, 0, 0);
+            foreach (var action in new[] { callButton, mailLink, inventoryLink, deferredButton, buyButton })
+                Pin(action, 0, 0, 0, 0);
+            Pin(status, 0, 1, 0, 0);
+            Pin(description, 0, 1, 0, 1);
+            Pin(heading, 0, 1);
+            Pin(category, 0, 1);
+            Pin(backing, 1, 1, .5f, .5f);
+            Pin(image, 1, 1, .5f, .5f);
+            Pin(previewHint, 1, 1, .5f, .5f);
+            Pin(sideNote, 1, 1, .5f, .5f);
+            for (int i = 0; i < tabs.Length; ++i)
+                Pin(tabs[i], (float)i / tabs.Length, (i + 1f) / tabs.Length);
+        }
+
+        static void Pin(Component element, float left, float right, float bottom = 1, float top = 1)
+        {
+            var rect = (RectTransform)element.transform;
+            var min = new Vector2(left, bottom);
+            var max = new Vector2(right, top);
+            var start = rect.offsetMin - Vector2.Scale(PanelSize, min - rect.anchorMin);
+            var end = rect.offsetMax - Vector2.Scale(PanelSize, max - rect.anchorMax);
+            rect.anchorMin = min;
+            rect.anchorMax = max;
+            rect.offsetMin = start;
+            rect.offsetMax = end;
         }
 
         void Preview(Transform model)
@@ -92,10 +124,17 @@ namespace BORis
             if (screen == null || frame == null) return;
             var size = screen.rect.size;
             if (previewHint.text.Length != 0) previewHint.text = PreviewHint;
-            float margin = 48f * 100f / GameplaySettings.UiScale;
-            float scale = GameplaySettings.DocumentScale *
-                Mathf.Min((size.x - margin) / frame.rect.width, (size.y - margin) / frame.rect.height);
-            if (scale > 0 && !Mathf.Approximately(frame.localScale.x, scale))
+            GameplaySettings.FitDocumentText(frame, ref textScale);
+            float zoom = GameplaySettings.DocumentZoom;
+            float margin = Mathf.Lerp(48, 16, zoom) * 100f / GameplaySettings.UiScale;
+            var room = size - Vector2.one * margin;
+            float fit = Mathf.Min(room.x / PanelSize.x, room.y / PanelSize.y);
+            if (fit <= 0f) return;
+            var extra = Vector2.Max(Vector2.zero, room / fit - PanelSize);
+            var target = PanelSize + Vector2.Min(extra, new Vector2(96, 84) * zoom);
+            if (frame.sizeDelta != target) frame.sizeDelta = target;
+            float scale = Mathf.Min(1f, GameplaySettings.UiScale * .01f) * fit;
+            if (!Mathf.Approximately(frame.localScale.x, scale))
                 frame.localScale = Vector3.one * scale;
         }
 
