@@ -1,11 +1,16 @@
 # Tool icons
 
-Icons8, iOS Filled style. White PNGs with transparent backgrounds, 100 x 100 pixels.
+The current four 100 × 100 white RGBA sprites are original geometric drawings for
+B.O.R.i.S. Rebuild with `python ArtSource/Workbench/build_tool_icons.py`.
+
+## Previous artwork
+
+Historical attribution for earlier revisions only. The original Icons8 iOS Filled
+files are no longer used as sprites or generator inputs.
 
 - Hand: https://img.icons8.com/ios-filled/100/FFFFFF/hand.png
 - Screwdriver: https://img.icons8.com/ios-filled/100/FFFFFF/screwdriver.png
 - Brush: https://img.icons8.com/ios-filled/100/FFFFFF/paint-brush.png
 - Soldering iron: https://img.icons8.com/ios-filled/100/FFFFFF/soldering-iron.png
 
-License and attribution requirements: https://icons8.com/license
-In-game attribution is displayed under Credits in the main menu.
+License and attribution requirements for those earlier files: https://icons8.com/license

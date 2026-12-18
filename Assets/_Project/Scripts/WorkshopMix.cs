@@ -14,6 +14,11 @@ namespace BORis
         static readonly float[] gain = { 1, 1, 1, 1, 1 };
         static readonly AudioClip[] samples = new AudioClip[5];
         static AudioSource preview;
+        internal static bool PreviewPlaying => preview && preview.isPlaying && preview.volume > 0;
+        internal static bool MenuMusic => SceneManager.GetActiveScene().name == "main_menu";
+
+        internal static bool UsesBackground(int channel) =>
+            channel == (int)Channel.Master || (channel == (int)Channel.Music && MenuMusic);
 
         public static (float master, float music, float effects, float ambience, float voices) Current =>
             (AudioListener.volume, gain[(int)Channel.Music], gain[(int)Channel.Effects],
@@ -67,6 +72,11 @@ namespace BORis
         public static void Preview(int channel)
         {
             if (!Application.isPlaying || channel < 0 || channel >= samples.Length) return;
+            if (UsesBackground(channel))
+            {
+                StopPreview();
+                return;
+            }
             if (!preview)
             {
                 preview = new GameObject("Sound preview").AddComponent<AudioSource>();
@@ -80,11 +90,9 @@ namespace BORis
             StopPreview();
             var (clip, level) = group switch
             {
-                Channel.Master => (Sample(group, "LevelChime"), .34f),
                 // Let the opening phrase resolve and the next chord decay.
                 Channel.Music => (Sample(group, "FirstLight", .52f, 4.68f, release: .5f), .26f),
                 Channel.Effects => (Sample(group, "BorisServo", 0, .64f, .01f, .025f), .18f),
-                // Bring the ceiling hum forward over the menu surf for the audition only.
                 Channel.Ambience => (Sample(group, "WorkshopPower", 1, 4.6f, .22f, .65f), .165f),
                 _ => (Sample(group, "BorisStay", 0, 1.09f), .64f) // «Договорились».
             };
@@ -99,13 +107,13 @@ namespace BORis
             if (preview) preview.Stop();
         }
 
-        static AudioClip Sample(Channel group, string name, float start = 0, float length = 0,
+        static AudioClip Sample(Channel group, string name, float start, float length,
             float attack = .02f, float release = .24f)
         {
             int index = (int)group;
             if (samples[index]) return samples[index];
             var clip = Resources.Load<AudioClip>("WorkshopSounds/" + name);
-            if (!clip || length == 0) return samples[index] = clip;
+            if (!clip) return null;
             int frames = Mathf.RoundToInt(length * clip.frequency);
             var data = new float[frames * clip.channels];
             if (!clip.GetData(data, Mathf.RoundToInt(start * clip.frequency))) return null;

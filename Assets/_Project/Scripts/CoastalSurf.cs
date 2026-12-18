@@ -10,29 +10,24 @@ namespace BORis
         AudioSource power, ballast;
         WorkshopAmbience ambience;
         WorkshopOpening opening;
-        int resumeSample;
 
-        internal void ResumeLoops(AudioClip waves, AudioClip factory, int sample)
+        internal void SetLoops(AudioClip waves, AudioClip factory)
         {
             breakers = waves;
             motors = factory;
-            resumeSample = sample;
         }
 
         void Awake()
         {
             var wind = transform.Find("BalconyWind").GetComponent<AudioSource>();
             var traffic = transform.Find("DistantTraffic").GetComponent<AudioSource>();
-            if (breakers == null) (breakers, motors) = StartLoops(wind, traffic);
-            else
-            {
-                Play(wind, breakers, resumeSample);
-                Play(traffic, motors, resumeSample);
-            }
+            if (breakers == null) (breakers, motors) = CreateLoops();
+            Play(wind, breakers);
+            Play(traffic, motors);
         }
 
         // Shared with the title screen. The caller owns the generated clips.
-        internal static (AudioClip, AudioClip) StartLoops(AudioSource surf, AudioSource factory)
+        internal static (AudioClip, AudioClip) CreateLoops()
         {
             const int rate = 22050, seconds = 20;
             var wave = new float[seconds * rate];
@@ -52,9 +47,7 @@ namespace BORis
                 hum[i] = .105f * Mathf.Sin(phase * 52) + .07f * Mathf.Sin(phase * 52.15f)
                     + .028f * Mathf.Sin(phase * 104) + .016f * Mathf.Sin(phase * 156);
             }
-            Loop(surf, "Surf", wave, rate);
-            Loop(factory, "Factory", hum, rate);
-            return (surf.clip, factory.clip);
+            return (Loop("Surf", wave, rate), Loop("Factory", hum, rate));
         }
 
         void Start()
@@ -97,19 +90,18 @@ namespace BORis
             WorkshopMix.Fade(source, target, Time.unscaledDeltaTime * .16f, WorkshopMix.Channel.Ambience);
         }
 
-        static void Loop(AudioSource source, string label, float[] samples, int rate)
+        static AudioClip Loop(string label, float[] samples, int rate)
         {
             var clip = AudioClip.Create(label, samples.Length, 1, rate, false);
             clip.SetData(samples, 0);
-            Play(source, clip, 0);
+            return clip;
         }
 
-        static void Play(AudioSource source, AudioClip clip, int sample)
+        static void Play(AudioSource source, AudioClip clip)
         {
             // Start at silence, even before WorkshopAmbience has sampled the closed door.
             WorkshopMix.Set(source, 0, WorkshopMix.Channel.Ambience);
             source.clip = clip;
-            source.timeSamples = sample;
             source.loop = true;
             source.Play();
         }

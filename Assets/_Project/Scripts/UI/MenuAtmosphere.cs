@@ -9,9 +9,9 @@ namespace BORis
         RawImage image, shade;
         Texture2D gradient;
         AspectRatioFitter fit;
-        AudioSource surf, factory;
+        AudioSource music;
         AudioClip breakers, motors;
-        float gain, exposure, exitGain = 1;
+        float gain, exposure, exitGain = 1, previewGain = 1;
         internal WorkshopProgress Snapshot { get; private set; }
         internal MenuWorkshopView View { get; set; }
         internal bool Live => showRoom && View != null && View.Ready;
@@ -32,9 +32,24 @@ namespace BORis
             gradient = new Texture2D(128, 64, TextureFormat.RGBA32, false)
                 { name = "Menu shading", wrapMode = TextureWrapMode.Clamp };
             shade.texture = gradient;
-            surf = root.gameObject.AddComponent<AudioSource>();
-            factory = root.gameObject.AddComponent<AudioSource>();
-            (breakers, motors) = CoastalSurf.StartLoops(surf, factory);
+            music = root.gameObject.AddComponent<AudioSource>();
+            music.playOnAwake = false;
+            music.loop = true;
+            music.clip = Resources.Load<AudioClip>("WorkshopSounds/BeforeTheShift");
+            StartMusic();
+        }
+
+        void OnEnable()
+        {
+            // The editor's F9 rig disables the whole menu canvas, including its source.
+            if (music && !music.isPlaying) StartMusic();
+        }
+
+        void StartMusic()
+        {
+            gain = 0;
+            ApplyGain();
+            music.Play();
         }
 
         static RawImage Layer(string name, Transform parent)
@@ -72,6 +87,8 @@ namespace BORis
                 && Application.CanStreamedLevelBeLoaded("CoastalWorkshop"))
             {
                 Snapshot = data;
+                // Prepare the room without playing its sea and machinery under the score.
+                (breakers, motors) = CoastalSurf.CreateLoops();
                 staging = SceneManager.LoadSceneAsync("CoastalWorkshop", LoadSceneMode.Additive);
             }
             showRoom = opened && Snapshot != null && data.savedUtcTicks == Snapshot.savedUtcTicks
@@ -124,9 +141,12 @@ namespace BORis
                 exposure = Mathf.MoveTowards(exposure, 1f, Mathf.Min(Time.unscaledDeltaTime, .05f) / .32f);
                 image.color = Color.Lerp(Color.black, Live ? Color.clear : Color.white, Mathf.SmoothStep(0, 1, exposure));
             }
-            if (gain < 1f)
+            float target = WorkshopMix.PreviewPlaying ? .2f : 1f;
+            if (gain < 1f || previewGain != target)
             {
-                gain = Mathf.MoveTowards(gain, 1f, Time.unscaledDeltaTime * .7f);
+                float dt = Mathf.Min(Time.unscaledDeltaTime, .05f);
+                gain = Mathf.MoveTowards(gain, 1f, dt * .8f);
+                previewGain = Mathf.MoveTowards(previewGain, target, dt * (target < previewGain ? 8f : 2f));
                 ApplyGain();
             }
         }
@@ -139,13 +159,13 @@ namespace BORis
 
         void ApplyGain()
         {
-            WorkshopMix.Set(surf, gain * exitGain * .105f, WorkshopMix.Channel.Ambience);
-            WorkshopMix.Set(factory, gain * exitGain * .046f, WorkshopMix.Channel.Ambience);
+            float level = .115f * Mathf.SmoothStep(0, 1, gain) * previewGain * exitGain;
+            WorkshopMix.Set(music, level, WorkshopMix.Channel.Music);
         }
 
         internal void HandOffSurf(CoastalSurf coast)
         {
-            coast.ResumeLoops(breakers, motors, surf.timeSamples);
+            coast.SetLoops(breakers, motors);
             breakers = motors = null;
         }
 

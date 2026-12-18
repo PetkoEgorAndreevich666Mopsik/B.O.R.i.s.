@@ -103,7 +103,7 @@ public sealed class MainMenuFlowTests
         CollectionAssert.AreEqual(new[]
         {
             "Авторы", "Бакалдин Кирилл\nМадреимов Алан\nПетько Егор\nТрепов Михаил",
-            "Значки инструментов     Icons8 (icons8.com)", "Esc     Назад"
+            "Esc     Назад"
         }, GameObject.Find("Credits").GetComponentsInChildren<Text>().Select(t => t.text));
         Click(ButtonNamed("ReturnButton"));
         Click(ButtonNamed("QuitButton"));
@@ -206,6 +206,19 @@ public sealed class MainMenuFlowTests
         Click(ButtonNamed("ContinueButton"));
         yield return WaitForWorkshop();
         Assert.That(Object.FindAnyObjectByType<WorkshopSession>().SavePath, Is.EqualTo(WorkshopProfiles.PathFor(1)));
+    }
+
+    [UnityTest]
+    public IEnumerator LoadingCardKeepsItsSlotDuringMusicFade()
+    {
+        SeedSlot(1, "boris-introduction", 1);
+        SeedSlot(2, "boris-introduction", 2);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        Click(ButtonNamed("LoadButton"));
+        Click(ButtonNamed("Slot2"));
+        Assert.That(WorkshopProfiles.TrySelect(1, out _), Is.True);
+        yield return WaitForWorkshop();
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().SavePath, Is.EqualTo(WorkshopProfiles.PathFor(2)));
     }
 
     [UnityTest]
@@ -344,7 +357,19 @@ public sealed class MainMenuFlowTests
         }
         OpenSound();
         yield return null;
-        GameObject.Find("Volume0").GetComponentInChildren<Slider>().value = 35;
+        var music = GameObject.Find("MenuBackdrop").GetComponent<AudioSource>();
+        var volume = GameObject.Find("Volume1").GetComponentInChildren<Slider>();
+        volume.value = 42;
+        ExecuteEvents.Execute(volume.gameObject, new AxisEventData(EventSystem.current)
+            { moveDir = MoveDirection.Right }, ExecuteEvents.moveHandler);
+        Assert.That(music.isPlaying, Is.True);
+        Assert.That(WorkshopMix.Current.music, Is.EqualTo(.43f).Within(.001f));
+        Assert.That(GameObject.Find("Sound preview"), Is.Null);
+        var master = GameObject.Find("Volume0").GetComponentInChildren<Slider>();
+        master.value = 35;
+        ExecuteEvents.Execute(master.gameObject, new PointerEventData(EventSystem.current)
+            { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerUpHandler);
+        Assert.That(GameObject.Find("Sound preview"), Is.Null);
         Assert.That(AudioListener.volume, Is.EqualTo(.35f).Within(.001f));
         Click(ButtonNamed("BackButton"));
         Assert.That(AudioListener.volume, Is.EqualTo(originalVolume).Within(.001f));

@@ -121,6 +121,7 @@ public sealed class CleanerBenchTests
         yield return Press(Key.Escape);
         Assert.That(bench.IsOpen, Is.False);
         Assert.That(bench.GetComponent<MainMenu>().isActiveAndEnabled, Is.True);
+        Assert.That(GameObject.Find("MenuBackdrop").GetComponent<AudioSource>().isPlaying, Is.True);
         var settings = Object.FindAnyObjectByType<SettingsMenu>();
         settings.Open();
         yield return Press(Key.F9);

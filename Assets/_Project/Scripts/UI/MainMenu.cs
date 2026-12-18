@@ -235,7 +235,7 @@ namespace BORis
             bool saved = slot == 0
                 ? new WorkshopProgressStore(WorkshopProgressStore.IntroductionPath, 2).TryReset(fresh, out reason)
                 : WorkshopProfiles.TryEnter(slot, fresh, out reason);
-            if (saved) EnterWorkshop(true);
+            if (saved) EnterWorkshop(true, slot);
             else
             {
                 if (slot != 0 && fresh.savedUtcTicks != 0 && new WorkshopProgressStore(WorkshopProfiles.PathFor(slot), 2)
@@ -254,7 +254,7 @@ namespace BORis
         {
             if (!CanEnter()) return;
             if (!WorkshopProfiles.TrySelect(slot, out var reason)) { status.text = reason; return; }
-            EnterWorkshop(true, page == Page.Home && slot == last);
+            EnterWorkshop(true, slot, page == Page.Home && slot == last);
         }
 
         public void ContinueLegacyOrder()
@@ -274,13 +274,13 @@ namespace BORis
             return false;
         }
 
-        void EnterWorkshop(bool introduction, bool resume = false)
+        void EnterWorkshop(bool introduction, int slot = 0, bool resume = false)
         {
             starting = true;
             canvas.GetComponent<GraphicRaycaster>().enabled = false;
             if (resume && workshopScene == "CoastalWorkshop")
             {
-                WorkshopTransition.Begin(atmosphere, WorkshopProfiles.PathFor(last), () =>
+                WorkshopTransition.Begin(atmosphere, WorkshopProfiles.PathFor(slot), () =>
                 {
                     starting = false;
                     canvas.GetComponent<GraphicRaycaster>().enabled = true;
@@ -289,7 +289,21 @@ namespace BORis
                 });
                 return;
             }
-            WorkshopSession.SelectMenuProfile(introduction);
+            StartCoroutine(LoadWorkshop(introduction, slot > 0 ? WorkshopProfiles.PathFor(slot) : null));
+        }
+
+        System.Collections.IEnumerator LoadWorkshop(bool introduction, string path)
+        {
+            if (!canvas.TryGetComponent<CanvasGroup>(out var group))
+                group = canvas.gameObject.AddComponent<CanvasGroup>();
+            group.interactable = false;
+            for (float t = 0; t < 1; t += Mathf.Min(.05f, Time.unscaledDeltaTime) / .24f)
+            {
+                atmosphere.FadeOut(Mathf.SmoothStep(0, 1, t));
+                yield return null;
+            }
+            atmosphere.FadeOut(1);
+            WorkshopSession.SelectMenuProfile(introduction, path);
             SceneManager.LoadSceneAsync(introduction ? workshopScene : "WorkshopPrototype");
         }
 

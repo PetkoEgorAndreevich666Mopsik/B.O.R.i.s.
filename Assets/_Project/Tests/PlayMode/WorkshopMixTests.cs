@@ -85,8 +85,10 @@ public sealed class WorkshopMixTests
         yield return new WaitForSecondsRealtime(.4f);
         Assert.That(fan.ignoreListenerPause, Is.True);
         Assert.That(fan.volume, Is.EqualTo(normal * .22f).Within(.0001f));
-        float[] expected = { .34f, .26f * .5f, .18f * .6f, .165f * .7f, .64f * .8f };
-        for (int i = 0; i < expected.Length; i++)
+        WorkshopMix.Preview(0);
+        Assert.That(GameObject.Find("Sound preview"), Is.Null);
+        float[] expected = { 0, .26f * .5f, .18f * .6f, .165f * .7f, .64f * .8f };
+        for (int i = 1; i < expected.Length; i++)
         {
             WorkshopMix.Preview(i);
             var sample = GameObject.Find("Sound preview").GetComponent<AudioSource>();
@@ -111,23 +113,59 @@ public sealed class WorkshopMixTests
     }
 
     [UnityTest]
-    public IEnumerator SliderAuditionsHaveDistinctSoundsAndCleanEdges()
+    public IEnumerator MenuScoreLoopsAndRespondsToBothSlidersWithoutASecondTrack()
     {
         yield return SceneManager.LoadSceneAsync("main_menu");
+        WorkshopMix.Apply(1, 1, 1, 0, 1);
+        var sources = GameObject.Find("MenuBackdrop").GetComponents<AudioSource>();
+        Assert.That(sources, Has.Length.EqualTo(1));
+        var music = sources[0];
+        Assert.That(music.loop && music.isPlaying && !music.ignoreListenerVolume, Is.True);
+        Assert.That(music.clip.name, Is.EqualTo("BeforeTheShift"));
+        yield return new WaitForSecondsRealtime(1.6f);
+        float level = music.volume;
+        Assert.That(level, Is.Positive);
+        int position = music.timeSamples;
+        WorkshopMix.Apply(.5f, .25f, 1, 1, 1);
+        WorkshopMix.Preview(0);
+        WorkshopMix.Preview(1);
+        Assert.That(GameObject.Find("Sound preview"), Is.Null);
+        Assert.That(AudioListener.volume * music.volume, Is.EqualTo(level / 8).Within(.0001f));
+        WorkshopMix.Apply(1, 0, 1, 1, 1);
+        Assert.That(music.volume, Is.Zero);
+        WorkshopMix.Apply(1, 1, 1, 1, 1);
+        WorkshopMix.Preview(3);
+        yield return new WaitForSecondsRealtime(.23f);
+        Assert.That(music.volume, Is.LessThan(level * .4f));
+        WorkshopMix.Preview(0);
+        Assert.That(GameObject.Find("Sound preview").GetComponent<AudioSource>().isPlaying, Is.False);
+        yield return new WaitForSecondsRealtime(.6f);
+        Assert.That(music.volume, Is.EqualTo(level).Within(.0001f));
+        Assert.That(music.timeSamples, Is.GreaterThan(position));
+        music.time = music.clip.length - .15f;
+        yield return new WaitForSecondsRealtime(.45f);
+        Assert.That(music.isPlaying, Is.True);
+        Assert.That(music.time, Is.InRange(.01f, 1.5f));
+    }
+
+    [UnityTest]
+    public IEnumerator SliderAuditionsHaveDistinctSoundsAndCleanEdges()
+    {
+        yield return SceneManager.LoadSceneAsync("CoastalWorkshop");
         WorkshopMix.Apply(1, 1, 0, 1, 1);
         var expected = new[]
         {
-            ("LevelChime", 1.2f), ("FirstLight preview", 4.68f), ("BorisServo preview", .64f),
+            ("FirstLight preview", 4.68f), ("BorisServo preview", .64f),
             ("WorkshopPower preview", 4.6f), ("BorisStay preview", 1.09f)
         };
         for (int i = 0; i < expected.Length; i++)
         {
-            WorkshopMix.Preview(i);
+            WorkshopMix.Preview(i + 1);
             var source = GameObject.Find("Sound preview").GetComponent<AudioSource>();
             var clip = source.clip;
             Assert.That(clip.name, Is.EqualTo(expected[i].Item1));
             Assert.That(clip.length, Is.EqualTo(expected[i].Item2).Within(.001f));
-            Assert.That(source.volume == 0, Is.EqualTo(i == 2), "Muting effects must spare the master chime");
+            Assert.That(source.volume == 0, Is.EqualTo(i == 1), "Only the effects channel is muted");
             var edge = new float[clip.channels];
             foreach (int offset in new[] { 0, clip.samples - 1 })
             {

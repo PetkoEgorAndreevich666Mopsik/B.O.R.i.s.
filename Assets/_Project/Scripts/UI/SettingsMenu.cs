@@ -149,11 +149,14 @@ namespace BORis
                 int channel = i;
                 Bar($"Volume{i}", Channels[i], Mathf.RoundToInt(100 * draft.volume[i]), n =>
                 {
+                    if (WorkshopMix.UsesBackground(channel)) WorkshopMix.StopPreview();
                     draft.volume[channel] = n * .01f;
                     draft.Preview();
                 }, i);
             }
-            help.text = "Отпустите ползунок, чтобы послушать пример.";
+            help.text = WorkshopMix.MenuMusic
+                ? "Общую громкость и музыку можно настроить по мелодии меню."
+                : "У всех каналов, кроме общей громкости, есть звуковой пример.";
         }
 
         void Gameplay()

@@ -97,7 +97,7 @@ namespace BORis
             if (!IsOpen)
             {
                 if (note != null) note.enabled = RepairHUD.ShowControlHints;
-                if (entry != null && entry.isActiveAndEnabled && entry.interactable && keys?.f9Key.wasPressedThisFrame == true)
+                if (entry != null && entry.isActiveAndEnabled && entry.IsInteractable() && keys?.f9Key.wasPressedThisFrame == true)
                     Open();
                 else return;
             }

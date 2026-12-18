@@ -95,7 +95,8 @@ public sealed class MenuWorkshopViewTests
         Assert.That(preview.Ready, Is.True);
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         var camera = Camera.main;
-        var surf = GameObject.Find("MenuBackdrop").GetComponents<AudioSource>()[0].clip;
+        var music = GameObject.Find("MenuBackdrop").GetComponent<AudioSource>();
+        Assert.That(music.isPlaying && music.clip.name == "BeforeTheShift", Is.True);
         var eye = camera.transform.position;
         menu.ContinueIntroduction();
         yield return null;
@@ -128,7 +129,11 @@ public sealed class MenuWorkshopViewTests
         Assert.That(session.Companion.Walk.AtCounter, Is.True);
         Assert.That(session.SavePath, Is.EqualTo(file));
         var wind = Object.FindAnyObjectByType<WorkshopAmbience>().transform.Find("BalconyWind").GetComponent<AudioSource>();
-        Assert.That(wind.clip, Is.SameAs(surf));
+        Assert.That(music == null, Is.True, "Menu music must end with the title scene");
+        Assert.That(wind.clip.name, Is.EqualTo("Surf"));
+        var factory = wind.transform.parent.Find("DistantTraffic").GetComponent<AudioSource>();
+        Assert.That(factory.clip.name, Is.EqualTo("Factory"));
+        Assert.That(factory.loop && factory.isPlaying, Is.True);
         Assert.That(wind.loop && wind.isPlaying, Is.True);
         Assert.That(session.TrySaveNow(out var reason), Is.True, reason);
         Assert.That(new WorkshopProgressStore(file, 2).TryLoad(out var data, out reason), Is.True, reason);
