@@ -80,7 +80,7 @@ namespace BORis
                 bend = lifted ? 1 : 0;
                 Fold();
             }
-            else WorkshopAudio.Play(lifted ? WorkshopSound.PaperLift : WorkshopSound.StickerPress,
+            else WorkshopAudio.Play(lifted ? WorkshopSound.StickerLift : WorkshopSound.StickerPress,
                 lifted ? .27f : .3f, transform.position);
         }
 

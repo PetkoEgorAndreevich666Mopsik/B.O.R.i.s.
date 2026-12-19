@@ -139,12 +139,20 @@ public sealed class BrushFlowTests
         yield return Pointer(ScreenUV(patch, new Vector2(.2f, .5f)), true);
         Assert.That(brush.Target, Is.SameAs(patch));
         float initial = patch.Cleanliness;
+        int width = patch.Mask.width;
+        int mid = patch.Mask.height / 2;
+        var outside = patch.Mask.GetPixel(width / 8, mid / 4);
+        var centre = patch.Mask.GetPixels(width / 4, mid, width / 2, 1);
         yield return new WaitForSeconds(.15f);
         Assert.That(patch.Cleanliness, Is.EqualTo(initial));
         for (int i = 1; i <= 12; i++)
             yield return Pointer(ScreenUV(patch, new Vector2(.2f + i * .05f, .5f)), true);
         Assert.That(patch.Cleanliness, Is.GreaterThan(.1f).And.LessThan(.9f));
-        Assert.That(patch.Mask.GetPixel(32, 32).a, Is.Zero);
+        // The mask is 256px now. Texel (32, 32) is outside the swipe and
+        // may be dirty or clean depending on this robot's random pattern.
+        Assert.That(centre.Any(pixel => pixel.a > 0), Is.True);
+        Assert.That(patch.Mask.GetPixels(width / 4, mid, width / 2, 1).All(pixel => pixel.a == 0), Is.True);
+        Assert.That(patch.Mask.GetPixel(width / 8, mid / 4), Is.EqualTo(outside));
         Assert.That(patch.Mask.GetPixels().Any(color => color.a > 0f), Is.True,
             "Dirt outside the wider brush stroke must remain visible.");
         float cleaned = patch.Cleanliness;

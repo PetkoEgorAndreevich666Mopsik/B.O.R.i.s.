@@ -36,6 +36,70 @@ public sealed partial class MiraServiceTests
     }
 
     [UnityTest]
+    public IEnumerator CrossingTheLampSwitchKeepsMiraReachableWithoutAnotherPickup()
+    {
+        var player = UnityEngine.Object.FindAnyObjectByType<PlayerController>();
+        player.GetComponent<InteractionController>().enabled = false;
+        player.GetComponent<CharacterController>().enabled = false;
+        var view = player.View;
+        var transport = session.Transport;
+        var home = mira.transform.position;
+        var face = Array.Find(mira.InspectionPivot.GetComponentsInChildren<MeshRenderer>(), r => r.name == "Head");
+        var mat = bench.transform.Find("ServiceMat").GetComponent<Collider>().bounds;
+        var lamp = bench.transform.Find("TaskLight");
+        var walkFov = view.fieldOfView;
+        int prior = Time.captureFramerate;
+        void Aim(Vector3 eye, Vector3 heading)
+        {
+            view.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(heading));
+            transport.PreviewDrop(new Ray(eye, heading), 3f);
+            transport.Follow(view);
+        }
+        try
+        {
+            Time.captureFramerate = 40;
+            foreach (float offset in new[] { 1.12f, .7f, 0f })
+            {
+                transport.ReceiveRobot();
+                Assert.That(transport.TryPickUp(out var reason), Is.True, reason);
+                var start = transport.Reception.position + new Vector3(1.65f, .65f, -1.25f);
+                var end = home + new Vector3(offset, 1.65f, -2.15f);
+                for (int i = 0; i < 109; i++)
+                {
+                    Vector3 eye = Vector3.Lerp(start, end, (i - 8) / 58f);
+                    Aim(eye, Quaternion.Euler(0, Mathf.Lerp(-49, 0, i / 40f), 0) * Vector3.forward);
+                    yield return null;
+                    Assert.That(face.bounds.max.y, Is.LessThan(lamp.position.y - .1f));
+                }
+                Assert.That(Mathf.Abs(face.bounds.center.x - end.x), Is.LessThan(.6f), "Caught on the switch");
+                for (int i = 0; i < 22; i++)
+                {
+                    Aim(end, lamp.position - end);
+                    yield return null;
+                    Assert.That(face.bounds.max.y, Is.LessThan(lamp.position.y - .1f));
+                }
+                var close = new Vector3(end.x, end.y, home.z - 1.6f);
+                for (int i = 0; i < 54; i++)
+                {
+                    Aim(close, mat.center - close);
+                    yield return null;
+                }
+                Assert.That(transport.IsAimingAtSupport, Is.True);
+                Assert.That(Vector3.Distance(mira.transform.position, home + Vector3.up * .085f), Is.LessThan(.02f));
+                Vector3 brow = face.bounds.max - Vector3.forward * face.bounds.size.z;
+                Assert.That(view.WorldToViewportPoint(brow).y, Is.InRange(.1f, .99f));
+                transport.CancelCarry();
+                Assert.That(view.fieldOfView, Is.EqualTo(walkFov).Within(.001f));
+            }
+        }
+        finally
+        {
+            Time.captureFramerate = prior;
+            transport.CancelCarry();
+        }
+    }
+
+    [UnityTest]
     public IEnumerator MiraClawBlocksLandingEvenWithClearMatAndFreeCentre()
     {
         var transport = session.Transport;

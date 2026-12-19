@@ -173,19 +173,25 @@ public sealed class DirtGeometryMaskTests
             patch.ConfigureWarehouseDust();
             Assert.That(patch.CleanStroke(from, to, .125f), Is.Zero, "Reconfiguration restored " + name);
 
-            // Leave a thin visible strip. The 90% threshold removes it for the player.
+            // Visible deposits between the old and new cutoffs must still require a stroke.
             int size = patch.Mask.width;
             int boundary = size;
             int residual = 0;
             var after = patch.Mask.GetPixels32();
-            while (residual < total * .04f && boundary > 0)
+            float almostClean = 0;
+            while (residual < total * .075f && boundary > 0)
             {
                 boundary--;
                 for (int y = 0; y < size; y++) residual += after[y * size + boundary].a;
+                if (residual <= total * .05f) almostClean = .5f * boundary / size;
             }
-            Assert.That(residual, Is.InRange(1, total / 10), name);
+            Assert.That(residual, Is.InRange(total / 20 + 1, total / 10), name);
             float radius = .5f * boundary / size;
             patch.CleanStroke(new Vector2(radius, 0), new Vector2(radius, 1), radius);
+            Assert.That(patch.IsClean, Is.False, name);
+            Assert.That(patch.Cleanliness, Is.InRange(.9f, .95f), name);
+            Assert.That(patch.Mask.GetPixels32().Sum(p => p.a), Is.EqualTo(residual), name);
+            patch.CleanStroke(new Vector2(almostClean, 0), new Vector2(almostClean, 1), almostClean);
             Assert.That(patch.IsClean, Is.True, name);
             Assert.That(patch.Mask.GetPixels32().All(p => p.a == 0), Is.True, name);
             Object.Destroy(instance);

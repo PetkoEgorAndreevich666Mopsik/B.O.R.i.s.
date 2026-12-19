@@ -36,6 +36,28 @@ namespace BORis
 
         public Transform Node(string name) => nodes[name];
 
+        internal void HideSupports()
+        {
+            foreach (var item in fixtures) item.gameObject.SetActive(false);
+            shadow.gameObject.SetActive(false);
+        }
+
+        internal void Tilt(Vector3 position, Quaternion rotation, float t, float lift)
+        {
+            Root.SetPositionAndRotation(position,rotation * Quaternion.Euler(t * 60,0,0));
+            nodes["Head"].localRotation = Quaternion.Euler(0,0,8*t);
+            Arm("R",Vector3.Lerp(new(-.352f,.526f,0),new(-.375f,.529f,-.02f),t),
+                new Vector3(-1,0,-.3f+.2f*t), Quaternion.Slerp(Quaternion.Euler(0,0,90),FaceUp,t));
+            // The serving tray leaves the hand along an arc in front of the chest.
+            var tray = nodes["Tray"];
+            var start = Root.TransformPoint(-.39f,.526f,0);
+            var end = bench.TransformPoint(.865f,1.163f+lift,.08f);
+            // First pull clear of the arm, only then cross to the right.
+            tray.SetPositionAndRotation(Vector3.Lerp(start,end,Step(t,.23f,.77f)) +
+                (Vector3.up*.28f-bench.forward*.68f)*Mathf.Sin(t*Mathf.PI),
+                Quaternion.Slerp(rotation * Quaternion.Euler(0,0,90),bench.rotation,t));
+        }
+
         public BobServiceRig(Scene scene, GameObject source)
         {
             if (!source) throw new InvalidOperationException("Не найдена модель Боба");

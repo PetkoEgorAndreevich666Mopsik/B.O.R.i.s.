@@ -373,6 +373,64 @@ public sealed class PhysicalInputTests
     }
 
     [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator MovingSupportDoesNotPinAnAlreadyHeldDrive() => MoveAwayFromStand(false);
+
+    [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator DriveCanLeaveTheStandSidewaysUnderAnOverhang() => MoveAwayFromStand(true);
+
+    // At 100 Hz the tilted edge can graze the underside of the overhang.
+    // At 200 Hz the drive can start against both the rim and the cover.
+    static readonly int[] ContactRates = { 100, 200 };
+
+    [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator DriveCanLeaveTheStandAtGrazingAngles([ValueSource(nameof(ContactRates))] int rate)
+    {
+        int previous = Time.captureFramerate;
+        try
+        {
+            Time.captureFramerate = rate;
+            yield return MoveAwayFromStand(true);
+        }
+        finally
+        {
+            Time.captureFramerate = previous;
+        }
+    }
+
+    IEnumerator MoveAwayFromStand(bool overhang)
+    {
+        yield return Click(Screen(spare.transform.position));
+        yield return new WaitForSeconds(.7f);
+        var stand = bench.DriveStand;
+        yield return DragTo(spare, Screen(stand.Socket.position));
+        yield return new WaitForSeconds(.7f);
+        Assert.That(interaction.DropAnchor, Is.SameAs(stand.Socket));
+        Assert.That(Vector3.Distance(spare.transform.position, stand.Socket.position - stand.Socket.forward * .085f),
+            Is.LessThan(.005f), "The drive should have reached the hover pose before inserting the obstacle.");
+        var edge = spare.GetComponentsInChildren<Collider>().Where(c => c.enabled && !c.isTrigger
+            && c.attachedRigidbody == spare.Body && !c.GetComponentInParent<ScrewFastener>())
+            .OrderBy(c => c.bounds.min.x).First().bounds;
+        // A neighbour either settles 12 mm into the left edge or leaves
+        // enough space to move sideways but not to withdraw vertically.
+        wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        wall.transform.localScale = overhang ? new Vector3(.21f, .04f, .35f) : new Vector3(.06f, .08f, .08f);
+        wall.transform.position = overhang ? new Vector3(edge.min.x + .06f, edge.max.y + .075f, edge.center.z)
+            : new Vector3(edge.min.x - .018f, edge.center.y, edge.center.z);
+        Physics.SyncTransforms();
+        var position = spare.transform.position;
+        yield return Pointer(player.View.ViewportToScreenPoint(new Vector3(.72f, .5f, 0)), 1);
+        yield return new WaitForSeconds(.65f);
+        Assert.That(interaction.HeldPart, Is.SameAs(spare));
+        Assert.That(spare.transform.position.x, Is.GreaterThan(position.x + .3f));
+        Object.Destroy(wall);
+        yield return null;
+        yield return Pointer(Screen(stand.Socket.position), 1);
+        yield return Pointer(Screen(stand.Socket.position), 0);
+        yield return PlayInput.WaitForPlacement(interaction);
+        Assert.That(stand.Part, Is.SameAs(spare), interaction.Feedback);
+    }
+
+    [UnityTest, Category("WorkbenchRepair")]
     public IEnumerator FastPointerLiftsDriveOverObstacleBeforeSettlingOnStand()
     {
         yield return Click(Screen(spare.transform.position));

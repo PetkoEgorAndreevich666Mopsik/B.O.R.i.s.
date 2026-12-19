@@ -57,6 +57,70 @@ public sealed class BobWorkshopInteractionTests
     }
 
     [UnityTest]
+    public IEnumerator TrayCannotPassThroughAnObstacleBetweenItsTwoRestPositions()
+    {
+        PlayerPrefs.SetInt(HoldMode, 1);
+        var transport = session.Transport;
+        var rig = session.ActiveRobot.GetComponent<BobCustomer>().Rig;
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = bench.transform.TransformPoint(0, .035f, -2.15f);
+        body.enabled = true;
+        MainMenuFlowTests.LookAt(player, bench.transform.Find("ServiceMat").GetComponent<Collider>().bounds.center);
+        Assert.That(transport.TryPickUp(out string reason), Is.True, reason);
+        yield return new WaitForSeconds(.95f);
+        var blocker = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        blocker.transform.localScale = Vector3.one * .045f;
+        blocker.transform.position = bench.transform.TransformPoint(.30f,1.8f,-.59f);
+        Physics.SyncTransforms();
+        yield return null;
+        Assert.That(transport.IsAimingAtSupport, Is.True, "The final place is free");
+        yield return PlayInput.Click();
+        yield return new WaitForSeconds(.9f);
+        Assert.That(bench.HasRobot || transport.IsCarrying || transport.IsAtDelivery,Is.False);
+        Assert.That(Vector3.Distance(rig.Root.position,transport.Reception.position),Is.LessThan(.01f));
+        Object.Destroy(blocker);
+    }
+
+    [UnityTest]
+    public IEnumerator TraySeparatesAndBobTiltsContinuouslyIntoTheCradle()
+    {
+        PlayerPrefs.SetInt(HoldMode, 1);
+        var transport = session.Transport;
+        var rig = session.ActiveRobot.GetComponent<BobCustomer>().Rig;
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = bench.transform.TransformPoint(0, .035f, -2.15f);
+        body.enabled = true;
+        MainMenuFlowTests.LookAt(player, bench.transform.Find("ServiceMat").GetComponent<Collider>().bounds.center);
+        Assert.That(transport.TryPickUp(out string reason),Is.True, reason);
+        yield return new WaitForSeconds(.95f);
+        Assert.That(transport.IsAimingAtSupport,Is.True);
+        var label = System.Array.Find(Object.FindObjectsByType<UnityEngine.UI.Text>(FindObjectsInactive.Include),
+            t => t.name == "Hint");
+        MainMenuFlowTests.SaveFrame(player.View,label,"bob-hover",true);
+        yield return PlayInput.Click();
+        float deadline = Time.time + 2;
+        bool tilting = false;
+        while (transport.IsCarrying && Time.time < deadline)
+        {
+            float angle = Quaternion.Angle(bench.transform.rotation,rig.Root.rotation);
+            if (!tilting && angle > 26 && angle < 50)
+            {
+                tilting = true;
+                MainMenuFlowTests.SaveFrame(player.View,label,"bob-tilt",true);
+            }
+            yield return null;
+        }
+        Assert.That(tilting && bench.HasRobot && !transport.IsCarrying, Is.True);
+        yield return null;
+        Assert.That(Quaternion.Angle(bench.transform.rotation,rig.Root.rotation),Is.EqualTo(60).Within(.1));
+        Assert.That(Vector3.Distance(bench.transform.TransformPoint(BobServiceRig.BenchLocal),rig.Root.position),Is.LessThan(.001f));
+        Assert.That(rig.Node("Tray").position.x,Is.GreaterThan(rig.Root.position.x + .7f));
+        MainMenuFlowTests.SaveFrame(player.View,label,"bob-rest",true);
+    }
+
+    [UnityTest]
     public IEnumerator CancellingAtSharedPlatformDoesNotTurnReceptionIntoDelivery()
     {
         var transport = session.Transport;

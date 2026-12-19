@@ -21,6 +21,9 @@ namespace BORis
         AudioSource audioSource;
         ParticleSystem dustParticles;
         ParticleSystemRenderer dustRenderer;
+        Material originalDust, warehouseDust;
+        int originalCapacity;
+        bool usingWarehouseDust;
         Camera view;
         RobotRepair repair;
         bool hasPrevious;
@@ -59,6 +62,8 @@ namespace BORis
                     main.playOnAwake = false;
                     main.simulationSpace = ParticleSystemSimulationSpace.World;
                     dustRenderer = dustParticles.GetComponent<ParticleSystemRenderer>();
+                    originalDust = dustRenderer.sharedMaterial;
+                    originalCapacity = main.maxParticles;
 
                     // DustCleaning's forward axis follows the surface normal.
                     // Keep the emitter on that same axis so a cone cannot fire into the object.
@@ -75,6 +80,7 @@ namespace BORis
             End();
             if (robot == null || camera == null || !robot.isActiveAndEnabled || robot.IsTesting || robot.IsOnDriveStand) return false;
             repair = robot;
+            SetDustStyle(robot.IsMira);
             sweptDistance = 0;
             view = camera;
             var player = view.GetComponentInParent<PlayerController>();
@@ -91,12 +97,26 @@ namespace BORis
             DirtPatch previousTarget = Target;
             Target = null;
             Ray ray = view.ScreenPointToRay(pointer);
+            float headLift = 0f;
             HasContact = Physics.Raycast(ray, out RaycastHit hit, Reach,
                 queryMask, QueryTriggerInteraction.Ignore)
                 && hit.collider.GetComponentInParent<RobotRepair>() == repair;
             if (HasContact)
             {
                 Target = hit.collider.GetComponent<DirtPatch>();
+                // The generous picking sphere of a screw is for the screwdriver.
+                // Bristles glide over its flat cap and continue the same panel stroke.
+                if (!Target && hit.collider.GetComponentInParent<ScrewFastener>() is { BrushSurface: { } panel } screw
+                    && panel.TryGetComponent(out Collider face) && face.Raycast(ray, out var onPanel, Reach)
+                    && panel.AcceptsContact(onPanel.normal))
+                {
+                    Target = panel;
+                    hit = onPanel;
+                    var offset = screw.transform.position - hit.point;
+                    float distance = Vector3.ProjectOnPlane(offset, hit.normal).magnitude;
+                    if (!screw.IsRemoved)
+                        headLift = Mathf.SmoothStep(.014f + Vector3.Dot(offset, hit.normal), 0, distance / .038f);
+                }
                 if (Target == null)
                     foreach (var patch in repair.DirtPatches)
                         if (patch.MatchesSurfaceHit(hit) && repair.CanClean(patch, out _)
@@ -140,7 +160,7 @@ namespace BORis
             }
 
             transform.SetPositionAndRotation(
-                hit.point + hitNormal * brushSurfaceOffset,
+                hit.point + hitNormal * (brushSurfaceOffset + headLift),
                 SurfaceRotation(hit.point, hitNormal));
             bool wasClean = Target == null || Target.IsClean;
             int cleaned = Target != null && Target == previousTarget && hasPrevious
@@ -184,31 +204,62 @@ namespace BORis
             RestorePose();
         }
 
+        void SetDustStyle(bool warehouse)
+        {
+            if (!dustParticles || usingWarehouseDust == warehouse) return;
+            var main = dustParticles.main;
+            var fade = dustParticles.colorOverLifetime;
+            if (warehouse && !warehouseDust)
+            {
+                warehouseDust = Resources.Load<Material>("MiraSweep");
+                var gradient = new Gradient();
+                gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
+                    new[] { new GradientAlphaKey(.7f, 0), new GradientAlphaKey(1, .12f), new GradientAlphaKey(0, 1) });
+                fade.color = gradient;
+            }
+            usingWarehouseDust = warehouse;
+            main.maxParticles = warehouse ? 120 : originalCapacity;
+            fade.enabled = warehouse;
+            dustRenderer.sharedMaterial = warehouse ? warehouseDust : originalDust;
+        }
+
         void UpdateDust(bool removedDirt, Vector3 point, Vector3 normal)
         {
             if (dustParticles == null) return;
             normal.Normalize();
             if (repair.IsMira)
             {
-                // A few grains per centimetre of actual travel, independent of frame rate.
-                // Emit directly in world space, with no continuous plume over clean areas.
+                // Bristles spread a light cloud and flick larger grains to either side.
+                // Distribute along the actual stroke, including at low frame rates.
                 if (!removedDirt) return;
                 Vector3 travel = point - surfaceAnchorPoint;
                 sweptDistance += travel.magnitude;
-                int count = Mathf.FloorToInt(sweptDistance / .009f);
-                sweptDistance -= count * .009f;
-                count = Mathf.Min(count, 8);
-                Vector3 side = Vector3.Cross(normal, travel.normalized);
+                const float spacing = .0028f;
+                int count = Mathf.FloorToInt(sweptDistance / spacing);
+                sweptDistance -= count * spacing;
+                count = Mathf.Min(count, 32);
+                Vector3 direction = travel.normalized;
+                Vector3 side = Vector3.Cross(normal, direction);
+                float speed = Mathf.Clamp(travel.magnitude / Mathf.Max(.0001f, Time.deltaTime), .16f, .65f);
                 for (int i = 0; i < count; i++)
                 {
                     float scatter = Random.Range(-1f, 1f);
+                    bool puff = Random.value < .24f;
+                    // Finer dust hangs in the wake. Flecks struck by the tips
+                    // leave ahead of the bristles, faster on a brisk pass.
+                    bool flick = !puff && Random.value < .48f;
+                    float kick = flick ? Random.Range(1.1f, 1.8f) : Random.Range(.16f, .52f);
+                    Color tint = puff ? new Color(.45f, .31f, .18f, .38f)
+                        : Random.value < .65f ? new Color(.34f, .21f, .11f, .88f) : new Color(.97f, .77f, .47f, .9f);
                     var grain = new ParticleSystem.EmitParams
                     {
-                        position = point - travel * ((i + .5f) / count) + normal * .012f + side * (.022f * scatter),
-                        velocity = normal * Random.Range(.08f, .21f) + travel.normalized * .09f + side * (.11f * scatter),
-                        startSize = Random.Range(.005f, .017f),
-                        startLifetime = Random.Range(.17f, .41f),
-                        startColor = new Color(.87f, .76f, .58f, Random.Range(.4f, .78f))
+                        position = point - travel * ((i + .5f) / count) + normal * .025f
+                            + radius * ((flick ? .72f : 0f) * direction + .79f * scatter * side),
+                        velocity = normal * Random.Range(.12f, .32f) + direction * (speed * kick)
+                            + side * (.36f * scatter),
+                        startSize = puff ? Random.Range(.065f, .112f) : Random.Range(.007f, .02f),
+                        startLifetime = puff ? Random.Range(.34f, .57f) : Random.Range(.22f, .44f),
+                        startColor = tint
                     };
                     dustParticles.Emit(grain, 1);
                 }

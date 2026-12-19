@@ -15,6 +15,7 @@ namespace BORis
         MeshRenderer[] renderers;
         Material[][] metalMaterials;
         MaterialPropertyBlock ghostProperties;
+        MeshRenderer headDust;
         bool hovered;
 
         public float Tightness => tightness;
@@ -23,6 +24,16 @@ namespace BORis
         public bool IsLoose => IsRemoved;
         public bool IsTight => !IsRemoved && tightness == 1f;
         public bool IsTightening { get; private set; }
+        internal DirtPatch BrushSurface { get; private set; }
+
+        internal void ShareCoverDust(DirtPatch panel)
+        {
+            Transform head = transform.Find("ScrewHead");
+            if (!head || headDust) return;
+            BrushSurface = panel;
+            headDust = panel.AddSurfaceOverlay(head.GetComponent<MeshRenderer>());
+            if (headDust) headDust.enabled = !IsRemoved;
+        }
 
         void Awake()
         {
@@ -93,6 +104,7 @@ namespace BORis
             transform.localRotation = seatedRotation * Quaternion.AngleAxis(-loose * turns * 360f, Vector3.up);
             if (looseIndicator != null) looseIndicator.SetActive(false);
             if (tightIndicator != null) tightIndicator.SetActive(IsTight);
+            if (headDust) headDust.enabled = !IsRemoved;
             for (int i = 0; i < renderers.Length; i++)
             {
                 if (IsRemoved && ghostMaterial != null)

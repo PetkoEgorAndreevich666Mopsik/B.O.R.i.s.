@@ -14,12 +14,15 @@ namespace BORis
         Transform previousPlace;
         bool fromDelivery;
         CarryVolume volume;
+        BobCustomer bob;
         Vector3 platformOffset;
         Pose preview;
         bool previewing;
         Transform landingPlace;
         bool landingOnTable;
         float lowered, landingTime;
+        Camera carryView;
+        float walkFov, settlingFov;
         public bool Blocked { get; private set; }
         public bool Landing { get; private set; }
         Collider serviceMat;
@@ -90,8 +93,11 @@ namespace BORis
             workbench.PositionRobot(platform);
             platformOffset = Quaternion.Inverse(platform.rotation) * (held.position - platform.position);
             // Bob has a separate display rig. Refresh his transport pose before sampling it.
-            Robot.TryGetComponent<BobCustomer>(out var bob);
-            if (bob) bob.Control(false);
+            if (Robot.TryGetComponent(out bob))
+            {
+                bob.Control(false);
+                bob.BeginCarry(previousPlace == null);
+            }
             volume = new CarryVolume(held, Robot, model: bob ? bob.Rig.Root : null);
             if (previousPlace == null)
             {
@@ -112,21 +118,59 @@ namespace BORis
         public void Follow(Camera view)
         {
             if (!IsCarrying || Robot == null) return;
+            if (bob && !bob.Tip(false,out bool blocked))
+            {
+                Blocked |= blocked;
+                return;
+            }
             Pose target = preview;
             if (!previewing || Blocked)
             {
                 Quaternion facing = Quaternion.Euler(0f, view.transform.eulerAngles.y, 0f);
-                target = new Pose(view.transform.position + facing * (new Vector3(.28f, -.55f, 1.2f) - volume.Bounds.center), facing);
+                float reach = Robot.IsMira || bob ? 1.47f : 1.2f;
+                target = new Pose(view.transform.position + facing * (new Vector3(.28f, -.55f, reach) - volume.Bounds.center), facing);
             }
             else target.position += Vector3.up * .085f;
-            volume.Follow(target, 15f, .8f);
+            volume.Follow(target, 15f, 1.1f);
             workbench.SynchronizeRobotPhysics();
+            FrameCarry(view, target);
+        }
+
+        void FrameCarry(Camera view, Pose goal)
+        {
+            if (!Robot.IsMira && !bob) return;
+            if (carryView != view)
+            {
+                carryView = view;
+                walkFov = view.fieldOfView;
+            }
+            // Frame the top edge at the chosen support, not the instantaneous
+            // bounce of a wheel over the tray. The centre ray stays unchanged.
+            float height = volume.Bounds.max.y;
+            var eye = view.transform;
+            float wanted = walkFov;
+            if (previewing && !Blocked || Robot.transform.position.y > -.12f)
+            {
+                var support = previewing && !Blocked ? goal
+                    : new Pose(Robot.transform.position,Robot.transform.rotation);
+                var top = support.position + support.rotation * new Vector3(volume.Bounds.center.x, height, volume.Bounds.center.z);
+                var local = eye.InverseTransformPoint(top);
+                if (local.z > .5f && Mathf.Abs(local.x) < local.z)
+                {
+                    float angle = Mathf.Atan2(local.y, Mathf.Max(.1f,local.z - .19f)) * Mathf.Rad2Deg;
+                    wanted = Mathf.Clamp(2f * angle + 7, walkFov, 104);
+                }
+            }
+            float target = Mathf.Lerp(view.fieldOfView, wanted, 1 - Mathf.Exp(-9f * Time.deltaTime));
+            view.fieldOfView = Mathf.MoveTowards(view.fieldOfView, target, 125f * Time.deltaTime);
         }
 
         Pose Support(bool onTable) => onTable ? workbench.RobotTablePose : new Pose(
             deliveryZone.transform.position + deliveryZone.transform.rotation * platformOffset, deliveryZone.transform.rotation);
 
-        bool Obstructed(Pose target) => !volume.Path(
+        CarryVolume Shape(bool onTable) => bob && onTable ? bob.SupportShape : volume;
+
+        bool Obstructed(Pose target, bool onTable) => !Shape(onTable).Path(
             new Pose(target.position + Vector3.up * .085f, target.rotation), target, out _);
 
         public Transform PreviewDrop(Ray ray, float reach)
@@ -137,8 +181,8 @@ namespace BORis
             if (previewing)
             {
                 preview = Support(onTable);
-                Blocked = Obstructed(preview);
-                volume.Draw(preview, Blocked);
+                Blocked = Obstructed(preview,onTable);
+                Shape(onTable).Draw(preview, Blocked);
             }
             IsAimingAtSupport = previewing && !Blocked;
             bool introduction = session != null && session.IsIntroductionPending;
@@ -189,14 +233,29 @@ namespace BORis
             if (lowered == 0 && (Vector3.Distance(held.position, above.position) > .018f
                 || Quaternion.Angle(held.rotation, above.rotation) > 1))
             {
-                volume.Follow(above, 22f, .8f);
+                if (bob && !bob.Tip(false,out bool caught))
+                {
+                    if (caught) CancelCarry();
+                    return caught;
+                }
+                volume.Follow(above, 22f, 1.1f);
                 workbench.SynchronizeRobotPhysics();
-                if (landingTime > .85f) { CancelCarry(); return true; }
+                if (landingTime > 1.25f) { CancelCarry(); return true; }
                 return false;
             }
-            lowered = Mathf.Min(1, lowered + Time.deltaTime / .13f);
+            if (bob && landingOnTable && !bob.Tip(true,out bool blocked))
+            {
+                if (blocked) CancelCarry();
+                return blocked;
+            }
+            // Match the return of the lens to the descent. A close approach
+            // needs a little longer to restore the walk angle without a cut.
+            if (lowered == 0) settlingFov = carryView ? carryView.fieldOfView : walkFov;
+            float duration = .13f + .004f * Mathf.Abs(settlingFov - walkFov);
+            lowered = Mathf.Min(1, lowered + Mathf.Min(.05f,Time.deltaTime) / duration);
+            if (carryView) carryView.fieldOfView = Mathf.SmoothStep(settlingFov, walkFov, lowered);
             Pose next = new(Vector3.Lerp(above.position, preview.position, Mathf.SmoothStep(0, 1, lowered)), preview.rotation);
-            if (!volume.Path(new Pose(held.position, held.rotation), next, out _)) { CancelCarry(); return true; }
+            if (!Shape(landingOnTable).Path(new Pose(held.position, held.rotation), next, out _)) { CancelCarry(); return true; }
             held.SetPositionAndRotation(next.position, next.rotation);
             workbench.SynchronizeRobotPhysics();
             if (lowered < 1) return false;
@@ -206,7 +265,7 @@ namespace BORis
 
         bool Place(Transform destination, bool onTable)
         {
-            if (destination && Obstructed(Support(onTable))) destination = null;
+            if (destination && Obstructed(Support(onTable),onTable)) destination = null;
             RestoreColliders();
             IsCarrying = false;
             ClearPlacementHints();
@@ -241,9 +300,12 @@ namespace BORis
 
         void ClearPlacementHints()
         {
+            if (carryView) carryView.fieldOfView = walkFov;
+            carryView = null;
             previewing = Blocked = Landing = false;
             landingPlace = null;
             volume = null;
+            bob = null;
             IsAimingAtSupport = false;
             if (tablePlacementHint != null) tablePlacementHint.SetActive(false);
             if (windowPlacementHint != null) windowPlacementHint.SetActive(false);

@@ -54,6 +54,7 @@ namespace BORis
                 return;
             }
             var hull = stickerMount.parent.GetComponent<MeshRenderer>();
+            foreach (var screw in Cover.Screws) screw.ShareCoverDust(panel);
             ShelfDirt = ServiceShelf(hull);
             PlinthDirt = HullDust(hull, "PlinthDirt", "Панель 07",
                 new Vector3(0, .18f, -.282f), new Vector2(.466f, .113f), false);

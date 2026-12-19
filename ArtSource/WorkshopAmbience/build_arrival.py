@@ -60,16 +60,8 @@ def paper(t, n):
     return (wavelet + .39*tap(t-.09, 25) + .27*tap(t-.215, 17)) * n * texture * sin(pi*t/.38)
 
 
-def sticker_press(t, n):
-    # Short fingertip contact, followed by a softer rub along the paper edge.
-    pad = tap(t, 44) * (.45*sin(tau*(223*t - 508*t*t)) + .56*n)
-    wipe = sin(pi*t/.21)**2 * (.42 + .15*sin(165*t)) * n
-    return pad + wipe + .34*tap(t-.081, 76)*n
-
-
 if __name__ == '__main__':
     render('FreightLift', 6, lift)
     render('LiftBrake', 3.26, brake)
     render('TabletBuzz', .74, buzz)
     render('PaperLift', .38, paper)
-    render('StickerPress', .21, sticker_press)

@@ -120,17 +120,24 @@ namespace BORis
 
         static void AddFibres(int size, Color32[] pixels, System.Random random)
         {
-            for (int i = 0; i < 38; i++)
+            // Narrow shreds from a box lodge in the two clogged groups of folds.
+            // A shaded edge and a lighter, fraying tip survive the tray's viewing distance.
+            for (int i = 0; i < 30; i++)
             {
-                int x = random.Next(size / 10, size * 9 / 10);
-                int y = random.Next(size / 9, size * 8 / 9);
-                if (pixels[x + y * size].a < 108) continue;
-                int length = random.Next(size / 50, size / 18);
-                float tilt = (float)random.NextDouble() - .5f;
+                int x = random.Next(30, 85) + (i % 2 == 0 ? 0 : 117);
+                int y = random.Next(size / 10, size * 8 / 10);
+                if (pixels[x + y * size].a < 92) continue;
+                int length = random.Next(11, 26);
+                float tilt = (float)random.NextDouble() * 1.45f - .725f;
+                float bend = (float)random.NextDouble() * 5f - 2.5f;
                 for (int j = 0; j < length; j++)
                 {
-                    int index = x + RoundToInt(j * tilt + Sin(j * PI / length)) + (y + j) * size;
-                    pixels[index] = new Color32(171, 120, 68, (byte)(156 + 75 * Sin(j * PI / length)));
+                    float f = (float)j / length;
+                    int index = x + RoundToInt(j * tilt + bend * Sin(f * PI)) + (y + j) * size;
+                    byte weight = (byte)(125 + 124 * Sin(f * PI));
+                    pixels[index] = new Color32(132, 80, 41, weight);
+                    pixels[index + 1] = new Color32(208, 155, 88, weight);
+                    if (f > .18f && f < .85f) pixels[index + 2] = new Color32(247, 206, 136, weight);
                 }
             }
         }

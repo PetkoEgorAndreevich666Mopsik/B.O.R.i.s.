@@ -10,6 +10,8 @@ namespace BORis
         readonly RepairPart part;
         readonly RobotRepair owner;
         readonly Vector3 towardPlayer;
+        readonly Transform view;
+        readonly float carryHeight;
         readonly List<(Collider shape, Pose offset)> solids = new();
         readonly CarryVolume preview;
         readonly float radius;
@@ -19,13 +21,16 @@ namespace BORis
         bool aligned;
         float liftHeight;
         float ceiling;
+        Vector3 separation;
         public Collider Obstacle { get; private set; }
 
         public PartPlacement(RepairPart part)
         {
             this.part = part;
             owner = part.GetComponentInParent<RobotRepair>();
-            towardPlayer = -part.GetComponentInParent<Workbench>().transform.forward;
+            var bench = part.GetComponentInParent<Workbench>();
+            towardPlayer = -bench.transform.forward;
+            view = bench.InspectionView;
             var root = part.transform;
             var inverse = Quaternion.Inverse(root.rotation);
             Physics.SyncTransforms();
@@ -38,6 +43,11 @@ namespace BORis
                 radius = Mathf.Max(radius, (shape.bounds.center - root.position).magnitude + shape.bounds.extents.magnitude);
             }
             preview = new CarryVolume(root, owner);
+            // A drag from a tray starts below the arms. Do not drag across
+            // the robot at the depth of the tray, even on a single-frame flick.
+            carryHeight = part.InstallationAnchor != null
+                ? part.InstallationAnchor.position.y + radius + .08f : root.position.y + radius;
+            if (root.position.y < carryHeight - .15f) liftHeight = carryHeight;
         }
 
         public void DrawTarget(Transform socket, bool blocked = false)
@@ -68,7 +78,7 @@ namespace BORis
                 || other.GetComponentInParent<RepairPart>() is { IsInstalled: true } fixedPart && owner.Owns(fixedPart);
         }
 
-        bool Clear(Pose pose, Transform docking = null)
+        bool Clear(Pose pose, Transform docking = null, Pose? escaping = null)
         {
             foreach (var (shape, offset) in solids)
             {
@@ -76,13 +86,16 @@ namespace BORis
                 for (int i = 0; i < count; i++)
                 {
                     Collider other = nearby[i];
-                    bool Intersects(Pose test) => Physics.ComputePenetration(shape, test.position, test.rotation,
-                        other, other.transform.position, other.transform.rotation, out _, out float depth) && depth > .0005f;
-                    if (!Intersects(at)) continue;
+                    float Depth(Pose test, out Vector3 normal) => Physics.ComputePenetration(shape, test.position,
+                        test.rotation, other, other.transform.position, other.transform.rotation, out normal, out float d) ? d : 0;
+                    float depth = Depth(at, out var push);
+                    if (depth <= .0005f) continue;
                     // Only the matching seat may overlap in the authored installed pose.
                     // A loose neighbour or a foreign object at the rim still blocks it.
                     if (docking != null && MatingSurface(docking, other)
-                        && Intersects(offset.GetTransformedBy(new Pose(docking.position, docking.rotation)))) continue;
+                        && Depth(offset.GetTransformedBy(new Pose(docking.position, docking.rotation)), out _) > .0005f) continue;
+                    if (escaping.HasValue && depth < Depth(offset.GetTransformedBy(escaping.Value), out _)) continue;
+                    separation = push * (depth + .001f);
                     Obstacle = other;
                     return false;
                 }
@@ -92,17 +105,19 @@ namespace BORis
 
         // On a front-facing panel, the normal can point straight at the eye.
         // Leave the lower lip of the silhouette visible until the last stroke.
-        Vector3 HoverOffset(Transform anchor) => part.Kind == RepairPartKind.Cover
-            ? anchor.up * .035f - anchor.forward * .08f : -anchor.forward * .085f;
+        Vector3 Centred(Transform anchor) => anchor.position - anchor.forward * (part.Kind == RepairPartKind.Cover ? .08f : .085f);
+        Vector3 Hover(Transform anchor) => Centred(anchor) + (part.Kind == RepairPartKind.Cover ? anchor.up * .035f : Vector3.zero);
 
         public bool Fits(Transform anchor)
         {
             Obstacle = null;
-            var gap = HoverOffset(anchor);
-            Query(anchor.position + gap, anchor.position);
+            var centre = Centred(anchor);
+            Query(anchor.position, centre);
             for (int i = 0; i <= 10; i++)
-                if (!Clear(new Pose(anchor.position + gap * (i / 10f), anchor.rotation), anchor))
-                    return false;
+                if (!Clear(new Pose(Vector3.Lerp(anchor.position, centre, i / 10f), anchor.rotation), anchor)) return false;
+            if (part.Kind == RepairPartKind.Cover)
+                for (int i = 1; i <= 4; ++i)
+                    if (!Clear(new Pose(Vector3.Lerp(centre, Hover(anchor), i / 4f), anchor.rotation), anchor)) return false;
             return true;
         }
 
@@ -125,36 +140,72 @@ namespace BORis
             return true;
         }
 
+        Vector3 Entry(Transform anchor) => anchor.position - anchor.forward * part.ExtractionDistance;
+
+        bool Withdraw(Transform next)
+        {
+            if (approach == null || approach == next || !aligned) return true;
+            // Clear the rim before turning the filter over or switching sockets.
+            var lateral = Vector3.ProjectOnPlane(part.transform.position - approach.position, approach.forward);
+            // A new overhang may close the exit after a valid hover. Once
+            // blocked, release the guide and let the user slide out sideways.
+            if (!Move(new Pose(Entry(approach) + lateral, approach.rotation), approach))
+            {
+                if (Obstacle) aligned = false;
+                return false;
+            }
+            aligned = false;
+            return true;
+        }
+
+        bool Lift()
+        {
+            if (liftHeight == 0f) return true;
+            var lift = part.transform.position;
+            lift.y = liftHeight;
+            if (Move(new Pose(lift, part.transform.rotation))) liftHeight = 0f;
+            return false;
+        }
+
         public bool Guide(Transform anchor, bool confirmed)
         {
+            if (!Withdraw(anchor)) return false;
             if (approach != anchor)
             {
                 approach = anchor;
                 aligned = false;
-                Vector3 entry = anchor.position - anchor.forward * part.ExtractionDistance;
+                Vector3 entry = Entry(anchor);
                 liftHeight = part.transform.position.y < entry.y - .15f ? entry.y + .14f : 0f;
                 ceiling = Mathf.Max(entry.y, part.transform.position.y) + .5f;
             }
-            if (liftHeight != 0f)
-            {
-                var lift = part.transform.position;
-                lift.y = liftHeight;
-                if (Move(new Pose(lift, part.transform.rotation))) liftHeight = 0f;
-                return false;
-            }
+            if (!Lift()) return false;
             if (!aligned)
             {
-                aligned = Move(new Pose(anchor.position - anchor.forward * part.ExtractionDistance, anchor.rotation));
+                aligned = Move(new Pose(Entry(anchor), anchor.rotation));
                 return false;
             }
-            var target = new Pose(confirmed ? anchor.position : anchor.position + HoverOffset(anchor), anchor.rotation);
+            // The shifted lid shows the preview rim, but a diagonal final
+            // descent catches that same rim during the last few millimetres.
+            if (confirmed && part.Kind == RepairPartKind.Cover
+                && Vector3.ProjectOnPlane(part.transform.position - anchor.position, anchor.forward).sqrMagnitude > 1e-8f)
+            {
+                Move(new Pose(Centred(anchor), anchor.rotation), anchor, true);
+                return false;
+            }
+            var target = new Pose(confirmed ? anchor.position : Hover(anchor), anchor.rotation);
             return Move(target, anchor, confirmed);
         }
 
         public void Follow(Vector3 point, Quaternion rotation)
         {
+            if (!Withdraw(null)) return;
             approach = null;
+            // Keep the grab under the pointer. Changing only Y would move it
+            // across the screen as the player approaches the bottom of the mat.
+            if (view != null && point.y < carryHeight && view.position.y > carryHeight)
+                point = Vector3.Lerp(point, view.position, (carryHeight - point.y) / (view.position.y - point.y));
             ceiling = point.y + .65f;
+            if (!Lift()) return;
             Move(new Pose(point, rotation));
         }
 
@@ -175,6 +226,7 @@ namespace BORis
 
         bool Move(Pose target, Transform docking = null, bool seating = false)
         {
+            Obstacle = null;
             var start = new Pose(part.transform.position, part.transform.rotation);
             float dt = Mathf.Min(Time.deltaTime, .05f);
             float speed = seating ? 1.05f : 6.8f;
@@ -194,11 +246,56 @@ namespace BORis
                     Quaternion.Slerp(start.rotation, end.rotation, t));
                 if (!Clear(pose, docking))
                 {
-                    if (docking == null)
+                    // A moving neighbour can leave us inside it at the start
+                    // of a frame. Permit only motion reducing that overlap,
+                    // in small steps and without entering any other object.
+                    if (step == 1 && !Clear(start, docking))
+                    {
+                        float limit = Mathf.Min(.009f, speed * dt);
+                        Vector3 escape = Vector3.ClampMagnitude(separation, limit);
+                        // At the junction of two faces a push away from one
+                        // can be parallel to the other. Combine their normals,
+                        // then recheck every contact before moving the part.
+                        for (int attempt = 0; attempt < 4; ++attempt)
+                        {
+                            Pose free = new(start.position + escape, start.rotation);
+                            if (Clear(free, docking, start))
+                            {
+                                safe = free;
+                                break;
+                            }
+                            var normal = separation.normalized;
+                            escape = Vector3.ClampMagnitude(Vector3.ProjectOnPlane(escape, normal)
+                                + normal * limit, limit);
+                        }
+                    }
+                    else if (docking == null)
                     {
                         // Lift at the leading edge and slide across a support. Never
                         // commit a pose for which just the mouse ray was clear.
-                        if (safe.position.y < ceiling && !Slide(ref safe, Vector3.up, dt * 3f))
+                        var advance = end.position - safe.position;
+                        var push = separation.normalized;
+                        // At the far edge of an overhang the nearest free
+                        // direction flips from down to sideways. Finish the
+                        // translation before allowing the trailing corner to turn.
+                        float outward = Vector3.Dot(advance, push);
+                        bool slid = outward > .0001f && Slide(ref safe, push, outward);
+                        if (!slid && separation.normalized.y < -.5f)
+                        {
+                            // The hit normal includes the attempted turn. Slide
+                            // without turning, and if the edge still catches,
+                            // use the actual contact at this fixed rotation.
+                            for (int attempt = 0; attempt < 2 && !slid; ++attempt)
+                            {
+                                var normal = separation.normalized;
+                                Vector3 along = Vector3.ProjectOnPlane(end.position - safe.position, normal);
+                                if (along.sqrMagnitude < 1e-9f) break;
+                                // On retry back off by about 1 mm per 9 mm step.
+                                var direction = along.normalized + normal * (attempt * .11f);
+                                slid = Slide(ref safe, direction.normalized, along.magnitude);
+                            }
+                        }
+                        if (!slid && safe.position.y < ceiling && !Slide(ref safe, Vector3.up, dt * 3f))
                             Slide(ref safe, towardPlayer, dt * 3f);
                     }
                     break;

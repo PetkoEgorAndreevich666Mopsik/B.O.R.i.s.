@@ -65,7 +65,7 @@ namespace BORis
         public string DisplayName => displayName;
         public bool RequiresOpenCover => requiresOpenCover;
         public float Cleanliness => initialDirty == 0 ? 1f : 1f - (float)remainingDirty / initialDirty;
-        public bool IsClean => Cleanliness >= .9f;
+        public bool IsClean => Cleanliness >= (deposit == WarehouseDust.Surface.None ? .9f : .95f);
         public Texture2D Mask => mask;
         public Texture2D ActivePattern { get; private set; }
 
@@ -322,35 +322,36 @@ namespace BORis
                 surfaceRenderers = ownRenderer != null ? new[] { ownRenderer } : System.Array.Empty<MeshRenderer>();
             }
 
-            foreach (MeshRenderer source in surfaceRenderers)
-            {
-                if (source == null || !source.TryGetComponent(out MeshFilter sourceFilter) || sourceFilter.sharedMesh == null) continue;
-
-                var overlay = new GameObject(name + " Dirt Surface")
-                {
-                    layer = source.gameObject.layer,
-                    hideFlags = HideFlags.DontSave
-                };
-                overlay.transform.SetParent(source.transform, false);
-                overlay.AddComponent<MeshFilter>().sharedMesh = sourceFilter.sharedMesh;
-                MeshRenderer overlayRenderer = overlay.AddComponent<MeshRenderer>();
-                overlayRenderer.shadowCastingMode = ShadowCastingMode.Off;
-                overlayRenderer.receiveShadows = false;
-                overlayRenderer.lightProbeUsage = LightProbeUsage.Off;
-                overlayRenderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
-
-                int materialCount = Mathf.Max(1, sourceFilter.sharedMesh.subMeshCount);
-                var materials = new Material[materialCount];
-                for (int i = 0; i < materialCount; i++) materials[i] = material;
-                overlayRenderer.sharedMaterials = materials;
-                overlayObjects.Add(overlay);
-            }
+            foreach (MeshRenderer source in surfaceRenderers) AddSurfaceOverlay(source);
 
             if (overlayObjects.Count == 0)
             {
                 Debug.LogError($"{name}: DirtPatch has no valid surface renderers", this);
                 enabled = false;
             }
+        }
+
+        // A fastener and its cover share one projector and one mutable mask.
+        internal MeshRenderer AddSurfaceOverlay(MeshRenderer source)
+        {
+            if (!source || !material || !source.TryGetComponent(out MeshFilter filter) || !filter.sharedMesh) return null;
+            var overlay = new GameObject(name + " Dirt Surface")
+            {
+                layer = source.gameObject.layer,
+                hideFlags = HideFlags.DontSave
+            };
+            overlay.transform.SetParent(source.transform, false);
+            overlay.AddComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
+            var renderer = overlay.AddComponent<MeshRenderer>();
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.lightProbeUsage = LightProbeUsage.Off;
+            renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            var materials = new Material[Mathf.Max(1, filter.sharedMesh.subMeshCount)];
+            System.Array.Fill(materials, material);
+            renderer.sharedMaterials = materials;
+            overlayObjects.Add(overlay);
+            return renderer;
         }
 
         void LateUpdate() => RefreshProjection();

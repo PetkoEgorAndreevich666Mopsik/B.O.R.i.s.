@@ -58,6 +58,7 @@ namespace BORis
         public string InspectionName => framingPart != null && robot != null ? robot.PartLabel(framingPart) : "Робот";
 
         public bool IsOccupied => view != null;
+        internal Transform InspectionView => view;
         internal Vector3 StandingEye => previousPosition;
         internal float StandingFieldOfView => previousFieldOfView;
         internal Pose SupportedPose => IsOccupied ? robotRestPose

@@ -14,6 +14,55 @@ namespace BORis
         Vector3 feet;
         bool posing, onTable, dirty, stocked;
         public BobServiceRig Rig { get; private set; }
+        internal CarryVolume SupportShape { get; private set; }
+        MeshRenderer[] swinging;
+        float tilt;
+
+        internal void BeginCarry(bool fromTable)
+        {
+            // Prepare the silhouette in the actual cradle pose, including the separate
+            // tray, without adding fixed fixtures to the robot's collision volume.
+            Rig.Pose(session.BobState,true,Load.Empty,0,Part.None,0,GearKind.Empty,0);
+            Rig.HideSupports();
+            SupportShape = new CarryVolume(transform,bench.Robot,model:Rig.Root,bind:bench.RobotTablePose);
+            swinging ??= new[] {
+                Rig.Node("Tray").GetComponent<MeshRenderer>(), Rig.Node("Head").GetComponent<MeshRenderer>(),
+                Rig.Node("HandR").GetComponent<MeshRenderer>(), Rig.Node("HandL").GetComponent<MeshRenderer>()
+            };
+            Rig.Apply(transform.TransformPoint(feet),transform.rotation,false,true,0,0,false,0,0,0);
+            Rig.HideSupports();
+            tilt = fromTable ? 1 : 0;
+        }
+
+        internal bool Tip(bool down, out bool blocked)
+        {
+            blocked = false;
+            float target = down ? 1 : 0;
+            float next = Mathf.MoveTowards(tilt,target,Mathf.Min(.05f, Time.deltaTime) / .39f);
+            while (tilt != next)
+            {
+                float sample = Mathf.MoveTowards(tilt,next,.009f);
+                PoseAt(sample);
+                foreach (var moving in swinging)
+                {
+                    if (SupportShape.ClearMovingMesh(moving)) continue;
+                    PoseAt(tilt);
+                    blocked = true;
+                    return false;
+                }
+                tilt = sample;
+            }
+            return tilt == target;
+        }
+
+        void PoseAt(float fraction)
+        {
+            float t = Mathf.SmoothStep(0,1,fraction);
+            Vector3 local = Vector3.Lerp(feet,BobServiceRig.BenchLocal,t);
+            float lift = Mathf.Sin(Mathf.PI*t)*.045f;
+            Rig.Tilt(transform.TransformPoint(local)+Vector3.up*lift,transform.rotation,t,
+                transform.position.y-bench.RobotTablePose.position.y);
+        }
 
         public static void Prepare(RobotRepair robot, WorkshopSession session, Workbench bench, GameObject model)
         {
@@ -42,6 +91,7 @@ namespace BORis
 
         internal void Position(Transform destination)
         {
+            SupportShape = null;
             if (destination) feet = transform.InverseTransformPoint(destination.position);
             dirty = true;
         }
@@ -72,7 +122,8 @@ namespace BORis
                     Rig.Wheel(GearKind.New).gameObject.SetActive(false);
                 }
             }
-            if (!table) Rig.Root.SetPositionAndRotation(transform.TransformPoint(feet),transform.rotation);
+            if (SupportShape != null && tilt > 0) PoseAt(tilt);
+            else if (!table) Rig.Root.SetPositionAndRotation(transform.TransformPoint(feet),transform.rotation);
         }
 
         void OnEnable()

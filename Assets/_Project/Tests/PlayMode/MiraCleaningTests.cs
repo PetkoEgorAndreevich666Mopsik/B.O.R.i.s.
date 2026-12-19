@@ -15,6 +15,61 @@ public sealed partial class MiraServiceTests
     [UnityTest]
     public IEnumerator CleanMiraWithBrushFromWorkbenchTwoClicks() => CleanMiraWithBrush(true);
 
+    [UnityTest]
+    public IEnumerator CoverScrewsShareDustAndBrushGlidesOverTheDriverHitAreas()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        PlayerPrefs.SetInt(HoldModeKey, 0);
+        var view = player.View;
+        var interaction = player.GetComponent<InteractionController>();
+        var brush = interaction.Brush;
+        var panel = mira.DirtPatches[0];
+        var grains = brush.GetComponentInChildren<ParticleSystem>(true);
+        interaction.ToggleBrush();
+        int peak = 0;
+        foreach (var screw in mira.Cover.Screws)
+        {
+            var head = screw.transform.Find("ScrewHead");
+            var overlay = head.GetComponentsInChildren<MeshRenderer>()
+                .Single(r => r.sharedMaterial.HasProperty("_DirtMask"));
+            Assert.That(overlay.sharedMaterial.GetTexture("_DirtMask"), Is.SameAs(panel.Mask));
+            Vector3 center = panel.transform.InverseTransformPoint(head.position);
+            float Alpha() => panel.Mask.GetPixelBilinear(.5f + center.x, .5f + center.y).a;
+            Assert.That(Alpha(), Is.GreaterThan(.05f), screw.name);
+
+            // Cross the enlarged picking sphere slowly, including its steep rim.
+            var towardEdge = Mathf.Sign(center.x) * panel.transform.right;
+            Vector2 Screen(int step) => view.WorldToScreenPoint(head.position + towardEdge * (.005f * step));
+            yield return PlayInput.Gesture(true, Screen(-14));
+            var last = brush.transform.position;
+            for (int step = -13; step <= 9; step++)
+            {
+                PlayInput.Move(Mouse.current, Screen(step));
+                yield return null;
+                Assert.That(brush.Target, Is.SameAs(panel), $"{screw.name}, step {step}");
+                Assert.That(Vector3.Distance(brush.transform.position, last), Is.LessThan(.012f), screw.name);
+                last = brush.transform.position;
+                peak = Mathf.Max(peak, grains.particleCount);
+            }
+            yield return PlayInput.Gesture(false);
+            Assert.That(Alpha(), Is.Zero, screw.name);
+            Assert.That(screw.IsTight, Is.True);
+            mira.Turn(screw, -10000);
+            Assert.That(overlay.enabled, Is.False, "Loose screw left a dusty ghost");
+            Assert.That(mira.TryInsertScrew(screw, out string reason), Is.True, reason);
+            mira.Turn(screw, 10000);
+            Assert.That(overlay.enabled && screw.IsTight, Is.True);
+            Assert.That(Alpha(), Is.Zero, "Reinserting a screw restored dirt");
+        }
+        Assert.That(peak, Is.GreaterThan(0));
+        Assert.That(grains.colorOverLifetime.enabled, Is.True);
+        Assert.That(grains.GetComponent<ParticleSystemRenderer>().sharedMaterial.name, Is.EqualTo("MiraSweep"));
+        yield return new WaitForSeconds(.75f);
+        Assert.That(grains.particleCount, Is.Zero, "The cloud should dissipate after release");
+        Assert.That(panel.IsClean, Is.False, "A screw pass should not remove distant deposits");
+    }
+
     IEnumerator CleanMiraWithBrush(bool toggle)
     {
         var player = Object.FindAnyObjectByType<PlayerController>();

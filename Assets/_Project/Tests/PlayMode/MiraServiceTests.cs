@@ -149,6 +149,9 @@ public sealed partial class MiraServiceTests
         brush.End();
         Object.Destroy(view.gameObject);
         Assert.That(mira.StickerLifted, Is.True);
+        var lift = GameObject.Find("Workshop audio").transform.Find("StickerLift");
+        Assert.That(lift, Is.Not.Null, "The brush should catch the adhesive corner");
+        Assert.That(lift.GetComponent<AudioSource>().clip.name, Is.EqualTo("StickerLift"));
         Assert.That(mira.MiraFarewell, Does.Contain("уголок"));
         yield return null;
         Assert.That(store.TryLoad(out var saved, out string reason), Is.True, reason);
@@ -161,6 +164,41 @@ public sealed partial class MiraServiceTests
         yield return null;
         Assert.That(store.TryLoad(out saved, out reason), Is.True, reason);
         Assert.That(saved.customer.stickerLifted, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator CoverCanCrossBeneathBothArmsOnScreenAndReturnWithoutAnotherPickup()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        PlayerPrefs.SetInt(HoldModeKey, 0);
+        var input = player.GetComponent<InteractionController>();
+        var cover = mira.Cover;
+        foreach (var screw in cover.Screws) mira.Turn(screw, -10000f);
+        Assert.That(mira.TryPlace(cover, false, out string reason), Is.True, reason);
+        Assert.That(cover.StowOnTray(), Is.True);
+        yield return new WaitForSeconds(.9f);
+        var view = player.View;
+        var socket = cover.InstallationAnchor;
+        var target = view.WorldToScreenPoint(socket.position);
+        yield return PlayInput.Gesture(true, view.WorldToScreenPoint(cover.transform.position));
+        Assert.That(input.HeldPart, Is.SameAs(cover));
+        foreach (float x in new[] { .31f, .69f, .5f })
+        {
+            PlayInput.Move(Mouse.current, view.ViewportToScreenPoint(new Vector3(x, .26f, 0)));
+            yield return new WaitForSeconds(.5f);
+            Assert.That(input.DropAnchor, Is.Null);
+            Assert.That(cover.transform.position.y, Is.GreaterThan(socket.position.y),
+                "The lid must clear the chassis before crossing the front of the mat");
+            PlayInput.Move(Mouse.current, target);
+            yield return new WaitForSeconds(.8f);
+            Assert.That(input.HeldPart, Is.SameAs(cover));
+            Assert.That(input.DropAnchor, Is.SameAs(socket));
+            Assert.That(Vector3.Distance(socket.position, cover.transform.position), Is.InRange(.075f, .095f));
+        }
+        yield return PlayInput.Gesture(false);
+        yield return PlayInput.WaitForPlacement(input);
+        Assert.That(cover.IsInstalled, Is.True, input.Feedback);
     }
 
     [UnityTest]
