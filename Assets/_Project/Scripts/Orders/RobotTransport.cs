@@ -13,7 +13,15 @@ namespace BORis
         readonly List<Collider> heldColliders = new();
         Transform previousPlace;
         bool fromDelivery;
-        Vector3 carryVelocity;
+        CarryVolume volume;
+        Vector3 platformOffset;
+        Pose preview;
+        bool previewing;
+        Transform landingPlace;
+        bool landingOnTable;
+        float lowered, landingTime;
+        public bool Blocked { get; private set; }
+        public bool Landing { get; private set; }
         Collider serviceMat;
         WorkshopSession session;
         public bool IsCarrying { get; private set; }
@@ -76,10 +84,22 @@ namespace BORis
             // On the coast, reception and delivery share the same physical platform.
             fromDelivery = IsAtDelivery;
             previousPlace = workbench.RobotOnTable ? null : IsAtDelivery ? deliveryZone.transform : reception;
-            workbench.PositionRobot(previousPlace != null ? previousPlace : reception);
+            var held = Robot.transform;
+            var start = new Pose(held.position, held.rotation);
+            Transform platform = previousPlace != null ? previousPlace : reception;
+            workbench.PositionRobot(platform);
+            platformOffset = Quaternion.Inverse(platform.rotation) * (held.position - platform.position);
+            // Bob has a separate display rig. Refresh his transport pose before sampling it.
+            Robot.TryGetComponent<BobCustomer>(out var bob);
+            if (bob) bob.Control(false);
+            volume = new CarryVolume(held, Robot, model: bob ? bob.Rig.Root : null);
+            if (previousPlace == null)
+            {
+                held.SetPositionAndRotation(start.position, start.rotation);
+                workbench.SynchronizeRobotPhysics();
+            }
             WorkshopAudio.Play(WorkshopSound.RobotPickUp, .3f);
             IsCarrying = true;
-            carryVelocity = Vector3.zero;
             IsAtDelivery = false;
             heldColliders.Clear();
             foreach (Collider collider in Robot.GetComponentsInChildren<Collider>())
@@ -92,32 +112,39 @@ namespace BORis
         public void Follow(Camera view)
         {
             if (!IsCarrying || Robot == null) return;
-            Quaternion facing = Quaternion.Euler(0f, view.transform.eulerAngles.y, 0f);
-            Robot.transform.rotation = Quaternion.Slerp(Robot.transform.rotation, facing, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
-            workbench.SynchronizeRobotPhysics();
-            Bounds bounds = Robot.InspectionPivot.GetComponentInChildren<Renderer>().bounds;
-            foreach (Renderer renderer in Robot.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(renderer.bounds);
-            Vector3 target = view.transform.position + facing * new Vector3(.28f, -.55f, 1.2f);
-            Vector3 direction = target - view.transform.position;
-            var player = view.GetComponentInParent<PlayerController>();
-            int mask = player != null ? ~(1 << player.gameObject.layer) : Physics.DefaultRaycastLayers;
-            if (Physics.SphereCast(view.transform.position, .28f, direction.normalized, out RaycastHit obstacle,
-                direction.magnitude, mask, QueryTriggerInteraction.Ignore))
-                target = view.transform.position + direction.normalized * Mathf.Max(.35f, obstacle.distance - .05f);
-            Vector3 position = Robot.transform.position + target - bounds.center;
-            Robot.transform.position = Vector3.SmoothDamp(Robot.transform.position, position, ref carryVelocity, .09f,
-                Mathf.Infinity, Time.unscaledDeltaTime);
+            Pose target = preview;
+            if (!previewing || Blocked)
+            {
+                Quaternion facing = Quaternion.Euler(0f, view.transform.eulerAngles.y, 0f);
+                target = new Pose(view.transform.position + facing * (new Vector3(.28f, -.55f, 1.2f) - volume.Bounds.center), facing);
+            }
+            else target.position += Vector3.up * .085f;
+            volume.Follow(target, 15f, .8f);
             workbench.SynchronizeRobotPhysics();
         }
+
+        Pose Support(bool onTable) => onTable ? workbench.RobotTablePose : new Pose(
+            deliveryZone.transform.position + deliveryZone.transform.rotation * platformOffset, deliveryZone.transform.rotation);
+
+        bool Obstructed(Pose target) => !volume.Path(
+            new Pose(target.position + Vector3.up * .085f, target.rotation), target, out _);
 
         public Transform PreviewDrop(Ray ray, float reach)
         {
             Transform destination = FindDestination(ray, reach, out bool onTable);
-            IsAimingAtSupport = IsCarrying && destination != null;
+            previewing = IsCarrying && destination != null;
+            Blocked = false;
+            if (previewing)
+            {
+                preview = Support(onTable);
+                Blocked = Obstructed(preview);
+                volume.Draw(preview, Blocked);
+            }
+            IsAimingAtSupport = previewing && !Blocked;
             bool introduction = session != null && session.IsIntroductionPending;
             if (tablePlacementHint != null) tablePlacementHint.SetActive(IsCarrying && (introduction || destination != null && onTable));
             if (windowPlacementHint != null) windowPlacementHint.SetActive(IsCarrying && destination != null && !onTable);
-            return destination;
+            return Blocked ? null : destination;
         }
 
         Transform FindDestination(Ray ray, float reach, out bool onTable)
@@ -141,6 +168,45 @@ namespace BORis
         {
             if (!IsCarrying || Robot == null) { CancelCarry(); return false; }
             Transform destination = FindDestination(ray, reach, out bool onTable);
+            return Place(destination, onTable);
+        }
+
+        // Latch the selected support on release so turning the camera can't redirect
+        // the final movement. IsCarrying stays true until contact (also blocks saves).
+        internal bool Settle(Ray ray, float reach, out bool placed)
+        {
+            placed = false;
+            if (!Landing)
+            {
+                landingPlace = FindDestination(ray, reach, out landingOnTable);
+                if (!landingPlace || Blocked) { CancelCarry(); return true; }
+                Landing = true;
+                landingTime = lowered = 0;
+            }
+            var held = Robot.transform;
+            landingTime += Time.deltaTime;
+            Pose above = new(preview.position + Vector3.up * .085f, preview.rotation);
+            if (lowered == 0 && (Vector3.Distance(held.position, above.position) > .018f
+                || Quaternion.Angle(held.rotation, above.rotation) > 1))
+            {
+                volume.Follow(above, 22f, .8f);
+                workbench.SynchronizeRobotPhysics();
+                if (landingTime > .85f) { CancelCarry(); return true; }
+                return false;
+            }
+            lowered = Mathf.Min(1, lowered + Time.deltaTime / .13f);
+            Pose next = new(Vector3.Lerp(above.position, preview.position, Mathf.SmoothStep(0, 1, lowered)), preview.rotation);
+            if (!volume.Path(new Pose(held.position, held.rotation), next, out _)) { CancelCarry(); return true; }
+            held.SetPositionAndRotation(next.position, next.rotation);
+            workbench.SynchronizeRobotPhysics();
+            if (lowered < 1) return false;
+            placed = Place(landingPlace, landingOnTable);
+            return true;
+        }
+
+        bool Place(Transform destination, bool onTable)
+        {
+            if (destination && Obstructed(Support(onTable))) destination = null;
             RestoreColliders();
             IsCarrying = false;
             ClearPlacementHints();
@@ -175,6 +241,9 @@ namespace BORis
 
         void ClearPlacementHints()
         {
+            previewing = Blocked = Landing = false;
+            landingPlace = null;
+            volume = null;
             IsAimingAtSupport = false;
             if (tablePlacementHint != null) tablePlacementHint.SetActive(false);
             if (windowPlacementHint != null) windowPlacementHint.SetActive(false);

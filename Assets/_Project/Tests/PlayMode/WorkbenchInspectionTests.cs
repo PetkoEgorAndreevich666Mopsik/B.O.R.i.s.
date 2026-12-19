@@ -12,6 +12,7 @@ using UnityEngine.UI;
 public sealed class WorkbenchInspectionTests
 {
     readonly InputTestFixture fixture = new();
+    System.Action restoreHoldMode;
     Keyboard keyboard;
     Mouse mouse;
     PlayerController player;
@@ -24,6 +25,7 @@ public sealed class WorkbenchInspectionTests
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        restoreHoldMode = PlayInput.UseHoldMode();
         fixture.Setup();
         keyboard = InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
@@ -51,7 +53,7 @@ public sealed class WorkbenchInspectionTests
         body.enabled = true;
         Physics.SyncTransforms();
         yield return null;
-        yield return WorkshopTestInput.Interact(0f);
+        yield return PlayInput.Click();
         Assert.That(interaction.IsAtWorkbench, Is.True, $"Ray at {target}. Workbench pointed: {interaction.PointedWorkbench != null}. {interaction.Feedback}");
     }
 
@@ -305,6 +307,7 @@ public sealed class WorkbenchInspectionTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        restoreHoldMode?.Invoke();
         var scene = SceneManager.GetActiveScene();
         SceneManager.SetActiveScene(SceneManager.CreateScene("InspectionCleanup"));
         yield return SceneManager.UnloadSceneAsync(scene);

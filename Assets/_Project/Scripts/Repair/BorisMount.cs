@@ -23,6 +23,15 @@ namespace BORis
         Vector3 weldPosition;
         Quaternion installedRotation;
         BoxCollider pick;
+        CarryVolume carry;
+        BorisMount[] neighbours;
+        Pose extraction;
+        bool extracting, lifting, guiding;
+        float lowered, landingTime;
+        internal bool Landing { get; private set; }
+        internal bool Blocked { get; private set; }
+        Pose Installed => new(transform.position, transform.rotation * installedRotation);
+        Pose Hover => new(transform.position - transform.forward * .115f, Installed.rotation);
         int filledCount;
         int hot = -1;
         float coolAt;
@@ -175,6 +184,9 @@ namespace BORis
 
         internal void Park()
         {
+            EndCarry();
+            Blocked = Landing = false;
+            if (!slot || !Part || !pick || !rim) return;
             Part.SetPositionAndRotation(slot.position - slot.TransformDirection(Vector3.down) * .27f,
                 slot.rotation * Quaternion.Euler(0, 90, 0));
             pick.enabled = true;
@@ -184,12 +196,93 @@ namespace BORis
         internal void Preview(Vector3 pos, bool fits)
         {
             pick.enabled = false;
-            Paint(rim, fits ? Accent : Brass);
-            Part.SetPositionAndRotation(fits ? transform.position : pos, transform.rotation * installedRotation);
+            if (carry == null)
+            {
+                var robot = GetComponentInParent<RobotRepair>();
+                carry = new CarryVolume(Part, robot, true);
+                // Installed limbs normally leave their own seams open to the
+                // welding ray. Only use their volumes during another drag.
+                neighbours = robot.GetComponentsInChildren<BorisMount>();
+                foreach (var other in neighbours)
+                    if (other.Seated) other.pick.enabled = true;
+                extraction = new Pose(Part.position - transform.GetComponentInParent<Workbench>().transform.forward * .29f,
+                    Part.rotation);
+                extracting = lifting = true;
+            }
+            carry.Joint = Installed;
+            Blocked = !carry.Path(Hover, Installed, out _);
+            Paint(rim, fits && !Blocked ? Accent : Brass);
+            carry.Draw(Installed, Blocked);
+            if (!fits) guiding = false;
+            Follow(fits ? Hover : new Pose(pos, Installed.rotation), fits);
+        }
+
+        void EndCarry()
+        {
+            carry = null;
+            if (neighbours == null) return;
+            foreach (var other in neighbours)
+                if (other && other.Seated && other.pick) other.pick.enabled = false;
+            neighbours = null;
+        }
+
+        void Follow(Pose target, bool fitting)
+        {
+            if (extracting)
+            {
+                carry.Follow(extraction, 32f, 0);
+                extracting = Vector3.Distance(Part.position, extraction.position) > .022f;
+            }
+            else if (lifting)
+            {
+                // Clear the other limbs and the pendant before turning the fingers
+                // towards the bearing. The arm starts on the lowest shelf.
+                var raised = extraction;
+                raised.position.y = Mathf.Max(extraction.position.y, Hover.position.y + .31f);
+                carry.Follow(raised, 23f, 0);
+                lifting = Part.position.y < raised.position.y - .06f;
+            }
+            else
+            {
+                // Present the bearing from the open side. Lowering vertically onto
+                // the shoulder would catch its upper rim before reaching the socket.
+                if (fitting && !guiding)
+                {
+                    target.position -= innerFinger ? transform.right * .17f
+                        : transform.forward * .5f + transform.up * .44f;
+                    guiding = Vector3.Distance(Part.position, target.position) < .025f
+                        && Quaternion.Angle(Part.rotation, target.rotation) < 4;
+                }
+                carry.Follow(target, 26f, .45f);
+            }
+        }
+
+        internal bool Settle()
+        {
+            if (!Landing)
+            {
+                Landing = true;
+                lowered = landingTime = 0;
+            }
+            landingTime += Time.deltaTime;
+            if (lowered == 0 && (Vector3.Distance(Part.position, Hover.position) > .012f
+                || Quaternion.Angle(Part.rotation, Hover.rotation) > 1))
+            {
+                Follow(Hover, true);
+                if (landingTime > .8f) Blocked = true;
+                return Blocked;
+            }
+            lowered = Mathf.Min(1, lowered + Time.deltaTime / .115f);
+            Pose next = new(Vector3.Lerp(Hover.position, Installed.position, Mathf.SmoothStep(0, 1, lowered)), Installed.rotation);
+            Blocked = !carry.Path(new Pose(Part.position, Part.rotation), next, out _);
+            if (!Blocked) Part.SetPositionAndRotation(next.position, next.rotation);
+            return Blocked || lowered >= 1;
         }
 
         internal void Seat()
         {
+            Landing = Blocked = false;
+            EndCarry();
             Seated = true;
             pick.enabled = false;
             Part.SetParent(transform, false);

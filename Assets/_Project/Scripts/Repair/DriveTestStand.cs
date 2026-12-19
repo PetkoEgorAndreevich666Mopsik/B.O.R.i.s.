@@ -57,12 +57,12 @@ namespace BORis
             return reason.Length == 0;
         }
 
-        public bool TryLoad(RobotRepair owner, RepairPart part, out string reason)
+        public bool TryLoad(RobotRepair owner, RepairPart part, out string reason, Pose? pickup = null)
         {
             if (!CanLoad(owner, part, out reason)) return false;
             workbench.ReleaseInspectionPart(part);
             if (part.IsInstalled && !owner.TryPlace(part, false, out reason)) return false;
-            Pose returnPose = part.IsDragging ? part.PickupPose : new Pose(part.transform.position, part.transform.rotation);
+            Pose returnPose = pickup ?? (part.IsDragging ? part.PickupPose : new Pose(part.transform.position, part.transform.rotation));
             returnPosition = returnPose.position;
             returnRotation = returnPose.rotation;
             robot = owner;
@@ -72,6 +72,7 @@ namespace BORis
             part.SetDragging(false);
             part.SetSupported(true);
             part.transform.SetPositionAndRotation(socket.position, socket.rotation);
+            if (pickup.HasValue) WorkshopAudio.Play(WorkshopSound.PartInstall, .18f, socket.position);
             return true;
         }
 

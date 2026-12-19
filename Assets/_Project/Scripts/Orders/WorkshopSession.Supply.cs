@@ -175,7 +175,9 @@ namespace BORis
             // action on Bob's new bench, when SaveBob commits the migrated state.
             if (string.IsNullOrEmpty(bobRepair))
             {
-                robot.RestoreIntroductionCleaning(savedCustomer.cleanZones, savedCustomer.coverParked);
+                int completed = savedCustomer.cleanZones;
+                if (robot.IsMira && !savedCustomer.warehouseDust) completed |= CustomerRepair.ExtraMiraZones;
+                robot.RestoreIntroductionCleaning(completed, savedCustomer.coverParked);
                 if (robot.IsMira) robot.RestoreSticker(savedCustomer.stickerLifted);
                 robot.RestoreIntroductionRepair(savedCustomer.assembly);
             }
@@ -198,6 +200,7 @@ namespace BORis
             if (!robot.TryCaptureIntroductionRepair(out repair.assembly)) return false;
             repair.coverParked = !robot.Cover.IsInstalled;
             repair.cleanZones = robot.CompletedIntroductionZones;
+            repair.warehouseDust = robot.ShelfDirt != null;
             repair.stickerLifted = robot.IsMira && robot.StickerLifted;
             return true;
         }

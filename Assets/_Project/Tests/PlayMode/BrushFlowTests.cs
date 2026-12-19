@@ -11,6 +11,7 @@ using UnityEngine.TestTools;
 public sealed class BrushFlowTests
 {
     readonly InputTestFixture fixture = new();
+    System.Action restoreMode;
     Keyboard keyboard;
     Mouse mouse;
     PlayerController player;
@@ -22,6 +23,7 @@ public sealed class BrushFlowTests
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        restoreMode = PlayInput.UseHoldMode();
         fixture.Setup();
         keyboard = InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
@@ -405,6 +407,7 @@ public sealed class BrushFlowTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        restoreMode();
         var scene = SceneManager.GetActiveScene();
         SceneManager.SetActiveScene(SceneManager.CreateScene("BrushCleanup"));
         yield return SceneManager.UnloadSceneAsync(scene);

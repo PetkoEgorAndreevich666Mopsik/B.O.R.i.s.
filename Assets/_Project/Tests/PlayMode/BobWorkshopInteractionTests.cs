@@ -5,7 +5,6 @@ using NUnit.Framework;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Part = BORis.BobBenchState.Part;
@@ -82,7 +81,8 @@ public sealed class BobWorkshopInteractionTests
         yield return null;
         yield return null;
         Assert.That(interaction.PointedWorkbench, Is.SameAs(bench));
-        yield return WorkshopTestInput.Interact(.05f);
+        yield return PlayInput.Click();
+        yield return new WaitForSeconds(.05f);
         repair = Object.FindAnyObjectByType<BobBench>();
         Assert.That(repair && interaction.IsAtWorkbench && bench.IsOccupied, Is.True, interaction.Feedback);
         Assert.That(repair.State, Is.SameAs(session.BobState));
@@ -94,11 +94,11 @@ public sealed class BobWorkshopInteractionTests
 
     IEnumerator Press(Key key)
     {
-        InputSystem.QueueStateEvent(keys, new KeyboardState(key));
+        PlayInput.Set(keys[key], true);
         yield return null;
         yield return null;
         if (key == Key.Space) Assert.That(repair.Busy, Is.True, "The tray must move on Space");
-        InputSystem.QueueStateEvent(keys, new KeyboardState());
+        PlayInput.Set(keys[key], false);
         yield return null;
         yield return new WaitUntil(() => (!repair || !repair.Busy) && !player.IsReturning,
             System.TimeSpan.FromSeconds(8), () => Assert.Fail("Interaction did not settle after " + key));

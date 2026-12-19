@@ -137,10 +137,15 @@ public sealed class ScrewdriverFlowTests
     [UnityTest]
     public IEnumerator HoldCompletesUnscrewingAndTighteningWithoutWheel()
     {
+        var sound = tool.GetComponent<AudioSource>();
         yield return Pointer(Center, true);
+        Assert.That(sound.clip.name, Is.EqualTo("ScrewTurn"));
         yield return new WaitForSeconds(1.1f);
         Assert.That(screw.IsRemoved, Is.True);
         Assert.That(tool.IsTurning, Is.False);
+        Assert.That(sound.loop, Is.False);
+        Assert.That(sound.clip.name, Is.EqualTo("DriverStop"));
+        float releasePitch = sound.pitch;
         yield return new WaitForSeconds(.2f);
         Assert.That(screw.IsRemoved, Is.True, "Continuing to hold must not reinsert the screw.");
         yield return Pointer(Center, false);
@@ -150,6 +155,9 @@ public sealed class ScrewdriverFlowTests
         yield return new WaitForSeconds(1.1f);
         Assert.That(screw.IsTight, Is.True);
         Assert.That(tool.IsTurning, Is.False);
+        Assert.That(sound.loop, Is.False);
+        Assert.That(sound.clip.name, Is.EqualTo("DriverStop"));
+        Assert.That(sound.pitch, Is.LessThan(releasePitch));
     }
 
     [UnityTest]

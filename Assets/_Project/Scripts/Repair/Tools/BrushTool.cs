@@ -7,6 +7,7 @@ namespace BORis
     {
         [SerializeField, Min(.001f), Tooltip("Половина ширины очищаемого следа в мировых единицах. Должна быть не меньше половины ширины щетины.")] float radius = .052f;
         [SerializeField] AudioClip scrubSound;
+        [SerializeField] AudioClip sandSound, foldsSound;
         [SerializeField] Transform dustCleaning;
         [SerializeField, Min(0f)] float dustStopDelay = .08f;
         [SerializeField, Min(0f)] float dustSurfacePadding = .003f;
@@ -32,6 +33,7 @@ namespace BORis
         float lastDustEmissionTime = float.NegativeInfinity;
         int queryMask;
         float scrubUntil;
+        float sweptDistance;
 
         public DirtPatch Target { get; private set; }
         public override bool IsActive => repair != null;
@@ -73,6 +75,7 @@ namespace BORis
             End();
             if (robot == null || camera == null || !robot.isActiveAndEnabled || robot.IsTesting || robot.IsOnDriveStand) return false;
             repair = robot;
+            sweptDistance = 0;
             view = camera;
             var player = view.GetComponentInParent<PlayerController>();
             queryMask = player != null ? ~(1 << player.gameObject.layer) : ~0;
@@ -146,8 +149,13 @@ namespace BORis
             {
                 scrubUntil = Time.unscaledTime + .1f;
                 if (!wasClean && Target.IsClean) WorkshopAudio.Play(WorkshopSound.CleanComplete, .16f);
-                if (scrubSound != null && !audioSource.isPlaying)
+                AudioClip contact = Target == repair.ShelfDirt ? sandSound
+                    : Target == repair.FilterDirt ? foldsSound : scrubSound;
+                if (contact == null) contact = scrubSound;
+                if (audioSource.clip != contact) { audioSource.Stop(); audioSource.clip = contact; }
+                if (contact != null && !audioSource.isPlaying)
                 {
+                    audioSource.pitch = repair.IsMira && Target == repair.ShoulderDirt ? .84f : 1f;
                     WorkshopMix.Set(audioSource, 0f);
                     audioSource.Play();
                 }
@@ -180,6 +188,32 @@ namespace BORis
         {
             if (dustParticles == null) return;
             normal.Normalize();
+            if (repair.IsMira)
+            {
+                // A few grains per centimetre of actual travel, independent of frame rate.
+                // Emit directly in world space, with no continuous plume over clean areas.
+                if (!removedDirt) return;
+                Vector3 travel = point - surfaceAnchorPoint;
+                sweptDistance += travel.magnitude;
+                int count = Mathf.FloorToInt(sweptDistance / .009f);
+                sweptDistance -= count * .009f;
+                count = Mathf.Min(count, 8);
+                Vector3 side = Vector3.Cross(normal, travel.normalized);
+                for (int i = 0; i < count; i++)
+                {
+                    float scatter = Random.Range(-1f, 1f);
+                    var grain = new ParticleSystem.EmitParams
+                    {
+                        position = point - travel * ((i + .5f) / count) + normal * .012f + side * (.022f * scatter),
+                        velocity = normal * Random.Range(.08f, .21f) + travel.normalized * .09f + side * (.11f * scatter),
+                        startSize = Random.Range(.005f, .017f),
+                        startLifetime = Random.Range(.17f, .41f),
+                        startColor = new Color(.87f, .76f, .58f, Random.Range(.4f, .78f))
+                    };
+                    dustParticles.Emit(grain, 1);
+                }
+                return;
+            }
             dustCleaning.SetPositionAndRotation(
                 point + normal * GetDustSurfaceOffset(normal),
                 Quaternion.LookRotation(normal, view.transform.up));

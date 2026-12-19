@@ -218,19 +218,17 @@ namespace BORis
             return true;
         }
 
-        public void PlaceOnTable(Vector3 point)
+        public bool PlaceOnTable(Vector3 point)
         {
-            if (installed || IsStowing || tableSurface == null) return;
+            if (installed || IsStowing || tableSurface == null) return false;
+            point.y = Mathf.Max(point.y, tableSurface.bounds.max.y);
+            if (!new PartPlacement(this).TablePose(point, out var target)) return false;
             SetSupported(true);
-            transform.SetPositionAndRotation(point, trayAnchor != null ? trayAnchor.rotation : Quaternion.identity);
-            SynchronizePhysicsPose();
-            Bounds bounds = new(transform.position, Vector3.zero);
-            foreach (Collider collider in GetComponentsInChildren<Collider>())
-                if (collider.enabled && !collider.isTrigger) bounds.Encapsulate(collider.bounds);
-            transform.position += Vector3.up * (tableSurface.bounds.max.y + .006f - bounds.min.y);
+            transform.SetPositionAndRotation(target.position, target.rotation);
             SynchronizePhysicsPose();
             Physics.SyncTransforms();
             if (OnMira) WorkshopAudio.Play(Landing, .12f, transform.position);
+            return true;
         }
 
         internal void ParkOnTray()

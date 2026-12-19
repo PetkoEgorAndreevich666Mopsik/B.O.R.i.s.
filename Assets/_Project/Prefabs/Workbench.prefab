@@ -1216,7 +1216,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: BORis.Runtime::BORis.ScrewdriverTool
   deadZone: 12
   turnSound: {fileID: 8300000, guid: 3e4d79fb148049e44bd1c1c394b62a7f, type: 3}
-  stopSound: {fileID: 8300000, guid: 6fab35604f305ca4ca74915d06df6173, type: 3}
+  stopSound: {fileID: 8300000, guid: 01a28e97ffae7bd2be691c1bb495d884, type: 3}
 --- !u!1 &1410006439702749905
 GameObject:
   m_ObjectHideFlags: 0
@@ -5882,6 +5882,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: BORis.Runtime::BORis.BrushTool
   radius: 0.052
   scrubSound: {fileID: 8300000, guid: 11cac8053fca91e41be850e1a39ce0f1, type: 3}
+  sandSound: {fileID: 8300000, guid: 21f1534360884d22b007fc5a635ad443, type: 3}
+  foldsSound: {fileID: 8300000, guid: 1dcb3d0a31834374b4fe0a86085c83a0, type: 3}
   dustCleaning: {fileID: 1147773318981174247}
   dustStopDelay: 0.08
   dustSurfacePadding: 0.003

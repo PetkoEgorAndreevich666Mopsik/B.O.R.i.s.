@@ -140,6 +140,59 @@ public sealed class DirtGeometryMaskTests
         return instance;
     }
 
+    [UnityTest]
+    public IEnumerator WarehouseDustCountsVisibleGrainsAndClearsTheFaintRemainder()
+    {
+        foreach (string name in new[] { "OuterDirt", "InnerDirt", "FrameDirt", "ShoulderSticker", "ShelfDirt", "PlinthDirt" })
+        {
+            // Runtime projectors opt in before Awake, the original three afterwards.
+            bool active = name is "OuterDirt" or "InnerDirt" or "FrameDirt";
+            GameObject instance = CreatePatchObject(name, active);
+            var patch = instance.GetComponent<DirtPatch>();
+            patch.ConfigureWarehouseDust();
+            instance.SetActive(true);
+            var overlay = instance.transform.GetChild(0).GetComponent<MeshRenderer>().sharedMaterial;
+            Assert.That(overlay.GetFloat("_MatteDust"), Is.EqualTo(1), name);
+            Assert.That(overlay.GetTexture("_DirtMask"), Is.SameAs(patch.Mask), name);
+            var original = patch.Mask.GetPixels32();
+            Assert.That(original.Select(p => p.a).Distinct().Count(), Is.GreaterThan(64), name);
+            int total = original.Sum(p => p.a);
+            Assert.That(patch.Cleanliness, Is.Zero, name);
+            var start = new Vector2(.25f, .35f);
+            Assert.That(patch.CleanStroke(start, start, .052f), Is.Zero, name);
+            Assert.That(patch.CleanStroke(start, start + Vector2.up * .00038f, .052f), Is.Positive,
+                name + " should still respond to short swipes at high frame rates");
+
+            // A quarter-width swipe over the deposits must match their visible weight.
+            var from = new Vector2(.25f, 0);
+            var to = new Vector2(.25f, 1);
+            Assert.That(patch.CleanStroke(from, to, .125f), Is.Positive, name);
+            int left = patch.Mask.GetPixels32().Sum(p => p.a);
+            Assert.That(left, Is.GreaterThan(0), name);
+            Assert.That(patch.Cleanliness, Is.EqualTo(1f - (float)left / total).Within(.00001f), name);
+            patch.ConfigureWarehouseDust();
+            Assert.That(patch.CleanStroke(from, to, .125f), Is.Zero, "Reconfiguration restored " + name);
+
+            // Leave a thin visible strip. The 90% threshold removes it for the player.
+            int size = patch.Mask.width;
+            int boundary = size;
+            int residual = 0;
+            var after = patch.Mask.GetPixels32();
+            while (residual < total * .04f && boundary > 0)
+            {
+                boundary--;
+                for (int y = 0; y < size; y++) residual += after[y * size + boundary].a;
+            }
+            Assert.That(residual, Is.InRange(1, total / 10), name);
+            float radius = .5f * boundary / size;
+            patch.CleanStroke(new Vector2(radius, 0), new Vector2(radius, 1), radius);
+            Assert.That(patch.IsClean, Is.True, name);
+            Assert.That(patch.Mask.GetPixels32().All(p => p.a == 0), Is.True, name);
+            Object.Destroy(instance);
+        }
+        yield return null;
+    }
+
     static DirtPatch ConfigureRandomPatch(GameObject instance, Texture2D[] patterns, int seed)
     {
         DirtPatch patch = instance.GetComponent<DirtPatch>();

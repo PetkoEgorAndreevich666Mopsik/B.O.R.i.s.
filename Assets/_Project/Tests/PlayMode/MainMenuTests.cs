@@ -489,6 +489,8 @@ public sealed class MainMenuFlowTests
         yield return null;
         Assert.That(session.Transport.IsAimingAtSupport, Is.True);
         yield return PlayInput.Gesture(false);
+        yield return new WaitUntil(() => !session.Transport.IsCarrying,
+            TimeSpan.FromSeconds(2), () => Assert.Fail("Robot never landed"));
         var bench = mat.GetComponentInParent<Workbench>();
         Assert.That(bench.RobotOnTable, Is.True,
             $"Carrying: {session.Transport.IsCarrying}. {player.GetComponent<InteractionController>().Feedback}");
@@ -1103,6 +1105,7 @@ public sealed class MainMenuFlowTests
                 yield return Move(to, true);
             }
             yield return Move(to);
+            yield return PlayInput.WaitForPlacement(input);
             Assert.That(part.IsInstalled, Is.EqualTo(!miss), input.Feedback);
             yield return new WaitForSecondsRealtime(.35f);
         }
@@ -1345,7 +1348,9 @@ public sealed class MainMenuFlowTests
         yield return KeyPress(Key.Tab);
         yield return KeyPress(Key.F1);
         Assert.That(hud.IsJournalOpen, Is.False);
-        Assert.That(player.GetComponentInChildren<RepairHintView>().Target, Is.Null);
+        Assert.That(player.GetComponentInChildren<RepairHintView>().Target, Is.SameAs(robot.Connector.transform),
+            "After a silent probe F1 should point at the connected supply before inspecting the joint.");
+        Assert.That(robot.JointFaultFound, Is.False);
         yield return KeyPress(Key.Tab);
         yield return KeyPress(Key.H);
         Assert.That(hud.IsJournalOpen, Is.False);
@@ -1454,7 +1459,8 @@ public sealed class MainMenuFlowTests
         {
             Vector3 screen = view.WorldToScreenPoint(world);
             Assert.That(view.pixelRect.Contains(screen), Is.True, $"Off screen {world} -> {screen}, {view.pixelRect}");
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = screen, buttons = (ushort)(down ? 1 : 0) });
+            PlayInput.Move(mouse, screen);
+            PlayInput.Set(mouse.leftButton, down);
             yield return null;
             yield return null;
         }
@@ -1494,6 +1500,21 @@ public sealed class MainMenuFlowTests
                 yield return Move(from);
                 Assert.That(input.IsAtWorkbench && input.HeldLimb == null, Is.True);
                 Assert.That(mount.Handle, Is.EqualTo(from));
+                // Leave the bearing visible but obstruct the palm at the far end.
+                var obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                obstacle.transform.position = mount.transform.TransformPoint(Quaternion.Euler(0, 0, -74) * (Vector3.down * .42f));
+                obstacle.transform.localScale = Vector3.one * .055f;
+                Physics.SyncTransforms();
+                yield return Pick();
+                yield return Move(mount.Seam.position, !toggle);
+                Assert.That(input.PointedMount, Is.SameAs(mount));
+                Assert.That(input.LimbFits, Is.False);
+                yield return Move(mount.Seam.position, toggle);
+                yield return Move(from);
+                Assert.That(mount.Seated, Is.False);
+                Assert.That(mount.Handle, Is.EqualTo(from));
+                obstacle.SetActive(false);
+                Object.Destroy(obstacle);
             }
             yield return Pick();
             yield return Move(mount.Seam.position, !toggle);
@@ -1505,9 +1526,12 @@ public sealed class MainMenuFlowTests
                 Assert.Fail($"{mount.Label} hit={hit.collider}, held={input.HeldLimb}, ui={input.IsPointerOverUI}, " +
                     $"pointer={pointer}, socket={view.WorldToScreenPoint(mount.Seam.position)}, {input.LimbFeedback}");
             }
+            Assert.That(Vector3.Distance(mount.Part.position, mount.transform.position), Is.GreaterThan(.025f));
             yield return Move(mount.Seam.position, toggle);
-            yield return Move(mount.Point(.01f));
+            yield return new WaitUntil(() => input.HeldLimb == null,
+                TimeSpan.FromSeconds(2), () => Assert.Fail("Limb never landed"));
             Assert.That(mount.Seated, Is.True, input.LimbFeedback);
+            yield return Move(mount.Point(.01f));
             if (i == 0)
             {
                 Assert.That(input.LimbFeedback, Does.StartWith("Борис · "));
@@ -1526,7 +1550,7 @@ public sealed class MainMenuFlowTests
             Assert.That(hiss.clip.name, Is.EqualTo("WeldLoop"));
             Assert.That(hiss.loop && hiss.isPlaying, Is.True);
             yield return Move(mount.Point(.43f), !toggle);
-            Assert.That(mount.Progress, Is.InRange(.3f, .6f));
+            Assert.That(mount.Progress, Is.InRange(.3f, .6f), $"{mount.Label}, contact {input.Welder.Contact}, pointer {mouse.position.ReadValue()}");
             if (i == 0)
             {
                 yield return new WaitForSecondsRealtime(.18f);

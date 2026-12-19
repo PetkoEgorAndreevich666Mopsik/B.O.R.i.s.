@@ -6,6 +6,26 @@ using UnityEngine.InputSystem.LowLevel;
 
 internal static class PlayInput
 {
+    // Legacy drag fixtures replay a press followed by a release, regardless of
+    // the player's saved preference or the last batch of two-click tests.
+    public static Action UseHoldMode()
+    {
+        const string key = "BORis.Input.ToggleHold";
+        int previous = PlayerPrefs.GetInt(key, -1);
+        PlayerPrefs.SetInt(key, 0);
+        return () =>
+        {
+            if (previous < 0) PlayerPrefs.DeleteKey(key);
+            else PlayerPrefs.SetInt(key, previous);
+        };
+    }
+
+    public static System.Collections.IEnumerator WaitForPlacement(BORis.InteractionController input)
+    {
+        yield return new WaitUntil(() => !input.IsPlacingPart, TimeSpan.FromSeconds(3),
+            () => NUnit.Framework.Assert.Fail("Part did not finish seating"));
+    }
+
     // Apply each simulated control change once in the gameplay frame. Editor events between
     // test coroutine steps can't consume the press before MonoBehaviour.Update sees it.
     static void NextFrame(Action send)

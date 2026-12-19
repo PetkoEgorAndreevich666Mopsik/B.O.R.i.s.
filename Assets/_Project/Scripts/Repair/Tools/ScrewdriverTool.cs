@@ -101,8 +101,19 @@ namespace BORis
                 if (reachedEnd || !audioSource.loop) audioSource.Stop();
                 audioSource.loop = !reachedEnd;
                 audioSource.clip = reachedEnd ? stopSound : turnSound;
-                WorkshopMix.Set(audioSource, reachedEnd ? .65f
-                    : Mathf.Clamp(Mathf.Abs(applied) / Mathf.Max(Time.unscaledDeltaTime, .001f) / 360f, .12f, .45f));
+                if (reachedEnd)
+                {
+                    // The tip lifts out lightly. A seated screw stops against the palm.
+                    audioSource.pitch = target.IsRemoved ? 1.12f : .87f;
+                    WorkshopMix.Set(audioSource, target.IsRemoved ? .43f : .65f);
+                }
+                else
+                {
+                    audioSource.pitch = applied < 0 ? .98f : 1.04f;
+                    float speed = Mathf.Abs(applied) / Mathf.Max(Time.unscaledDeltaTime, .001f);
+                    float pressure = Mathf.SmoothStep(.78f, 1f, target.Tightness);
+                    WorkshopMix.Set(audioSource, Mathf.Clamp(speed / 360f, .12f, .45f) * pressure);
+                }
                 if (audioSource.clip != null && !audioSource.isPlaying) audioSource.Play();
             }
             else if (audioSource.loop) audioSource.Stop();

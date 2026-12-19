@@ -51,7 +51,7 @@ public sealed partial class MiraServiceTests
         var mat = bench.transform.Find("ServiceMat").GetComponent<Collider>().bounds;
         Assert.That(session.Transport.TryDrop(new Ray(mat.center + Vector3.up * .5f, Vector3.down), 1), Is.True);
         mira = session.ActiveRobot;
-        Assert.That(mira.DirtPatches, Has.Length.EqualTo(4));
+        Assert.That(mira.DirtPatches, Has.Length.EqualTo(6));
         Assert.That(mira.RunTest(out reason), Is.False, "A dirty shoulder cannot pass inspection.");
         Assert.That(reason, Does.Contain("очистку"));
         yield return null;
@@ -75,6 +75,39 @@ public sealed partial class MiraServiceTests
         yield return new WaitForSeconds(1.4f);
         Assert.That(interaction.IsAtWorkbench, Is.True);
         Assert.That(session.Transport.IsCarrying, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator CloseInspectionKeepsLightClearAndReturnsItToThePendant()
+    {
+        var lamp = GameObject.Find("TaskLight").GetComponent<Light>();
+        var rocker = GameObject.Find("Workbench lamp switch").GetComponent<Collider>();
+        var home = new Pose(lamp.transform.position, lamp.transform.rotation);
+        var settings = (lamp.intensity, lamp.range, lamp.spotAngle, lamp.innerSpotAngle);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        var source = lamp.transform.position;
+        Assert.That(lamp.enabled, Is.True);
+        for (int i = 0; i < 12; ++i) bench.UpdateView(Vector2.zero, 1);
+        Assert.That(Vector3.Distance(source, mira.InspectionPivot.position), Is.GreaterThan(1.5f));
+        bench.AlignInspection();
+        CleanOpenMira(mira);
+        Assert.That(mira.Cover.StowOnTray(), Is.True);
+        yield return new WaitForSeconds(.8f);
+        bench.Focus(mira.Cover);
+        for (int i = 0; i < 6; ++i) bench.UpdateView(Vector2.zero, 1);
+        yield return new WaitForSeconds(.9f);
+        Assert.That(bench.FocusedPart, Is.SameAs(mira.Cover));
+        Assert.That(Vector3.Distance(player.View.transform.position, mira.Cover.transform.position), Is.LessThan(.65f));
+        Assert.That(Vector3.Distance(source, mira.Cover.transform.position), Is.GreaterThan(1.5f));
+        Assert.That(lamp.transform.position, Is.EqualTo(source));
+        session.Opening.Interact(rocker);
+        Assert.That(lamp.enabled, Is.False);
+        player.GetComponent<InteractionController>().ExitWorkbench();
+        Assert.That(lamp.enabled, Is.False);
+        Assert.That(Vector3.Distance(lamp.transform.position, home.position), Is.LessThan(.001f));
+        Assert.That(Quaternion.Angle(lamp.transform.rotation, home.rotation), Is.LessThan(.1f));
+        Assert.That((lamp.intensity, lamp.range, lamp.spotAngle, lamp.innerSpotAngle), Is.EqualTo(settings));
     }
 
     [UnityTest]
@@ -193,6 +226,7 @@ public sealed partial class MiraServiceTests
         Assert.That(input.HeldPart, Is.SameAs(cover));
         yield return new WaitForSeconds(.5f);
         yield return PlayInput.Gesture(false, Screen(cover.InstallationAnchor.position));
+        yield return PlayInput.WaitForPlacement(input);
         Assert.That(cover.IsInstalled, Is.True, input.Feedback);
         yield return new WaitForSeconds(.5f);
         foreach (var screw in cover.Screws)

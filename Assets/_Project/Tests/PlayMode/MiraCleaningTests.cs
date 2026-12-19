@@ -41,6 +41,9 @@ public sealed partial class MiraServiceTests
                 $"{patch.name} blocked by {interaction.PointedObject}: {interaction.Feedback}");
             // End the final pass at the free corner. Moving back across it would lift the paper.
             bool sticker = patch == mira.ShoulderDirt;
+            var sound = interaction.Brush.GetComponent<AudioSource>();
+            var grains = interaction.Brush.GetComponentInChildren<ParticleSystem>(true);
+            bool emitted = false;
             float extent = sticker ? .048f : .42f;
             int steps = sticker ? 2 : 6;
             for (int row = 0; row <= steps && !patch.IsClean; row++)
@@ -48,20 +51,29 @@ public sealed partial class MiraServiceTests
             {
                 float x = Mathf.Lerp(-extent, extent, (float)col / steps);
                 float y = Mathf.Lerp(-extent, extent, (float)row / steps);
-                PlayInput.Move(Mouse.current, Screen(surface.TransformPoint(row % 2 == 0 ? x : -x, y, 0)));
+                if (row % 2 != 0) x = -x;
+                var point = patch == mira.FilterDirt ? surface.TransformPoint(y, x, 0) : surface.TransformPoint(x, y, 0);
+                PlayInput.Move(Mouse.current, Screen(point));
                 yield return null;
+                emitted |= grains.particleCount > 0;
                 if (row == 0 && col == steps / 2) Capture(patch.name);
             }
             yield return PlayInput.Gesture(false);
             Assert.That(patch.IsClean, Is.True, $"{patch.name}: {patch.Cleanliness:P0}");
+            Assert.That(sound.clip.name, Is.EqualTo(patch == mira.FilterDirt ? "BrushFolds"
+                : patch == mira.ShelfDirt ? "BrushSand" : "BrushScrub"));
+            Assert.That(sound.isPlaying, Is.False);
+            Assert.That(emitted, Is.True, patch.name);
             Assert.That(interaction.Brush.IsActive, Is.False);
         }
 
         var cover = mira.Cover;
         var zones = mira.DirtPatches;
-        // Existing saves encode these four surfaces as bits, in this order.
-        Assert.That(zones.Select(p => p.name), Is.EqualTo(new[] { "OuterDirt", "InnerDirt", "FrameDirt", "ShoulderSticker" }));
+        // Preserve the four original bits before appending new surfaces.
+        Assert.That(zones.Select(p => p.name), Is.EqualTo(new[] {
+            "OuterDirt", "InnerDirt", "FrameDirt", "ShoulderSticker", "ShelfDirt", "PlinthDirt" }));
         Assert.That(mira.CanClean(zones[1], out _), Is.False);
+        Assert.That(mira.CanClean(mira.ShelfDirt, out _), Is.False);
         // Voices persist across scenes, so only count contacts from this run.
         Object.Destroy(GameObject.Find("Workshop audio/ScrewInTray"));
         Object.Destroy(GameObject.Find("Workshop audio/LidInTray"));
@@ -69,14 +81,18 @@ public sealed partial class MiraServiceTests
         interaction.ToggleBrush();
         yield return Sweep(zones[0]);
         yield return Sweep(zones[2]);
+        yield return Sweep(mira.PlinthDirt);
         yield return Sweep(zones[3]);
         interaction.ToggleBrush();
         Assert.That(mira.StickerKept, Is.True);
         Assert.That(zones[1].Cleanliness, Is.Zero);
+        Assert.That(mira.ShelfDirt.Cleanliness, Is.Zero);
         Assert.That(cover.Screws, Has.Length.EqualTo(4));
         foreach (var screw in cover.Screws)
         {
             yield return PlayInput.Gesture(true, Screen(screw.transform.position));
+            Assert.That(interaction.Screwdriver.Target, Is.SameAs(screw),
+                $"{screw.name} hit {interaction.PointedObject} instead. {interaction.Feedback}");
             yield return new WaitForSeconds(1.2f);
             if (!toggle) yield return PlayInput.Gesture(false);
             Assert.That(screw.IsRemoved, Is.True, $"{screw.name}: {interaction.Feedback}");
@@ -85,8 +101,14 @@ public sealed partial class MiraServiceTests
         yield return PlayInput.Click(Screen(zones[0].transform.position));
         yield return new WaitForSeconds(.8f);
         Assert.That(cover.IsInstalled, Is.False, interaction.Feedback);
+        Transform Hint() => RepairHintTarget.Resolve(mira, session.ActiveOrder, null, null, null);
+        Assert.That(Hint(), Is.EqualTo(mira.ShelfDirt.transform));
+        Assert.That(RepairChecklistView.GoalFor(mira, session.ActiveOrder, false), Does.Contain("полке"));
         Capture("02-filter");
         interaction.ToggleBrush();
+        yield return Sweep(mira.ShelfDirt);
+        Assert.That(Hint(), Is.EqualTo(mira.FilterDirt.transform));
+        Assert.That(RepairChecklistView.GoalFor(mira, session.ActiveOrder, false), Does.Contain("фильтре"));
         yield return Sweep(zones[1]);
         interaction.ToggleBrush();
         Assert.That(mira.CheckCleaning(out string reason), Is.True, reason);
@@ -131,6 +153,48 @@ public sealed partial class MiraServiceTests
     }
 
     [UnityTest]
+    public IEnumerator ShelfAndPlinthKeepSeparateProgressAcrossReload()
+    {
+        foreach (var screw in mira.Cover.Screws) mira.Turn(screw, -10000f);
+        Assert.That(mira.TryPlace(mira.Cover, false, out var reason), Is.True, reason);
+        mira.ShelfDirt.CleanStroke(Vector2.zero, Vector2.one, 2);
+        Assert.That(session.TrySaveNow(out reason, leaving: true), Is.True, reason);
+        Assert.That(store.TryLoad(out var first, out reason), Is.True, reason);
+        Assert.That(first.customer.warehouseDust && first.customer.cleanZones == 16, Is.True);
+        yield return Load();
+        Assert.That(mira.ShelfDirt.IsClean && !mira.PlinthDirt.IsClean && !mira.FilterDirt.IsClean, Is.True);
+        mira.PlinthDirt.CleanStroke(Vector2.zero, Vector2.one, 2);
+        Assert.That(session.TrySaveNow(out reason, leaving: true), Is.True, reason);
+        yield return Load();
+        Assert.That(mira.DirtPatches.Select(p => p.IsClean), Is.EqualTo(new[] { false, false, false, false, true, true }));
+        Assert.That(mira.ScrewTray.Count, Is.EqualTo(4));
+        Assert.That(mira.CheckCleaning(out _), Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator LegacyMiraAtWindowIsReadyWithoutRepeatingWork()
+    {
+        var id = session.ActiveOrderId;
+        Assert.That(session.TrySaveNow(out var reason, leaving: true), Is.True, reason);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", activeOrder = "A-001", activeReward = 100, activeInstance = id,
+            customer = new CustomerRepair
+            {
+                location = CustomerLocation.Return, cleanZones = 15, assembly = new IntroductionRepair { tested = true }
+            }
+        }, out reason), Is.True, reason);
+        yield return Load();
+        Assert.That(session.Transport.IsAtDelivery && session.IsRepairComplete && mira.CheckCleaning(out _), Is.True);
+        Assert.That(session.Window.TrySend(out reason), Is.True, reason);
+        yield return new WaitUntil(() => !session.Window.IsBusy, System.TimeSpan.FromSeconds(12), () => Assert.Fail("Conveyor stalled"));
+        Assert.That(session.Balance, Is.EqualTo(100));
+        yield return Load();
+        Assert.That(session.TryDeliverOrder(id, out _), Is.False);
+        Assert.That(session.Balance, Is.EqualTo(100));
+    }
+
+    [UnityTest]
     public IEnumerator PreviousVisitKeepsFilterProgressAndParkedCable()
     {
         // v2 from the original maintenance body. Only the inside and shoulder were clean.
@@ -149,8 +213,8 @@ public sealed partial class MiraServiceTests
         yield return Load();
         Assert.That(session.ActiveOrderId, Is.EqualTo(id));
         Assert.That(store.TryLoad(out var actual, out reason), Is.True, reason);
-        Assert.That(actual.customer.cleanZones, Is.EqualTo(10), "Loaded the wrong checkpoint");
-        Assert.That(mira.DirtPatches.Select(p => p.IsClean), Is.EqualTo(new[] { false, true, false, true }));
+        Assert.That(actual.customer.cleanZones & 15, Is.EqualTo(10), "Loaded the wrong checkpoint");
+        Assert.That(mira.DirtPatches.Select(p => p.IsClean), Is.EqualTo(new[] { false, true, false, true, true, true }));
         Assert.That(mira.StickerLifted && !mira.Connector.IsConnected && !mira.Cover.IsInstalled, Is.True);
         Assert.That(mira.ScrewTray.Count, Is.EqualTo(4));
         var player = Object.FindAnyObjectByType<PlayerController>();

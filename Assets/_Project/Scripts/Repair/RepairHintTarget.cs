@@ -36,7 +36,14 @@ namespace BORis
                 return held.TrayAnchor;
             }
 
-            if (cleaning)
+            if (cleaning && robot.ShelfDirt)
+            {
+                if (robot.NextBodyDust is { } body) return body.transform;
+                if (!robot.ShoulderDirt.IsClean) return robot.ShoulderDirt.transform;
+                if (!cover.IsInstalled)
+                    return (!robot.ShelfDirt.IsClean ? robot.ShelfDirt : robot.FilterDirt).transform;
+            }
+            else if (cleaning)
                 foreach (var patch in robot.DirtPatches)
                     if (!patch.IsClean && robot.CanClean(patch, out _)) return patch.transform;
             if (robot.IsMira && (robot.StickerLifted || robot.TestResult != RobotTestResult.Passed && robot.CanRunTest(out _)))
@@ -112,6 +119,12 @@ namespace BORis
             if (robot == null || target == null) return "";
             if (robot.IsMira && target == robot.ShoulderDirt.transform)
                 return robot.ShoulderHint(brushSelected);
+            if (robot.ShelfDirt && brushSelected)
+            {
+                if (target == robot.ShelfDirt.transform) return "Сметите песок вдоль полки";
+                if (target == robot.FilterDirt.transform) return "Ведите щёткой вдоль складок";
+                if (target == robot.PlinthDirt.transform) return "Очистите панель с номером 07";
+            }
             if (target.TryGetComponent<DirtPatch>(out var patch))
                 return brushSelected ? "Ведите щёткой по пыли" : "1 · Щётка";
             if (target.TryGetComponent<ScrewFastener>(out var screw))

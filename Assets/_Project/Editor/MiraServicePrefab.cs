@@ -79,7 +79,7 @@ public static class MiraServicePrefab
         data.FindProperty("patternSeed").intValue = 720 + label.Length;
         data.FindProperty("maskCenter").vector2Value = Vector2.one * .5f;
         data.FindProperty("maskSize").vector2Value = Vector2.one * .93f;
-        data.FindProperty("patternMode").enumValueIndex = 0;
+        data.FindProperty("patternMode").enumValueIndex = (int)DirtPatternMode.Warehouse;
         data.FindProperty("projectionRotation").vector3Value = Vector3.zero;
         data.ApplyModifiedPropertiesWithoutUndo();
     }
@@ -179,7 +179,7 @@ public static class MiraServicePrefab
         Box(hull, new Vector3(0,.824f,-.12f), new Vector3(.61f,.12f,.21f));
         foreach (float x in new[] { -.298f,.298f })
             Box(hull, new Vector3(x,.54f,-.107f), new Vector3(.092f,.45f,.199f));
-        Dust(frame, hull, new Vector3(-.194f,.823f,-.23f), new Vector2(.184f,.108f), "Рамка корпуса");
+        Dust(frame, hull, new Vector3(-.089f,.822f,-.23f), new Vector2(.414f,.108f), "Рамка корпуса");
         frame.localRotation = Quaternion.identity;
         Object.DestroyImmediate(pivot.Find("Body").gameObject);
         Object.DestroyImmediate(pivot.Find("ShoulderPivot").gameObject);
@@ -203,7 +203,7 @@ public static class MiraServicePrefab
             Object.DestroyImmediate(bolt.gameObject);
         }
         Seat(cover, holes, .58f);
-        Dust(cover.Find("OuterDirt"), lid, new Vector3(0,.008f,-.026f), new Vector2(.324f,.29f), "Крышка снаружи");
+        Dust(cover.Find("OuterDirt"), lid, new Vector3(0,.008f,-.026f), new Vector2(.522f,.422f), "Крышка снаружи");
         Dust(cover.Find("InnerDirt"), nodes["Filter"], new Vector3(0,0,.012f), new Vector2(.226f,.266f), "Фильтр под крышкой");
         nodes["Filter"].SetAsLastSibling();
 

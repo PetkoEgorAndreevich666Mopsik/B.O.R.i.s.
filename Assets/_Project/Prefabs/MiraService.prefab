@@ -7956,7 +7956,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0.008, z: -0.026}
-  m_LocalScale: {x: 0.324, y: 0.29, z: 1}
+  m_LocalScale: {x: 0.522, y: 0.422, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 7243046305373942938}
@@ -8068,7 +8068,7 @@ MonoBehaviour:
   colorVariation: 0.25
   edgeNoise: 0.16
   maskResolution: 256
-  patternMode: 0
+  patternMode: 3
   dirtPatterns: []
   fixedPatternIndex: 0
   patternChannel: 0
@@ -9540,7 +9540,7 @@ MonoBehaviour:
   colorVariation: 0.25
   edgeNoise: 0.16
   maskResolution: 256
-  patternMode: 0
+  patternMode: 3
   dirtPatterns: []
   fixedPatternIndex: 0
   patternChannel: 0
@@ -10764,8 +10764,8 @@ Transform:
   m_GameObject: {fileID: 6819714215103320690}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -0.194, y: 0.823, z: -0.23}
-  m_LocalScale: {x: 0.184, y: 0.108, z: 1}
+  m_LocalPosition: {x: -0.089, y: 0.822, z: -0.23}
+  m_LocalScale: {x: 0.414, y: 0.108, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 5972931974131788409}
@@ -10877,7 +10877,7 @@ MonoBehaviour:
   colorVariation: 0.25
   edgeNoise: 0.16
   maskResolution: 256
-  patternMode: 0
+  patternMode: 3
   dirtPatterns: []
   fixedPatternIndex: 0
   patternChannel: 0

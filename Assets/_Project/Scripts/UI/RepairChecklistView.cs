@@ -57,7 +57,9 @@ namespace BORis
             {
                 bool outside = System.Array.Exists(unit.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean);
                 if (unit.IsMira && !outside)
-                    return unit.Cover.IsInstalled ? "Пыль осталась под крышкой" : "На фильтре осталась пыль";
+                    return unit.Cover.IsInstalled ? "Пыль осталась под крышкой"
+                        : unit.ShelfDirt && !unit.ShelfDirt.IsClean ? "На нижней полке песок" : "На фильтре осталась пыль";
+                if (unit.PlinthDirt && unit.NextBodyDust == unit.PlinthDirt) return "Пыль на панели 07";
                 return outside ? "На корпусе пыль" : unit.Cover.IsInstalled ? "Снаружи чисто"
                     : "Внутри корпуса пыль";
             }
@@ -188,7 +190,7 @@ namespace BORis
 
         RectTransform guide, meter, track, focus;
         Text stage, action, keys, counter;
-        readonly Text[] lines = new Text[4];
+        readonly Text[] lines = new Text[5];
         static readonly Color Pencil = new(.08f,.09f,.07f);
         static readonly Color Teal = new(.04f,.28f,.22f);
 
@@ -471,6 +473,7 @@ namespace BORis
                 bool clean = robot.CheckCleaning(out _);
                 percentage.color = clean ? Mint : Ink;
                 surface.text = clean ? intro ? "" : "Все поверхности чистые"
+                    : robot.ShelfDirt && !robot.Cover.IsInstalled ? GoalFor(robot, order, false)
                     : robot.Cover.IsInstalled && !System.Array.Exists(robot.DirtPatches, p => !p.RequiresOpenCover && !p.IsClean)
                         ? "Все видимые поверхности чистые" : "Осталась пыль";
                 top += intro ? 52 : 41;

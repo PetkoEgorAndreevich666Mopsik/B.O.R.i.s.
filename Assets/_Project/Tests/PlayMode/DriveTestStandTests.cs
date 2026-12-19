@@ -12,6 +12,7 @@ using UnityEngine.TestTools;
 public sealed class DriveTestStandTests
 {
     readonly InputTestFixture fixture = new();
+    System.Action restoreHoldMode;
     Keyboard keyboard;
     Mouse mouse;
     Workbench bench;
@@ -23,6 +24,7 @@ public sealed class DriveTestStandTests
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        restoreHoldMode = PlayInput.UseHoldMode();
         fixture.Setup();
         keyboard = InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
@@ -56,7 +58,8 @@ public sealed class DriveTestStandTests
 
     IEnumerator Pointer(Vector2 p, bool down)
     {
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = p, buttons = down ? (ushort)1 : (ushort)0 });
+        PlayInput.Move(mouse, p);
+        PlayInput.Set(mouse.leftButton, down);
         yield return null; yield return null;
     }
 
@@ -254,6 +257,7 @@ public sealed class DriveTestStandTests
             Assert.That(interaction.DropAnchor, Is.SameAs(stand.Socket), StandDropDiagnostic(part, target));
             yield return Pointer(target, true);
             yield return Pointer(target, false);
+            yield return PlayInput.WaitForPlacement(interaction);
             Assert.That(stand.Part, Is.SameAs(part), interaction.Feedback);
             Assert.That(stand.IsTesting, Is.False, "Loading alone does not start the test.");
             yield return Pointer(target, true);
@@ -331,6 +335,7 @@ public sealed class DriveTestStandTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        restoreHoldMode?.Invoke();
         var scene = SceneManager.GetActiveScene();
         SceneManager.SetActiveScene(SceneManager.CreateScene("StandCleanup"));
         yield return SceneManager.UnloadSceneAsync(scene);

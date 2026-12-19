@@ -393,7 +393,7 @@ namespace BORis
         static readonly string[] bobTasks = { "Проба с обедом", "Ремонт привода", "Сборка корпуса", "Проверка подноса" };
         static readonly string[] luggage = { "Фотография", "Договор", "Ключ C-07" };
         static readonly string[] dust = { "Очистить корпус", "Снять крышку", "Убрать пыль внутри" };
-        static readonly string[] miraDust = { "Очистить плечо", "Очистить корпус", "Снять крышку", "Убрать пыль внутри" };
+        static readonly string[] miraDust = { "Очистить корпус", "Очистить наклейку", "Снять крышку", "Смести песок с полки", "Очистить фильтр" };
 
         internal void ShowBobGuide(BobBenchState state, string task, string keys)
         {
@@ -441,6 +441,7 @@ namespace BORis
                 task = unit.StickerLifted ? "Прижмите уголок наклейки" : "Отнесите робота к окну выдачи";
                 if (hints) keys = "Esc  Встать из-за верстака";
             }
+            else if (input.SeatingPart) task = "Деталь встаёт на место";
             else if (input.HeldPart != null) task = input.DropAnchor == null ? "Подведите деталь к гнезду или лотку"
                 : SettingsMenu.ToggleHoldEnabled ? "Нажмите ещё раз для установки" : "Отпустите деталь";
             else if (!clean)
@@ -462,12 +463,19 @@ namespace BORis
                 bool inside = outsideClean && shoulderClean;
                 if (hasInside)
                 {
-                    items = unit.IsMira ? miraDust : dust;
+                    items = unit.ShelfDirt ? miraDust : dust;
                     maskDone = (outsideClean ? 1 : 0) | (!cover.IsInstalled || insideClean ? 2 : 0) | (insideClean ? 4 : 0);
-                    if (unit.IsMira) maskDone = (maskDone << 1) | (shoulderClean ? 1 : 0);
+                    if (unit.ShelfDirt) maskDone = (outsideClean ? 1 : 0) | (shoulderClean ? 2 : 0)
+                        | (!cover.IsInstalled || insideClean ? 4 : 0) | (unit.ShelfDirt.IsClean ? 8 : 0)
+                        | (unit.FilterDirt.IsClean ? 16 : 0);
                 }
                 task = inside && cover.IsInstalled ? cover.IsReleased ? "Снимите крышку" : "Выкрутите винты крышки"
-                    : inside ? "Смахните пыль внутри корпуса" : unit.IsMira && !unit.ShoulderDirt.IsClean ? "Очистите плечо от центра к краям" : "Очистите крышку и боковины";
+                    : unit.ShelfDirt ? !outsideClean ? unit.NextBodyDust == unit.PlinthDirt
+                        ? "Смахните пыль с панели 07" : "Сметите пыль с крышки и рамки"
+                        : !shoulderClean ? "Очистите плечо от центра к краям"
+                        : !unit.ShelfDirt.IsClean ? "Проведите щёткой под блоками"
+                        : "Пройдите вдоль складок на обороте крышки"
+                    : inside ? "Смахните пыль внутри корпуса" : "Очистите крышку и боковины";
                 if (hints && !showHelp) keys = (inside && cover.IsInstalled
                     ? input.BrushSelected ? "1  Убрать щётку" : SettingsMenu.ToggleHoldEnabled || cover.IsReleased ? "ЛКМ  Нажать" : "Удерживайте ЛКМ"
                     : !input.BrushSelected ? "1  Взять щётку" : SettingsMenu.ToggleHoldEnabled ? "ЛКМ  Начать мазок" : "Удерживайте ЛКМ") + "    F1  Помощь";
@@ -542,8 +550,16 @@ namespace BORis
                     : level == 2 ? "Куда поведёшь щётку, чтобы не задеть край?"
                     : "Сметайте пыль от центра наклейки к краям.";
                 if (robot.TestResult == RobotTestResult.Passed) return "Мира довольна. Можно нести её к окну.";
-                var filter = System.Array.Find(robot.DirtPatches, p => p.RequiresOpenCover && !p.IsClean);
-                if (filter != null)
+                if (robot.NextBodyDust is { } body)
+                    return level == 1 ? "После смены на складе пыль забилась в швы."
+                        : level == 2 ? "Осмотри края панелей и места у винтов."
+                        : $"Возьмите щётку. Осталась пыль на участке «{body.DisplayName}».";
+                if (robot.ShelfDirt && !robot.ShelfDirt.IsClean)
+                    return level == 1 ? "Мира говорила, что песок попал под крышку."
+                        : level == 2 ? "Где осядет песок, если робота трясёт на ходу?"
+                        : robot.Cover.IsInstalled ? "Выкрутите четыре винта и снимите крышку. Посмотрите под блоками."
+                        : "Проведите щёткой вдоль нижней полки под блоками. Сами блоки снимать не нужно.";
+                if (!robot.FilterDirt.IsClean)
                 {
                     if (level == 1) return "Мира говорила, что песок попал под крышку.";
                     if (level == 2) return "Посмотри, где воздух проходит сквозь панель.";
@@ -720,6 +736,7 @@ namespace BORis
             if (input.BrushSelected) return "Чисто · 1 — убрать щётку";
             if (input.HeldPart != null)
             {
+                if (input.SeatingPart) return "";
                 var part = input.HeldPart;
                 if (input.DropAnchor != null && input.DriveStand != null && input.DropAnchor == input.DriveStand.Socket)
                     return !ShowControlHints ? "Стенд привода" : SettingsMenu.ToggleHoldEnabled
@@ -733,6 +750,8 @@ namespace BORis
             if (input.HeldLimb != null)
             {
                 target = input.HeldLimb.Seam;
+                if (input.HeldLimb.Landing) return "";
+                if (input.HeldLimb.Blocked && input.PointedMount == input.HeldLimb) return "Опора занята";
                 if (input.LimbFits) return SettingsMenu.ToggleHoldEnabled ? "ЛКМ · Установить" : "Отпустите ЛКМ · установить";
                 return input.PointedMount != null ? "Другая опора" : input.HeldLimb.Label + " · совместите метки";
             }

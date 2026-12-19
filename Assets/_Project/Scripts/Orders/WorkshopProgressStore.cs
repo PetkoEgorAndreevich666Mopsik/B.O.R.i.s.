@@ -77,17 +77,22 @@ namespace BORis
         public CustomerLocation location;
         public bool coverParked, stickerLifted;
         public int cleanZones;
+        // Absent in v2 saves made before the shelf and the numbered panel.
+        public bool warehouseDust;
+        internal const int ExtraMiraZones = (1 << 4) | (1 << 5);
         public IntroductionRepair assembly;
         public string bob;
 
         internal bool Matches(CustomerRepair other) =>
             location == other.location && coverParked == other.coverParked && stickerLifted == other.stickerLifted
-            && cleanZones == other.cleanZones && assembly.Matches(other.assembly)
+            && cleanZones == other.cleanZones && warehouseDust == other.warehouseDust && assembly.Matches(other.assembly)
             && (bob ?? "") == (other.bob ?? "");
 
         internal bool IsValid(string order) => location == CustomerLocation.Reception ? Matches(default)
             : location is CustomerLocation.Workbench or CustomerLocation.Return
                 && !string.IsNullOrEmpty(order) && order != "boris-introduction" && cleanZones >= 0
+                && (!warehouseDust || order == "A-001" && cleanZones <= (15 | ExtraMiraZones)
+                    && (!assembly.tested || cleanZones == (15 | ExtraMiraZones)))
                 && (!stickerLifted || order == "A-001") && assembly.IsValid(coverParked, true);
     }
 

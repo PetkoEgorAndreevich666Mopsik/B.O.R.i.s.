@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 namespace BORis
 {
     public enum DirtProjection { XY, XZ, ZY }
-    public enum DirtPatternMode { Procedural, FixedTexture, RandomTexture }
+    public enum DirtPatternMode { Procedural, FixedTexture, RandomTexture, Warehouse }
     public enum DirtPatternChannel { Auto, Alpha, Luminance }
 
     public sealed class DirtPatch : MonoBehaviour
@@ -18,6 +18,7 @@ namespace BORis
         static readonly int WorldToDirtId = Shader.PropertyToID("_DirtWorldToLocal");
         static readonly int SurfaceDirectionId = Shader.PropertyToID("_DirtSurfaceDirectionWS");
         static readonly int NormalThresholdId = Shader.PropertyToID("_DirtNormalThreshold");
+        static readonly int MatteDustId = Shader.PropertyToID("_MatteDust");
 
         [Header("Gameplay")]
         [SerializeField, Tooltip("Название зоны в интерфейсе ремонта.")] string displayName = "Грязный участок";
@@ -58,6 +59,7 @@ namespace BORis
         Vector2 surfaceWorldSize;
         int runtimeResolution;
         int initialDirty, remainingDirty;
+        WarehouseDust.Surface deposit = WarehouseDust.Surface.None;
         internal event System.Action<Vector3, Vector3> Brushed;
 
         public string DisplayName => displayName;
@@ -68,18 +70,34 @@ namespace BORis
         public Texture2D ActivePattern { get; private set; }
 
         // Configure a runtime surface while its GameObject is still inactive.
-        internal void Configure(string label, int seed, Vector2 size, int resolution)
+        internal void Configure(string label, int seed, Vector2 size, int resolution,
+            MeshRenderer surface = null, bool inside = false)
         {
             displayName = label;
             patternSeed = seed;
             maskSize = size;
             maskResolution = resolution;
+            if (surface != null) surfaceRenderers = new[] { surface };
+            requiresOpenCover = inside;
+        }
+
+        // Also supports runtime projectors created before an order is assigned.
+        public void ConfigureWarehouseDust()
+        {
+            if (deposit != WarehouseDust.Surface.None) return;
+            deposit = WarehouseDust.ForSurface(name);
+            if (mask == null || deposit == WarehouseDust.Surface.None) return;
+            PaintWarehouseDust();
+            mask.SetPixels32(pixels);
+            mask.Apply(false);
+            if (material != null) material.SetFloat(MatteDustId, 1);
         }
 
         void Awake()
         {
             surfaceDirection = surfaceDirection.sqrMagnitude > .0001f ? surfaceDirection.normalized : Vector3.back;
             localBounds = GetProjectionBounds();
+            if (patternMode == DirtPatternMode.Warehouse) ConfigureWarehouseDust();
             BuildMask();
             BuildOverlayMaterial();
             BuildSurfaceOverlays();
@@ -120,6 +138,32 @@ namespace BORis
         {
             runtimeResolution = Mathf.Clamp(Mathf.ClosestPowerOfTwo(maskResolution), MinResolution, 512);
             pixels = new Color32[runtimeResolution * runtimeResolution];
+            if (deposit != WarehouseDust.Surface.None) PaintWarehouseDust();
+            else PaintDefaultMask();
+
+            mask = new Texture2D(runtimeResolution, runtimeResolution, TextureFormat.RGBA32, false)
+            {
+                name = name + " Dirt Mask",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            mask.SetPixels32(pixels);
+            mask.Apply(false);
+        }
+
+        void PaintWarehouseDust()
+        {
+            ActivePattern = null;
+            WarehouseDust.Paint(deposit, runtimeResolution, pixels);
+            // Weight the goal by visible opacity. A faint halo should never
+            // cost as much progress as sand packed into a seam.
+            initialDirty = 0;
+            foreach (Color32 pixel in pixels) initialDirty += pixel.a;
+            remainingDirty = initialDirty;
+        }
+
+        void PaintDefaultMask()
+        {
             int seed = patternSeed != 0 ? patternSeed : System.Guid.NewGuid().GetHashCode();
             var random = new System.Random(seed);
             Texture2D selectedPattern = SelectPattern(random);
@@ -149,16 +193,7 @@ namespace BORis
                 }
 
             if (readablePattern != null) Destroy(readablePattern);
-
             remainingDirty = initialDirty;
-            mask = new Texture2D(runtimeResolution, runtimeResolution, TextureFormat.RGBA32, false)
-            {
-                name = name + " Dirt Mask",
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear
-            };
-            mask.SetPixels32(pixels);
-            mask.Apply(false);
         }
 
         Texture2D SelectPattern(System.Random random)
@@ -275,6 +310,7 @@ namespace BORis
             material.SetVector(BoundsSizeId, projectorBounds.size);
             material.SetFloat(ProjectionId, (float)projection);
             material.SetFloat(NormalThresholdId, normalThreshold);
+            material.SetFloat(MatteDustId, deposit == WarehouseDust.Surface.None ? 0 : 1);
         }
 
         void BuildSurfaceOverlays()
@@ -387,7 +423,10 @@ namespace BORis
             Vector2 start = Vector2.Scale(from, surfaceWorldSize);
             Vector2 end = Vector2.Scale(to, surfaceWorldSize);
             Vector2 segment = end - start;
-            if (segment.sqrMagnitude < .00000025f) return 0;
+            // At 800 fps even a brisk 38 cm/s swipe advances less than 0.5 mm.
+            // Keep a small floor for sensor jitter when the pointer rests.
+            float minStep = deposit == WarehouseDust.Surface.None ? .0005f : .00001f;
+            if (segment.sqrMagnitude < minStep * minStep) return 0;
             int minX = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(from.x, to.x) - radius / surfaceWorldSize.x) * runtimeResolution));
             int maxX = Mathf.Min(runtimeResolution - 1, Mathf.CeilToInt((Mathf.Max(from.x, to.x) + radius / surfaceWorldSize.x) * runtimeResolution));
             int minY = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(from.y, to.y) - radius / surfaceWorldSize.y) * runtimeResolution));
@@ -401,11 +440,11 @@ namespace BORis
                     Vector2 cell = Vector2.Scale(new Vector2((x + .5f) / runtimeResolution, (y + .5f) / runtimeResolution), surfaceWorldSize);
                     float along = Mathf.Clamp01(Vector2.Dot(cell - start, segment) / segment.sqrMagnitude);
                     if ((cell - start - segment * along).sqrMagnitude > radius * radius) continue;
+                    remainingDirty -= deposit == WarehouseDust.Surface.None ? 1 : pixels[index].a;
                     pixels[index].a = 0;
                     cleaned++;
                 }
             if (cleaned == 0) return 0;
-            remainingDirty -= cleaned;
             if (IsClean)
             {
                 RestoreClean();

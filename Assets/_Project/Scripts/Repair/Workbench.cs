@@ -15,6 +15,9 @@ namespace BORis
         [SerializeField, Min(0f)] float surfaceClearance = .025f;
         [SerializeField] Renderer[] inspectionOccluders = System.Array.Empty<Renderer>();
         bool[] occluderStates;
+        Light taskLight;
+        Pose pendantPose;
+        float pendantPower, pendantRange, pendantCone, pendantInnerCone;
         readonly Dictionary<Collider, bool> occluderColliders = new();
         [SerializeField] Collider testButton;
         [SerializeField] RobotRepair robotPrefab;
@@ -35,6 +38,7 @@ namespace BORis
         Transform inspectionRoot;
         RepairPart framingPart, liftedPart;
         bool liftedPartWasSupported;
+        bool orientCover;
         Quaternion overviewRotation;
         Vector3 inspectionStartPosition, inspectionCenterLocal;
         Quaternion inspectionStartRotation, inspectionDisplayRotation;
@@ -67,6 +71,7 @@ namespace BORis
         public RobotRepair Robot => robot;
         public bool RobotOnTable { get; private set; } = true;
         public bool HasRobot => RobotOnTable && robot != null && robot.isActiveAndEnabled;
+        internal Pose RobotTablePose => new(robotParent.TransformPoint(robotPosition), robotParent.rotation * robotRotation);
         internal bool LeavingBench => robot != null && robot.Leaving;
         public DriveTestStand DriveStand { get; private set; }
         internal SpareDriveDrawer SpareDrawer { get; set; }
@@ -213,6 +218,7 @@ namespace BORis
             overviewPosition = cameraAnchor.position;
             overviewRotation = cameraAnchor.rotation;
             cameraVelocity = Vector3.zero;
+            SetInspectionLight();
             occluderStates = new bool[inspectionOccluders.Length];
             for (int i = 0; i < inspectionOccluders.Length; i++)
                     if (inspectionOccluders[i] != null)
@@ -247,6 +253,7 @@ namespace BORis
             Pose robotPose = new(robot.InspectionPivot.position, robot.InspectionPivot.rotation);
             ReturnToOverview(true);
             liftedPart = part != null && !part.IsInstalled ? part : null;
+            orientCover = false;
             if (liftedPart != null)
                 robot.InspectionPivot.SetPositionAndRotation(robotPose.position, robotPose.rotation);
             inspectionRoot = liftedPart != null ? liftedPart.transform : robot.InspectionPivot;
@@ -298,7 +305,9 @@ namespace BORis
                 {
                     bool innerSide = Vector3.Dot(inspectionRoot.forward, overviewPosition - bounds.center) > 0f;
                     inspectionDisplayRotation = overviewRotation * Quaternion.Euler(0f, innerSide ? 180f : 0f, 0f);
-                    inspectionRoot.rotation = inspectionDisplayRotation;
+                    // A direct drag starts in the tray. Don't flip a corner through
+                    // its floor before the first motion of the hand.
+                    orientCover = true;
                 }
             }
             else
@@ -396,6 +405,16 @@ namespace BORis
                     float.IsFinite(orbitDelta.x) ? orbitDelta.x : 0f,
                     float.IsFinite(orbitDelta.y) ? orbitDelta.y : 0f);
                 orbitDelta = Vector2.ClampMagnitude(orbitDelta * GameplaySettings.TurnMultiplier, maximumPointerDelta);
+                if (liftedPart != null && orientCover)
+                {
+                    if (orbitDelta.sqrMagnitude > 0f) orientCover = false;
+                    else if (inspectionRoot.position.y > inspectionStartPosition.y + .22f)
+                    {
+                        inspectionRoot.rotation = Quaternion.RotateTowards(inspectionRoot.rotation,
+                            inspectionDisplayRotation, 650f * Time.unscaledDeltaTime);
+                        orientCover = Quaternion.Angle(inspectionRoot.rotation, inspectionDisplayRotation) > .1f;
+                    }
+                }
                 if (orbitDelta.sqrMagnitude > 0f)
                 {
                     // Screen-relative axes make horizontal, vertical and diagonal
@@ -526,11 +545,41 @@ namespace BORis
                 1f - Mathf.Exp(-6f * Time.unscaledDeltaTime));
         }
 
+        // Zoom lifts the part almost to the pendant. While the fixture is hidden, cast
+        // the same warm light from above the camera, off axis to keep glare off the screws.
+        // A fixed pool of light avoids changing exposure as the player moves a part.
+        void SetInspectionLight()
+        {
+            var source = transform.Find("TaskLight");
+            if (source == null || !source.TryGetComponent(out taskLight)) return;
+            pendantPose = new Pose(source.localPosition, source.localRotation);
+            pendantPower = taskLight.intensity;
+            pendantRange = taskLight.range;
+            pendantCone = taskLight.spotAngle;
+            pendantInnerCone = taskLight.innerSpotAngle;
+
+            source.localPosition = new Vector3(-1.75f, 4.18f, -1.07f);
+            source.LookAt(transform.TransformPoint(0f, 1.45f, 0f), transform.up);
+            taskLight.range = 5.9f;
+            taskLight.spotAngle = 68f;
+            taskLight.innerSpotAngle = 46f;
+            taskLight.intensity = 6.2f;
+        }
+
         // Only inspection may hide the roof and work light. The player can stay seated
         // throughout the walk, so releasing the camera and restoring the room are separate.
         void RestoreRoom()
         {
             if (occluderStates == null) return;
+            if (taskLight != null)
+            {
+                taskLight.transform.SetLocalPositionAndRotation(pendantPose.position, pendantPose.rotation);
+                taskLight.intensity = pendantPower;
+                taskLight.range = pendantRange;
+                taskLight.spotAngle = pendantCone;
+                taskLight.innerSpotAngle = pendantInnerCone;
+                taskLight = null;
+            }
             for (int i = 0; i < inspectionOccluders.Length; i++)
                 if (inspectionOccluders[i] != null) inspectionOccluders[i].forceRenderingOff = occluderStates[i];
             foreach (var collider in occluderColliders)

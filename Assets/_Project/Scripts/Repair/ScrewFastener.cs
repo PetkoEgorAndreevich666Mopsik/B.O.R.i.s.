@@ -18,6 +18,7 @@ namespace BORis
         bool hovered;
 
         public float Tightness => tightness;
+        internal Material GhostMaterial => ghostMaterial;
         public bool IsRemoved { get; private set; }
         public bool IsLoose => IsRemoved;
         public bool IsTight => !IsRemoved && tightness == 1f;
