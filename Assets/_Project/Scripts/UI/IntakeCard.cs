@@ -120,8 +120,11 @@ namespace BORis
         internal System.Collections.IEnumerator ShowReceipt(OrderDefinition order, int amount)
         {
             var slip = Box(root.parent, "Paid receipt", 0, 0, 342, 72, Paper);
-            slip.anchorMin = slip.anchorMax = slip.pivot = Vector2.one;
-            slip.anchoredPosition = new(-26, -26);
+            // The next objective and its shortcuts return at the top right
+            // on the same frame as payment. Leave them visible during the stamp.
+            slip.anchoredPosition = new(26, -26);
+            float freeWidth = ((RectTransform)root.parent).rect.width * .5f - slip.anchoredPosition.x;
+            slip.localScale = Vector3.one * Mathf.Clamp(freeWidth / slip.rect.width, .5f, 1f);
             var group = slip.gameObject.AddComponent<CanvasGroup>();
             group.blocksRaycasts = false;
             Label(slip, 18, 9, 134, 26, 17, Ink, true).text = order.ClientName;

@@ -53,6 +53,7 @@ namespace BORis
         Texture2D mask;
         Material material;
         Color32[] pixels;
+        byte[] depositedOpacity;
         Bounds localBounds;
         Matrix4x4 projectorToWorld;
         Matrix4x4 worldToProjector;
@@ -61,6 +62,7 @@ namespace BORis
         int initialDirty, remainingDirty;
         WarehouseDust.Surface deposit = WarehouseDust.Surface.None;
         internal event System.Action<Vector3, Vector3> Brushed;
+        internal WarehouseDust.Surface Deposit => deposit;
 
         public string DisplayName => displayName;
         public bool RequiresOpenCover => requiresOpenCover;
@@ -162,7 +164,12 @@ namespace BORis
             // Weight the goal by visible opacity. A faint halo should never
             // cost as much progress as sand packed into a seam.
             initialDirty = 0;
-            foreach (Color32 pixel in pixels) initialDirty += pixel.a;
+            depositedOpacity = new byte[pixels.Length];
+            for (int i = 0; i < pixels.Length; ++i)
+            {
+                depositedOpacity[i] = pixels[i].a;
+                initialDirty += pixels[i].a;
+            }
             remainingDirty = initialDirty;
         }
 
@@ -397,10 +404,37 @@ namespace BORis
 
         public int CleanStroke(Vector3 worldFrom, Vector3 worldTo, float radius)
         {
-            if (!isActiveAndEnabled || !float.IsFinite(radius) || radius <= 0f) return 0;
             if (!ContainsSurfacePoint(worldFrom) || !ContainsSurfacePoint(worldTo)) return 0;
             RefreshProjection();
-            int cleaned = CleanStrokeUV(WorldToMask(worldFrom), WorldToMask(worldTo), radius);
+            int cleaned = FinishStroke(RasterStroke(WorldToMask(worldFrom), WorldToMask(worldTo), radius));
+            if (cleaned > 0) Brushed?.Invoke(worldFrom, worldTo);
+            return cleaned;
+        }
+
+        internal int Sweep(Vector3 worldFrom, Vector3 worldTo, Vector3 previousAxis, Vector3 axis,
+            float turnDistance, float halfWidth, float halfDepth)
+        {
+            if (IsClean || worldFrom == worldTo || !ContainsSurfacePoint(worldFrom) || !ContainsSurfacePoint(worldTo)) return 0;
+            RefreshProjection();
+            Vector2 from = WorldToMask(worldFrom), to = WorldToMask(worldTo);
+            // On abrupt turns a single sample can swing a corner through
+            // several centimetres. Trace the same arc as the turning wrist,
+            // but upload the mask and notify the paper corner only once.
+            int steps = Mathf.Max(1, Mathf.CeilToInt(Vector3.Angle(previousAxis, axis) / 3f));
+            float travel = Vector3.Distance(worldFrom, worldTo) / turnDistance;
+            float turn = 1 - Mathf.Exp(-travel);
+            int cleaned = 0;
+            Vector2 a = from;
+            for (int i = 1; i <= steps; ++i)
+            {
+                float t = i == steps ? 1 : -Mathf.Log(1 - turn * i / steps) / travel;
+                Vector2 b = Vector2.Lerp(from, to, t);
+                Vector3 tangent = Vector3.Slerp(previousAxis, axis, (i - .5f) / steps);
+                Vector2 facing = Vector2.Scale(WorldToMask(worldFrom + tangent) - from, surfaceWorldSize).normalized;
+                cleaned += RasterStroke(a, b, halfWidth, halfDepth, facing);
+                a = b;
+            }
+            FinishStroke(cleaned);
             if (cleaned > 0) Brushed?.Invoke(worldFrom, worldTo);
             return cleaned;
         }
@@ -417,25 +451,36 @@ namespace BORis
         public int CleanStroke(Vector2 from, Vector2 to, float radius)
         {
             RefreshProjection();
-            return CleanStrokeUV(from, to, radius);
+            return FinishStroke(RasterStroke(from, to, radius));
         }
 
-        int CleanStrokeUV(Vector2 from, Vector2 to, float radius)
+        int RasterStroke(Vector2 from, Vector2 to, float radius, float halfDepth = 0, Vector2 facing = default)
         {
             if (!isActiveAndEnabled || !ValidUV(from) || !ValidUV(to) || !float.IsFinite(radius) || radius <= 0f) return 0;
             if (surfaceWorldSize.x <= 0f || surfaceWorldSize.y <= 0f) return 0;
 
             Vector2 start = Vector2.Scale(from, surfaceWorldSize);
-            Vector2 end = Vector2.Scale(to, surfaceWorldSize);
-            Vector2 segment = end - start;
+            Vector2 segment = Vector2.Scale(to, surfaceWorldSize) - start;
             // At 800 fps even a brisk 38 cm/s swipe advances less than 0.5 mm.
             // Keep a small floor for sensor jitter when the pointer rests.
-            float minStep = deposit == WarehouseDust.Surface.None ? .0005f : .00001f;
+            float minStep = halfDepth == 0 && deposit == WarehouseDust.Surface.None ? .0005f : .00001f;
             if (segment.sqrMagnitude < minStep * minStep) return 0;
-            int minX = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(from.x, to.x) - radius / surfaceWorldSize.x) * runtimeResolution));
-            int maxX = Mathf.Min(runtimeResolution - 1, Mathf.CeilToInt((Mathf.Max(from.x, to.x) + radius / surfaceWorldSize.x) * runtimeResolution));
-            int minY = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(from.y, to.y) - radius / surfaceWorldSize.y) * runtimeResolution));
-            int maxY = Mathf.Min(runtimeResolution - 1, Mathf.CeilToInt((Mathf.Max(from.y, to.y) + radius / surfaceWorldSize.y) * runtimeResolution));
+            float length = segment.magnitude;
+            Vector2 direction = segment / length;
+            if (facing == Vector2.zero) facing = direction;
+            if (Vector2.Dot(facing, segment) < 0) facing = -facing;
+            Vector2 side = Vector2.Perpendicular(facing);
+            float forwardTravel = Vector2.Dot(segment, facing);
+            float sidewaysTravel = Vector2.Dot(segment, side);
+            // A fast pass sweeps the entire edge between samples. Only the
+            // bristle depth may extend past the start or end of a short flick.
+            Vector2 margin = halfDepth > 0 ? new Vector2(
+                Mathf.Abs(side.x) * radius + Mathf.Abs(facing.x) * halfDepth,
+                Mathf.Abs(side.y) * radius + Mathf.Abs(facing.y) * halfDepth) : Vector2.one * radius;
+            int minX = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(from.x, to.x) - margin.x / surfaceWorldSize.x) * runtimeResolution));
+            int maxX = Mathf.Min(runtimeResolution - 1, Mathf.CeilToInt((Mathf.Max(from.x, to.x) + margin.x / surfaceWorldSize.x) * runtimeResolution));
+            int minY = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(from.y, to.y) - margin.y / surfaceWorldSize.y) * runtimeResolution));
+            int maxY = Mathf.Min(runtimeResolution - 1, Mathf.CeilToInt((Mathf.Max(from.y, to.y) + margin.y / surfaceWorldSize.y) * runtimeResolution));
             int cleaned = 0;
             for (int y = minY; y <= maxY; y++)
                 for (int x = minX; x <= maxX; x++)
@@ -443,12 +488,37 @@ namespace BORis
                     int index = y * runtimeResolution + x;
                     if (pixels[index].a == 0) continue;
                     Vector2 cell = Vector2.Scale(new Vector2((x + .5f) / runtimeResolution, (y + .5f) / runtimeResolution), surfaceWorldSize);
-                    float along = Mathf.Clamp01(Vector2.Dot(cell - start, segment) / segment.sqrMagnitude);
-                    if ((cell - start - segment * along).sqrMagnitude > radius * radius) continue;
-                    remainingDirty -= deposit == WarehouseDust.Surface.None ? 1 : pixels[index].a;
-                    pixels[index].a = 0;
+                    float along = Vector2.Dot(cell - start, facing);
+                    byte residue = 0;
+                    if (halfDepth > 0)
+                    {
+                        if (along < -halfDepth || along > forwardTravel + halfDepth) continue;
+                        // During a turn the edge can also slide lengthwise.
+                        // Find the closest tuft while the cell is under the edge.
+                        float begin = forwardTravel > 0 ? Mathf.Max(0, (along - halfDepth) / forwardTravel) : 0;
+                        float end = forwardTravel > 0 ? Mathf.Min(1, (along + halfDepth) / forwardTravel) : 1;
+                        float across = Vector2.Dot(cell - start, side);
+                        float nearest = sidewaysTravel == 0 ? 0 : Mathf.Clamp(across / sidewaysTravel, begin, end);
+                        float offset = across - sidewaysTravel * nearest;
+                        if (Mathf.Abs(offset) > radius) continue;
+                        if (depositedOpacity != null)
+                        {
+                            float tip = Mathf.Max(-along, along - forwardTravel) / halfDepth;
+                            residue = TuftResidue(depositedOpacity[index], offset / radius, tip);
+                            if (residue >= pixels[index].a) continue;
+                        }
+                    }
+                    else if ((cell - start - direction * Mathf.Clamp(along, 0, length)).sqrMagnitude > radius * radius)
+                        continue;
+                    remainingDirty -= deposit == WarehouseDust.Surface.None ? 1 : pixels[index].a - residue;
+                    pixels[index].a = residue;
                     cleaned++;
                 }
+            return cleaned;
+        }
+
+        int FinishStroke(int cleaned)
+        {
             if (cleaned == 0) return 0;
             if (IsClean)
             {
@@ -458,6 +528,20 @@ namespace BORis
             mask.SetPixels32(pixels);
             mask.Apply(false);
             return cleaned;
+        }
+
+        // Between bundles the tips exert less pressure. A return pass
+        // lays those strands the other way and collects the faint lines.
+        // Use the original opacity so extra frames never scrub in place.
+        static byte TuftResidue(byte original, float across, float tip)
+        {
+            float wave = Mathf.Sin(across * 73f);
+            float gap = Mathf.Max(0, Mathf.Sin(across * 38f + .54f * wave) - .64f);
+            float edge = Mathf.InverseLerp(.84f, 1, Mathf.Abs(across));
+            float end = Mathf.InverseLerp(.12f + .18f * wave, 1, tip);
+            float trace = Mathf.Abs(across) < .12f ? 0 : gap * gap * 1.53f;
+            float residual = Mathf.Max(trace, Mathf.Max(.88f * edge * edge, .82f * end * end));
+            return (byte)(original * residual);
         }
 
         Vector2 WorldToMask(Vector3 worldPoint)

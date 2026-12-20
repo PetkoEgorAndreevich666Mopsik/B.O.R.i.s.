@@ -12,6 +12,80 @@ public sealed class DirtGeometryMaskTests
     const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
 
     [UnityTest]
+    public IEnumerator ShortFlickUsesAn88By12MillimetreEdgeAndReversesWithoutTurningTheHandleOver()
+    {
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/RepairPrototype.unity");
+        var robot = Object.FindAnyObjectByType<RobotRepair>();
+        var brush = Object.FindAnyObjectByType<BrushTool>();
+        // One texel per millimetre, an opaque patch, and no nearby props.
+        GameObject panel = CreatePatchObject("Sweep gauge", false);
+        panel.transform.position = Vector3.up * 20;
+        panel.transform.localScale = new Vector3(.256f, .256f, .01f);
+        panel.transform.SetParent(robot.transform, true);
+        var patch = panel.GetComponent<DirtPatch>();
+        SetPrivate(patch, "maskSize", Vector2.one);
+        SetPrivate(patch, "patternMode", DirtPatternMode.FixedTexture);
+        SetPrivate(patch, "dirtPatterns", new[] { Texture2D.whiteTexture });
+        panel.SetActive(true);
+        var camera = new GameObject("Brush gauge view").AddComponent<Camera>();
+        camera.transform.position = panel.transform.position - Vector3.forward * .6f;
+        Physics.SyncTransforms();
+        Vector2 At(int mm) => camera.WorldToScreenPoint(panel.transform.position
+            + Vector3.right * (mm * .001f) - Vector3.forward * .005f);
+        int rate = Time.captureFramerate;
+        try
+        {
+            Time.captureFramerate = 60;
+            yield return null;
+            Assert.That(brush.Begin(robot, camera, At(-5)), Is.True);
+            brush.Drag(At(-5));
+            Assert.That(patch.Cleanliness, Is.Zero);
+            brush.Drag(At(5));
+            Assert.That(brush.Target, Is.SameAs(patch));
+            bool Clear(int x, int y) => patch.Mask.GetPixel(128 + x, 128 + y).a == 0;
+            // A 10 mm flick reaches 6 mm past each end and 44 mm to either side.
+            Assert.That(Clear(10, 43) && Clear(-11, -44), Is.True);
+            Assert.That(Clear(11, 0) || Clear(-12, 0) || Clear(0, 44) || Clear(0, -45), Is.False);
+            brush.Drag(At(90));
+            Quaternion outbound = brush.transform.rotation;
+            for (int x = 86; x >= -90; x -= 4)
+            {
+                yield return null;
+                brush.Drag(At(x));
+                Assert.That(Quaternion.Angle(brush.transform.rotation, outbound), Is.LessThan(20));
+            }
+            for (int x = -90; x <= 90; x++)
+                Assert.That(Clear(x, 0), Is.True, $"Gap at {x} mm");
+            brush.End();
+
+            // Turn across the two untouched ends of the gauge. The edge
+            // sweeps the same arc even if the OS batches the pointer events.
+            float Crosswise(int y, int samples)
+            {
+                Vector2 Point(float mm) => camera.WorldToScreenPoint(panel.transform.position
+                    + Vector3.up * (mm * .001f) - Vector3.forward * .005f);
+                float before = patch.Cleanliness;
+                Assert.That(brush.Begin(robot, camera, Point(y)), Is.True);
+                for (int i = 1; i <= samples; ++i)
+                    brush.Drag(Point(y + 10f * i / samples));
+                brush.End();
+                return patch.Cleanliness - before;
+            }
+            float batched = Crosswise(-91, 1);
+            float fine = Crosswise(81, 30);
+            Assert.That(fine, Is.Positive);
+            Assert.That(batched / fine, Is.InRange(.96f, 1.04f));
+        }
+        finally
+        {
+            Time.captureFramerate = rate;
+            brush.End();
+            Object.Destroy(camera.gameObject);
+            Object.Destroy(panel);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator DirtIsProjectedOnRobotMeshAndWorldStrokesEraseIt()
     {
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/RepairPrototype.unity");
@@ -64,8 +138,10 @@ public sealed class DirtGeometryMaskTests
         Assert.That(brush, Is.Not.Null);
         var cameraObject = new GameObject("Dirt Brush Test Camera", typeof(Camera));
         Camera view = cameraObject.GetComponent<Camera>();
-        Vector3 worldFrom = outer.transform.TransformPoint(new Vector3(-.25f, 0f, 0f));
-        Vector3 worldTo = outer.transform.TransformPoint(new Vector3(.25f, 0f, 0f));
+        // Cross the strip already cleared with the 100 mm helper. A repeat
+        // along its centre is entirely inside it with the narrower brush.
+        Vector3 worldFrom = outer.transform.TransformPoint(new Vector3(0f, -.25f, 0f));
+        Vector3 worldTo = outer.transform.TransformPoint(new Vector3(0f, .25f, 0f));
         Vector3 outward = outer.transform.TransformDirection(Vector3.back).normalized;
         cameraObject.transform.SetPositionAndRotation(
             Vector3.Lerp(worldFrom, worldTo, .5f) + outward,

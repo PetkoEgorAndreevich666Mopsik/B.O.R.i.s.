@@ -958,6 +958,10 @@ public sealed class MainMenuFlowTests
         Assert.That(session.Balance, Is.EqualTo(100));
         yield return null;
         SaveFrame(view, label, "16-paid", true);
+        var canvas = label.canvas.rootCanvas.transform;
+        var receipt = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, canvas.Find("Paid receipt"));
+        var guide = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, canvas.Find("RepairGuide"));
+        Assert.That(receipt.max.x, Is.LessThan(guide.min.x), "The payment stamp covers the next objective.");
         yield return ResumeRepair(false);
         session = Object.FindAnyObjectByType<WorkshopSession>();
         Assert.That(session.TryDeliverOrder(id, out _), Is.False);

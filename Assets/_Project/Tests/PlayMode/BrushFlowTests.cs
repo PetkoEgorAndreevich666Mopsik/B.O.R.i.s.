@@ -127,12 +127,6 @@ public sealed class BrushFlowTests
     [UnityTest]
     public IEnumerator RealMouseSelectsBrushAndLocallyCleans_StationaryHoldDoesNothing()
     {
-        float bristleHalfWidth = brush.transform.Find("Bristles").localScale.x * .5f;
-        var radiusField = typeof(BrushTool).GetField("radius",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.That(radiusField, Is.Not.Null);
-        Assert.That((float)radiusField.GetValue(brush), Is.GreaterThanOrEqualTo(bristleHalfWidth),
-            "The cleaning footprint must cover the full visible width of the bristles.");
         Assert.That(robot.GetComponentsInChildren<DirtPatch>().Length, Is.EqualTo(3));
         yield return Press(Key.Digit1);
         Assert.That(interaction.BrushSelected, Is.True);
@@ -296,6 +290,11 @@ public sealed class BrushFlowTests
         yield return Pointer(ScreenUV(patch, new Vector2(.2f, .5f)), true);
         yield return Pointer(new Vector2(-1000f, -1000f), true);
         Assert.That(brush.HasContact, Is.False);
+        Vector3 offPanel = brush.transform.position;
+        yield return Pointer(new Vector2(-600f, -1000f), true);
+        Assert.That(brush.HasContact, Is.False);
+        Assert.That(Vector3.Distance(offPanel, brush.transform.position), Is.GreaterThan(.04f),
+            "A lifted brush should follow the pointer through the gap to the tray.");
         yield return Pointer(ScreenUV(patch, new Vector2(.8f, .5f)), true);
         Assert.That(brush.HasContact, Is.True);
         Assert.That(patch.Cleanliness, Is.Zero, "No line may be painted across a contact break.");

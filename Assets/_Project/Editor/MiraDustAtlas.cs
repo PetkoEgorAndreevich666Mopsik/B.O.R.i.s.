@@ -120,24 +120,63 @@ namespace BORis
 
         static void AddFibres(int size, Color32[] pixels, System.Random random)
         {
-            // Narrow shreds from a box lodge in the two clogged groups of folds.
-            // A shaded edge and a lighter, fraying tip survive the tray's viewing distance.
-            for (int i = 0; i < 30; i++)
+            // The filter is 226 x 266 mm with a 19 mm pleat pitch. Fragments
+            // catch at the lip of a dusty fold and bend out across its face.
+            var mm = new Vector2(226, 266) / size;
+            float Pick(float lo, float hi) => Lerp(lo, hi, (float)random.NextDouble());
+            foreach (int fold in new[] { -5, -4, -3, 2, 3, 4, 5 })
+            for (int band = 0; band < 4; band++)
             {
-                int x = random.Next(30, 85) + (i % 2 == 0 ? 0 : 117);
-                int y = random.Next(size / 10, size * 8 / 10);
-                if (pixels[x + y * size].a < 92) continue;
-                int length = random.Next(11, 26);
-                float tilt = (float)random.NextDouble() * 1.45f - .725f;
-                float bend = (float)random.NextDouble() * 5f - 2.5f;
-                for (int j = 0; j < length; j++)
+                int side = random.Next(2) == 0 ? -1 : 1;
+                var root = new Vector2(113 + fold * 19 + side * Pick(1, 3), 24 + band * 56 + Pick(0, 47));
+                byte deposit = pixels[(int)(root.x / mm.x) + (int)(root.y / mm.y) * size].a;
+                if (deposit < 102 || random.Next(5) == 0) continue;
+                float angle = Pick(.19f, .91f);
+                var axis = new Vector2(side * Sin(angle), (random.Next(2) == 0 ? -1 : 1) * Cos(angle));
+                float length = Pick(11, 24);
+                float curl = Pick(-2.7f, 2.7f);
+                float width = Pick(1.05f, 1.96f);
+                Shred(root, axis, length, width, curl, Pick(.1f, .5f));
+                // Strands separate as the top ply tears away. Keep the roots
+                // together and scatter the lighter ends in the flow of air.
+                for (int i = 0; i < deposit / 80; i++)
                 {
-                    float f = (float)j / length;
-                    int index = x + RoundToInt(j * tilt + bend * Sin(f * PI)) + (y + j) * size;
-                    byte weight = (byte)(125 + 124 * Sin(f * PI));
-                    pixels[index] = new Color32(132, 80, 41, weight);
-                    pixels[index + 1] = new Color32(208, 155, 88, weight);
-                    if (f > .18f && f < .85f) pixels[index + 2] = new Color32(247, 206, 136, weight);
+                    float spread = Pick(-.44f, .44f);
+                    var strand = axis + Vector2.Perpendicular(axis) * spread;
+                    Shred(root, strand.normalized, length * Pick(.49f, 1.17f), Pick(.49f, .94f),
+                        curl + Pick(-.84f, .84f), Pick(.57f, 1));
+                }
+                Shred(root + new Vector2(side * Pick(2, 8), Pick(-9, 9)),
+                    Vector2.Perpendicular(axis), Pick(2, 5), Pick(.6f, 1.3f), .4f, Pick(0, .7f));
+            }
+
+            void Shred(Vector2 root, Vector2 axis, float length, float width, float curl, float shade)
+            {
+                var tangent = Vector2.Perpendicular(axis);
+                float recess = Vector2.Dot(tangent, new Vector2(.72f, -.83f));
+                float reach = length + width + Abs(curl) + 2;
+                int x0 = Max(0, FloorToInt((root.x - reach) / mm.x));
+                int y0 = Max(0, FloorToInt((root.y - reach) / mm.y));
+                int x1 = Min(size, CeilToInt((root.x + reach) / mm.x));
+                int y1 = Min(size, CeilToInt((root.y + reach) / mm.y));
+                for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x)
+                {
+                    var p = new Vector2((x + .5f) * mm.x, (y + .5f) * mm.y) - root;
+                    float t = Vector2.Dot(p, axis) / length;
+                    if (t < 0 || t > 1) continue;
+                    float across = Vector2.Dot(p, tangent) - curl * Sin(5 * t);
+                    float rough = PerlinNoise(11 + t * length * .56f, root.y);
+                    float radius = width * (.17f + 1.6f * rough) * (1 - t * t * t);
+                    float cover = Clamp01(.5f + radius - Abs(across)) * Fade(t, 0, .29f);
+                    float shadow = Clamp01(1.35f + radius - Abs(across - recess)) * Sin(PI * t);
+                    if (cover + shadow <= 0) continue;
+                    int index = x + y * size;
+                    Color dust = pixels[index];
+                    Color baseTone = Color.Lerp(dust, new Color(.19f, .12f, .07f), .4f * shadow);
+                    float light = shade - .27f * recess * across / width + .4f * (rough - .5f) + .26f * t;
+                    Color paper = Color.Lerp(new Color(.39f, .25f, .13f), new Color(.90f, .75f, .54f), light);
+                    pixels[index] = Color.Lerp(baseTone, paper, cover * .95f);
                 }
             }
         }
