@@ -169,6 +169,43 @@ public sealed class BobWorkshopInteractionTests
     }
 
     [UnityTest]
+    public IEnumerator StartingGearboxClosesLidSeatsDriveAndRecordsResult()
+    {
+        var transport = session.Transport;
+        Assert.That(transport.TryPickUp(out var reason), Is.True, reason);
+        var mat = bench.transform.Find("ServiceMat").GetComponent<Collider>();
+        Assert.That(transport.TryDrop(new Ray(mat.bounds.center + Vector3.up * .5f, Vector3.down),1f), Is.True);
+        var state = session.BobState;
+        BobOrderTests.PutOnStand(state);
+        Assert.That(state.Toggle(Part.DriveLid), Is.Null);
+        yield return Enter();
+        yield return Press(Key.Space);
+        Assert.That(state.Off(Part.Drive) || state.Off(Part.DriveLid), Is.False);
+        Assert.That(state.TestedDrive, Is.True);
+        Assert.That(state.Off(Part.DriveA) && state.Off(Part.Plug), Is.True);
+        var rig = session.ActiveRobot.GetComponent<BobCustomer>().Rig;
+        foreach (var part in new[] { Part.DriveA, Part.DriveB, Part.Low, Part.Belt, Part.Tension, Part.Plug })
+        {
+            bool screw = part is Part.DriveA or Part.DriveB;
+            Vector2 point = screw || part == Part.Plug
+                ? (Vector2)player.View.WorldToScreenPoint(rig.Seat(part)) : repair.ScreenPoint(part);
+            if (part == Part.DriveA)
+            {
+                yield return PlayInput.Gesture(true, point);
+                yield return new WaitForSeconds(.32f);
+                yield return PlayInput.Gesture(false);
+                Assert.That(state.Off(part), Is.True);
+                Assert.That(Vector3.Distance(rig.Node("DriveA").position,rig.Seat(part)), Is.LessThan(.26f));
+            }
+            yield return PlayInput.Gesture(true, point);
+            yield return new WaitUntil(() => !repair.Busy, System.TimeSpan.FromSeconds(4),
+                () => Assert.Fail("Timed out installing " + part));
+            yield return PlayInput.Gesture(false);
+            Assert.That(state.Off(part), Is.False, "Failed to install " + part);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator ExchangeOnStandRequiresStockAndSurvivesClosingTheBench()
     {
         var bob = session.ActiveRobot.GetComponent<BobCustomer>();

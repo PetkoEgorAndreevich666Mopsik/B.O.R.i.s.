@@ -216,6 +216,7 @@ namespace BORis
                 for (int i = 0; i < 4; ++i)
                 {
                     if (turning == i) continue;
+                    if (!State.Bolted(i) && ghostMaterial && boltMeshes[i]) continue;
                     if (State.Bolted(i) && (part != Part.Bolt || index != i)) continue;
                     var p = Project(seated[i].position);
                     var r = new Rect(p.x-15,p.y-15,30,30);

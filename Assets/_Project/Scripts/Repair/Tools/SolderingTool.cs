@@ -33,8 +33,50 @@ namespace BORis
             audioSource.spatialBlend = 0f;
             if (solderSound == null) solderSound = Resources.Load<AudioClip>("WorkshopSounds/SolderLoop");
             audioSource.clip = solderSound;
-            if (smoke != null) smoke.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            smoke = PrepareSmoke(smoke, transform, .022f);
             WorkshopMix.Set(audioSource, .22f);
+        }
+
+        internal static ParticleSystem PrepareSmoke(ParticleSystem puff, Transform parent, float size)
+        {
+            if (!puff)
+            {
+                var emitter = new GameObject("Пары припоя");
+                emitter.transform.SetParent(parent,false);
+                puff = emitter.AddComponent<ParticleSystem>();
+            }
+            puff.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = puff.main;
+            main.playOnAwake = false;
+            main.loop = true;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.scalingMode = ParticleSystemScalingMode.Shape;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(.48f,.78f);
+            main.startSize = new ParticleSystem.MinMaxCurve(size*.72f,size);
+            main.startSpeed = 0;
+            main.startRotation = new ParticleSystem.MinMaxCurve(-1f,1f);
+            main.startColor = new Color(.82f,.9f,.93f,.34f);
+            var shape = puff.shape;
+            shape.enabled = false;
+            var emission = puff.emission;
+            emission.rateOverTime = 13;
+            var velocity = puff.velocityOverLifetime;
+            velocity.enabled = true;
+            velocity.space = ParticleSystemSimulationSpace.World;
+            velocity.x = new ParticleSystem.MinMaxCurve(-size*.6f,size*.9f);
+            velocity.y = new ParticleSystem.MinMaxCurve(size*4,size*6);
+            velocity.z = new ParticleSystem.MinMaxCurve(-size*.4f,size*.4f);
+            var growth = puff.sizeOverLifetime;
+            growth.enabled = true;
+            growth.size = new ParticleSystem.MinMaxCurve(1f,AnimationCurve.EaseInOut(0,.35f,1,1.8f));
+            var gradient = new Gradient();
+            gradient.SetKeys(new[] { new GradientColorKey(Color.white,0), new GradientColorKey(Color.white,1) },
+                new[] { new GradientAlphaKey(.3f,0), new GradientAlphaKey(1,.17f), new GradientAlphaKey(0,1) });
+            var fade = puff.colorOverLifetime;
+            fade.enabled = true;
+            fade.color = gradient;
+            puff.GetComponent<ParticleSystemRenderer>().sharedMaterial = Resources.Load<Material>("SolderVapor");
+            return puff;
         }
 
         public bool Begin(SolderJoint joint, Camera camera, Vector2 pointer)
@@ -102,8 +144,7 @@ namespace BORis
             {
                 smoke.transform.position = tip + hit.normal * .004f;
                 smoke.transform.rotation = Quaternion.Euler(-90f, 0f, 0f);
-                if (heating && !smoke.isPlaying) smoke.Play();
-                else if (!heating) smoke.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+                if (!smoke.isEmitting) smoke.Play();
             }
             previousPosition = position;
             previousPointer = pointer;
@@ -112,7 +153,7 @@ namespace BORis
         void StopHeating()
         {
             workedUntil = 0f;
-            if (smoke != null) smoke.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            if (smoke != null && smoke.isEmitting) smoke.Stop(true, ParticleSystemStopBehavior.StopEmitting);
             if (audioSource != null) audioSource.Stop();
         }
 

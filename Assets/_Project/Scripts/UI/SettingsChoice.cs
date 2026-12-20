@@ -25,7 +25,7 @@ namespace BORis
             if (e.button != PointerEventData.InputButton.Left) return;
             var rect = (RectTransform)transform;
             if (RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, e.position, e.pressEventCamera, out var p)
-                && p.x is > 39 and < 118) Step(-1);
+                && (rect.rect.width < 600 ? p.x is > -49 and < 4 : p.x is > 39 and < 118)) Step(-1);
             else base.OnPointerClick(e);
         }
     }

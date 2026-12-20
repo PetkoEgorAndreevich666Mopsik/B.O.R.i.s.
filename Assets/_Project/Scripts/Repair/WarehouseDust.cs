@@ -20,9 +20,15 @@ namespace BORis
             _ => Surface.None
         };
 
-        internal static void Paint(Surface surface, int size, Color32[] pixels)
+        internal static void Paint(Surface surface, int size, Color32[] pixels, DirtPatternMode mode)
         {
-            var atlas = Resources.Load<Texture2D>("MiraDust");
+            string source = mode switch
+            {
+                DirtPatternMode.Boris when surface <= Surface.Frame => "BorisDust",
+                DirtPatternMode.Service when surface <= Surface.Frame => "ServiceDust",
+                _ => "MiraDust"
+            };
+            var atlas = Resources.Load<Texture2D>(source);
             var tile = atlas.GetPixelData<Color32>(0).GetSubArray((int)surface * Size * Size, Size * Size);
             if (size == Size)
             {

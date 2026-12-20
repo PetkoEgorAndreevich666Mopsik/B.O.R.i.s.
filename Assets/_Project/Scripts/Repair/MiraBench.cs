@@ -45,8 +45,25 @@ namespace BORis
         static readonly string[] Names = { "A", "B", "C" };
         static readonly string[] Sides = { "Левая", "Правая" };
 
-        public void Bind(IMiraBenchRig model, Camera camera, Transform screwdriver, Transform testButton, AudioClip screwSound)
+        readonly MeshFilter[] boltMeshes = new MeshFilter[4];
+        Material ghostMaterial;
+        MaterialPropertyBlock ghostTint;
+
+        void LateUpdate()
         {
+            if (!ghostMaterial || State == null || State.Open || Busy) return;
+            var (part, index) = Pick();
+            for (int i = 0; i < bolts.Length; i++)
+                if (!State.Bolted(i) && turning != i)
+                    ScrewFastener.DrawGhost(boltMeshes[i], seated[i], ghostMaterial, ghostTint, view,
+                        part == Part.Bolt && index == i);
+        }
+
+        public void Bind(IMiraBenchRig model, Camera camera, Transform screwdriver, Transform testButton, AudioClip screwSound,
+            Material previewGhost = null)
+        {
+            ghostMaterial = previewGhost;
+            ghostTint = new MaterialPropertyBlock();
             rig = model;
             view = camera;
             driver = screwdriver;
@@ -58,6 +75,7 @@ namespace BORis
             for (int i = 0; i < bolts.Length; ++i)
             {
                 bolts[i] = rig.Node("Bolt" + i);
+                boltMeshes[i] = bolts[i].GetComponent<MeshFilter>();
                 seated[i] = new Pose(bolts[i].position, bolts[i].rotation);
             }
             for (int i = 0; i < 2; ++i)

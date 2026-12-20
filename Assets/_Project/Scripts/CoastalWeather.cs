@@ -17,6 +17,7 @@ namespace BORis
         Color originalAmbient;
         UnityEngine.UI.Text clock;
         WorkshopSession session;
+        CoastalGeometry geometry;
         InteractionController player;
         ParticleSystem rain;
         bool previewFront;
@@ -60,6 +61,7 @@ namespace BORis
             player=FindAnyObjectByType<InteractionController>(FindObjectsInactive.Include);
             daylight=session.Opening.transform.Find("Diffuse daylight from glazing").GetComponent<Light>();
             rain=GetComponentInChildren<ParticleSystem>();
+            geometry = new CoastalGeometry(transform,session.Opening);
             Apply();
         }
 
@@ -143,6 +145,8 @@ namespace BORis
             var emission=rain.emission;
             emission.rateOverTime=1150*Mathf.InverseLerp(.4f,1,Storm);
         }
+
+        void OnDestroy() => geometry?.Dispose();
 
         void OnDisable()
         {

@@ -7606,7 +7606,7 @@ MonoBehaviour:
   colorVariation: 0.25
   edgeNoise: 0.16
   maskResolution: 256
-  patternMode: 0
+  patternMode: 5
   dirtPatterns: []
   fixedPatternIndex: 0
   patternChannel: 0
@@ -12949,7 +12949,7 @@ MonoBehaviour:
   colorVariation: 0.25
   edgeNoise: 0.16
   maskResolution: 256
-  patternMode: 0
+  patternMode: 5
   dirtPatterns: []
   fixedPatternIndex: 0
   patternChannel: 0
@@ -13358,7 +13358,7 @@ MonoBehaviour:
   colorVariation: 0.25
   edgeNoise: 0.16
   maskResolution: 256
-  patternMode: 0
+  patternMode: 5
   dirtPatterns: []
   fixedPatternIndex: 0
   patternChannel: 0

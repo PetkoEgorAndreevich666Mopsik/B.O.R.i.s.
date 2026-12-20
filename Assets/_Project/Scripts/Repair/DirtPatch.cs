@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 namespace BORis
 {
     public enum DirtProjection { XY, XZ, ZY }
-    public enum DirtPatternMode { Procedural, FixedTexture, RandomTexture, Warehouse }
+    public enum DirtPatternMode { Procedural, FixedTexture, RandomTexture, Warehouse, Boris, Service }
     public enum DirtPatternChannel { Auto, Alpha, Luminance }
 
     public sealed class DirtPatch : MonoBehaviour
@@ -103,7 +103,8 @@ namespace BORis
         {
             surfaceDirection = surfaceDirection.sqrMagnitude > .0001f ? surfaceDirection.normalized : Vector3.back;
             localBounds = GetProjectionBounds();
-            if (patternMode == DirtPatternMode.Warehouse) ConfigureWarehouseDust();
+            if (patternMode is DirtPatternMode.Warehouse or DirtPatternMode.Boris or DirtPatternMode.Service)
+                ConfigureWarehouseDust();
             BuildMask();
             BuildOverlayMaterial();
             BuildSurfaceOverlays();
@@ -160,7 +161,7 @@ namespace BORis
         void PaintWarehouseDust()
         {
             ActivePattern = null;
-            WarehouseDust.Paint(deposit, runtimeResolution, pixels);
+            WarehouseDust.Paint(deposit, runtimeResolution, pixels, patternMode);
             // Weight the goal by visible opacity. A faint halo should never
             // cost as much progress as sand packed into a seam.
             initialDirty = 0;

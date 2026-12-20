@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace BORis
@@ -16,7 +17,17 @@ namespace BORis
         internal readonly float[] volume = { 1, 1, 1, 1, 1 };
         internal int mode, quality = 2, fps = 3, brightness = 50, sensitivity = 50, scale = 100;
         internal bool sync, toggle, subtitles = true, hints = true;
+        internal int shadows = 3, antiAliasing = 2;
+        internal bool postProcessing = true;
         internal Vector2Int size;
+
+        internal void SelectPreset(int preset)
+        {
+            quality = preset;
+            shadows = preset + 1;
+            antiAliasing = preset;
+            postProcessing = preset > 0;
+        }
 
         internal static List<Vector2Int> Sizes()
         {
@@ -44,7 +55,10 @@ namespace BORis
                 Screen.fullScreenMode == FullScreenMode.ExclusiveFullScreen ? 1 : 0;
             value.size = Sizes().Contains(requested) ? requested : new Vector2Int(Screen.width, Screen.height);
             value.mode = Mathf.Clamp(PlayerPrefs.GetInt(Display + "Mode", currentMode), 0, 2);
-            value.quality = Mathf.Clamp(PlayerPrefs.GetInt(Display + "Quality", 2), 0, 2);
+            value.SelectPreset(Mathf.Clamp(PlayerPrefs.GetInt(Display + "Quality", 2), 0, 2));
+            value.shadows = Mathf.Clamp(PlayerPrefs.GetInt(Display + "Shadows", value.shadows), 0, 3);
+            value.antiAliasing = Mathf.Clamp(PlayerPrefs.GetInt(Display + "AA", value.antiAliasing), 0, 2);
+            value.postProcessing = PlayerPrefs.GetInt(Display + "Post", value.postProcessing ? 1 : 0) == 1;
             value.fps = Mathf.Clamp(PlayerPrefs.GetInt(Display + "Cap", 3), 0, 3);
             value.sync = PlayerPrefs.GetInt(Display + "Sync") == 1;
             value.brightness = Mathf.Clamp(PlayerPrefs.GetInt(Display + "Brightness", 50), 0, 100);
@@ -64,6 +78,9 @@ namespace BORis
             PlayerPrefs.SetInt(Display + "Height", size.y);
             PlayerPrefs.SetInt(Display + "Mode", mode);
             PlayerPrefs.SetInt(Display + "Quality", quality);
+            PlayerPrefs.SetInt(Display + "Shadows", shadows);
+            PlayerPrefs.SetInt(Display + "AA", antiAliasing);
+            PlayerPrefs.SetInt(Display + "Post", postProcessing ? 1 : 0);
             PlayerPrefs.SetInt(Display + "Cap", fps);
             PlayerPrefs.SetInt(Display + "Sync", sync ? 1 : 0);
             PlayerPrefs.SetInt(Display + "Brightness", brightness);
@@ -75,6 +92,7 @@ namespace BORis
             GameplaySettings.Subtitles = subtitles;
             RepairHUD.ShowControlHints = hints;
             Apply();
+            PlayerPrefs.Save();
         }
 
         internal void Preview()
@@ -85,6 +103,20 @@ namespace BORis
 
         static UniversalRenderPipelineAsset original, runtime;
         static Image filter;
+        static bool effects;
+        static int samples;
+
+        static void ConfigureCameras(Scene scene, LoadSceneMode mode)
+        {
+            foreach (var camera in Object.FindObjectsByType<Camera>(FindObjectsInactive.Include))
+            {
+                if (camera.cameraType != CameraType.Game || camera.targetTexture || !camera.CompareTag("MainCamera")) continue;
+                var data = camera.GetUniversalAdditionalCameraData();
+                data.renderPostProcessing = effects;
+                data.antialiasing = AntialiasingMode.None;
+                camera.allowMSAA = samples > 1;
+            }
+        }
 
         internal void Apply()
         {
@@ -94,9 +126,14 @@ namespace BORis
                     1 => FullScreenMode.ExclusiveFullScreen, 2 => FullScreenMode.Windowed, _ => FullScreenMode.FullScreenWindow });
             QualitySettings.vSyncCount = sync ? 1 : 0;
             Application.targetFrameRate = sync ? -1 : FrameRates[fps];
+            effects = postProcessing;
+            samples = 1 << antiAliasing;
+            SceneManager.sceneLoaded -= ConfigureCameras;
+            SceneManager.sceneLoaded += ConfigureCameras;
+            ConfigureCameras(default, LoadSceneMode.Single);
             if (original == null) original = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
             if (original == null) return;
-            if (quality == 2)
+            if (quality == 2 && shadows == 3 && samples == original.msaaSampleCount)
             {
                 if (runtime != null) RestorePipeline();
                 return;
@@ -108,8 +145,13 @@ namespace BORis
                 QualitySettings.renderPipeline = runtime;
                 Application.quitting += RestorePipeline;
             }
-            runtime.renderScale = original.renderScale * (quality == 1 ? .85f : .7f);
-            runtime.shadowDistance = original.shadowDistance * (quality == 1 ? .7f : .4f);
+            runtime.renderScale = original.renderScale * (quality == 2 ? 1f : quality == 1 ? .85f : .7f);
+            runtime.msaaSampleCount = samples;
+            runtime.shadowDistance = original.shadowDistance * (shadows switch { 0 => 0, 1 => .3f, 2 => .6f, _ => 1f });
+            runtime.shadowCascadeCount = Mathf.Min(original.shadowCascadeCount, shadows == 3 ? 4 : shadows == 2 ? 2 : 1);
+            int resolution = shadows == 3 ? 2048 : shadows == 2 ? 1024 : 512;
+            runtime.mainLightShadowmapResolution = Mathf.Min(original.mainLightShadowmapResolution, resolution);
+            runtime.additionalLightsShadowmapResolution = Mathf.Min(original.additionalLightsShadowmapResolution, resolution);
         }
 
         static void RestorePipeline()

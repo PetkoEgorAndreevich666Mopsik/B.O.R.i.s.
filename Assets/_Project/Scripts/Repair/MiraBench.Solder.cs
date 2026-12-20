@@ -13,20 +13,7 @@ namespace BORis
 
         void PrepareFlux()
         {
-            var tool = GetComponentInChildren<SolderingTool>(true);
-            var source = tool ? tool.GetComponentInChildren<ParticleSystem>(true) : null;
-            if (!source) return;
-            flux = Instantiate(source,station.Root);
-            flux.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
-            var main = flux.main;
-            main.playOnAwake = false;
-            main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(.18f,.36f);
-            main.startSize = new ParticleSystem.MinMaxCurve(.0025f,.005f);
-            main.startSpeed = .036f;
-            var shape = flux.shape;
-            shape.radius = .00075f;
-            flux.transform.localRotation = Quaternion.Euler(-51,-28,0);
+            flux = SolderingTool.PrepareSmoke(null,station.Root,.008f);
         }
 
         void ReleaseTool()
@@ -125,8 +112,8 @@ namespace BORis
             if (flux)
             {
                 flux.transform.position = station.Iron.position + Pcb.up*.001f;
-                if (volume > 0 && heat > .6f && !flux.isEmitting) flux.Play();
-                else if (volume == 0 && flux.isEmitting) flux.Stop();
+                if (contact && heat > .6f && !flux.isEmitting) flux.Play();
+                else if (!contact && flux.isEmitting) flux.Stop();
             }
         }
 

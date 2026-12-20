@@ -129,6 +129,7 @@ public static class MiraRepairPlay
         camera.nearClipPlane = .025f;
         camera.useOcclusionCulling = false;
         bench.gameObject.AddComponent<MiraBench>().Bind(rig, camera, driver.transform,
-            station.TestButton.transform, AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/_Project/Audio/Repair/ScrewTurn.wav"));
+            station.TestButton.transform, AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/_Project/Audio/Repair/ScrewTurn.wav"),
+            AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/ScrewGhost.mat"));
     }
 }

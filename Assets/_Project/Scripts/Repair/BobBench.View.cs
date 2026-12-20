@@ -72,7 +72,7 @@ namespace BORis
             else if (stand && !State.Replacement && Hit(Button.Lid)) Act(Part.DriveLid,GearKind.Empty);
             else if (stand && !Demo && !OpenLid && Hit(Button.Exchange)) SwapModule();
             else if (stand && !OpenLid && Hit(Button.Drive)) Act(Part.Drive,GearKind.Empty);
-            else if (Hit(Button.Test) && (!service || stand && !OpenLid)) Test();
+            else if (Hit(Button.Test) && (!service || stand)) Test();
             else return OverControls;
             return true;
         }
@@ -116,6 +116,7 @@ namespace BORis
             else if (!service) { task = "Поднимите поднос с обедом"; button = Button.Test; }
             else if (State.Fixed && State.Complete) { task = "Вернитесь к подносу"; button = Button.View; }
             else if (OnPad && !stand) { task = "Перейдите к стенду"; button = Button.Focus; }
+            else if (OnPad && State.Fixed && !State.TestedDrive) { task = "Установите и проверьте привод"; button = Button.Test; }
             else if (OpenLid && State.Fixed) { task = "Закройте редуктор"; button = Button.Lid; }
             else if (OpenLid)
             {
@@ -123,7 +124,7 @@ namespace BORis
                 task = State.Off(target) ? "Установите целую шестерню" : "Снимите изношенную шестерню";
             }
             else if (OnPad && State.Fixed) { task = "Верните привод в корпус"; button = Button.Drive; }
-            else if (OnPad && !State.TestedDrive) { task = "Проверьте привод на стенде"; button = Button.Test; }
+            else if (OnPad && !State.TestedDrive) { task = "Установите и проверьте привод"; button = Button.Test; }
             else if (OnPad) { task = "Откройте редуктор или смените ПР-2"; button = Button.Lid; }
             else
             {
@@ -192,9 +193,9 @@ namespace BORis
                             ? hints ? "X    Вернуть родной" : "Вернуть родной"
                             : hints ? "X    Сменить ПР-2" : "Сменить ПР-2");
                         Control(Button.Drive,"Вернуть в корпус");
-                        Control(Button.Test,hints ? "Пробел    Пуск" : "Пуск",true);
                     }
-                    else if (hints) Text(new Rect(W-290,H-53,270,40),"A / D    Вращать вручную",Brass,16,true);
+                    else if (hints) Text(new Rect(377,H-53,215,40),"A / D    Вращать вручную",Brass,16,true);
+                    Control(Button.Test,hints ? "Пробел   В корпус и пуск" : "В корпус и пуск",true);
                 }
             }
             else if (hints)

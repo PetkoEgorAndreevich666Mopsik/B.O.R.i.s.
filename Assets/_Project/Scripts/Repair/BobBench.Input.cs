@@ -125,6 +125,8 @@ namespace BORis
                     _ => 23
                 };
                 Consider(p,ScreenPoint(p),Mathf.Max(19,r/zoom));
+                if (State.Off(p) && (Bolt(p) || p == Part.Plug && !OnPad) && State.Blocked(p) == null)
+                    Consider(p,Project(rig.Seat(p)),Mathf.Max(14,19/zoom));
             }
             if (!stand && State.Off(Part.Skirt) && !State.Off(Part.Belt))
             {

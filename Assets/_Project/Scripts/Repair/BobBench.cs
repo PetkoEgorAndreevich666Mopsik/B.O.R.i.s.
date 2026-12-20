@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Part = BORis.BobBenchState.Part;
@@ -81,6 +82,26 @@ namespace BORis
         Load load = Load.Cup;
         bool service, stand;
         float lift, turn, fade, reset, screw;
+        readonly Dictionary<Part,float> pausedBolts = new();
+        readonly Dictionary<Part,MeshFilter> ghostBolts = new();
+        Material ghostMaterial;
+        MaterialPropertyBlock ghostTint;
+
+        void LateUpdate()
+        {
+            if (!ghostMaterial || rig == null || !service || stand) return;
+            foreach (var pair in ghostBolts)
+            {
+                var part = pair.Key;
+                if (!State.Off(part) || pausedBolts.ContainsKey(part) || State.Blocked(part) != null
+                    || movingPart == part || movingPart == Part.Drive || movingPart == Part.Vest || movingPart == Part.Skirt) continue;
+                if (!pair.Value) continue;
+                var seat = new Pose(rig.Seat(part), pair.Value.transform.parent.rotation);
+                ScrewFastener.DrawGhost(pair.Value, seat, ghostMaterial, ghostTint, view, hover == part);
+            }
+        }
+
+        Part movingPart;
         string note;
         float noteUntil;
         public BobBenchState State => cases[index];
@@ -92,13 +113,20 @@ namespace BORis
         static float Ease(float t) => Mathf.SmoothStep(0,1,t);
 
         public void Bind(BobServiceRig model, Camera camera, Transform screwdriver, BobBenchState[] repairs,
-                         Action<BobBenchState> checkpoint)
+                         Action<BobBenchState> checkpoint, Material previewGhost = null)
         {
             view = camera;
             driver = screwdriver;
             toolHome = new Pose(driver.position,driver.rotation);
             rig = model;
             rig.Prepare(transform);
+            ghostMaterial = customer ? customer.GetComponent<RobotRepair>().Cover.Screws[0].GhostMaterial : previewGhost;
+            if (ghostMaterial)
+            {
+                ghostTint = new MaterialPropertyBlock();
+                foreach (var part in Parts)
+                    if (Bolt(part)) ghostBolts.Add(part,rig.Node(part.ToString()).GetComponent<MeshFilter>());
+            }
             sound = new BobBenchAudio(transform);
             cases = repairs;
             save = checkpoint;
@@ -107,6 +135,7 @@ namespace BORis
 
         void StartCase()
         {
+            pausedBolts.Clear();
             service = !State.Complete;
             stand = OnPad;
             lift = turn = 0;
@@ -120,8 +149,9 @@ namespace BORis
 
         void Pose(Part part = Part.None, float t = 0, GearKind gear = GearKind.Empty)
         {
+            movingPart = part;
             if (session) rig.Stock(service && session.SpareDriveOnBench,State.Replacement);
-            rig.Pose(State,service,load,lift,part,t,gear,turn);
+            rig.Pose(State,service,load,lift,part,t,gear,turn,pausedBolts);
         }
 
         void Say(string message, float duration = 3)
@@ -206,8 +236,8 @@ namespace BORis
         void Test()
         {
             if (!service) Run(Raise());
-            else if (stand && OpenLid) Say("Для пуска закройте редуктор. Открытую передачу можно повернуть вручную.");
-            else if (stand) Run(Spin());
+            else if (stand && State.Off(Part.Gear)) Say("Перед пуском установите шестерню на ось.");
+            else if (stand) Run(InstallAndTest());
             else SwapView();
         }
 
@@ -240,8 +270,10 @@ namespace BORis
                 load == Load.Cup ? "Чашка поднялась ровно." : "Пустой поднос поднялся ровно.", 5);
         }
 
-        IEnumerator Spin()
+        IEnumerator InstallAndTest()
         {
+            if (OpenLid) yield return Transfer(Part.DriveLid,GearKind.Empty);
+            yield return Transfer(Part.Drive,GearKind.Empty);
             bool bad = State.Installed == GearKind.Worn;
             bool click = false;
             float start = turn;
@@ -259,7 +291,7 @@ namespace BORis
             }
             sound.Motor(0);
             turn = Mathf.Repeat(start-(bad ? arc : 576),360);
-            State.Spin();
+            State.TestInstalledDrive();
             Commit();
             Say(bad ? "Вал заедает даже без ремня." : "Вал крутится ровно, без рывков.");
         }
@@ -278,6 +310,13 @@ namespace BORis
             Run(Transfer(p,wheel));
         }
 
+        static float BoltTravel(bool installing, float t)
+        {
+            if (installing)
+                return t < .24f ? Mathf.Lerp(1,.34f,t/.24f) : .34f*(1-Mathf.InverseLerp(.24f,1,t));
+            return t < .68f ? .34f*t/.68f : Mathf.Lerp(.34f,1,Mathf.InverseLerp(.68f,1,t));
+        }
+
         IEnumerator Transfer(Part p, GearKind gear)
         {
             bool loose = State.Off(p), bolt = Bolt(p);
@@ -286,20 +325,28 @@ namespace BORis
             float duration = bolt ? .87f : p is Part.Tension or Part.Plug ? .41f : p == Part.Drive ? .85f : .61f;
             if (p == Part.Drive && loose && stand) yield return Focus(false);
             turn = 0;
-            for (float t=0;t<1;t+=Dt/duration)
+            float start = 0;
+            if (bolt && pausedBolts.TryGetValue(p, out float travel))
+                start = loose ? Mathf.Lerp(1,.24f,travel/.34f) : .68f*travel/.34f;
+            for (float t=start;t<1;t+=Dt/duration)
             {
                 float u = loose ? 1-t : t;
                 if (bolt)
                 {
-                    if (Time.timeScale != 0 && requiresHold && Mouse.current?.leftButton.isPressed != true && t < (loose ? .98f : .68f))
+                    bool working = loose || t < .68f;
+                    var mouse = Mouse.current;
+                    if (Time.timeScale != 0 && working && (mouse == null || mouse.rightButton.wasPressedThisFrame
+                        || requiresHold && !mouse.leftButton.isPressed
+                        || !requiresHold && t > start && mouse.leftButton.wasPressedThisFrame))
                     {
+                        if (!loose || t >= .24f) pausedBolts[p] = BoltTravel(loose,t);
                         ResetTool();
                         Pose();
-                        Say(RepairHUD.ShowControlHints ? "Удерживайте ЛКМ до конца вращения" : "Вращение прервано");
+                        Say("Вращение приостановлено");
                         yield break;
                     }
                     screw = Mathf.Clamp01(t/(loose ? 1 : .68f));
-                    u = u < .68f ? u*.5f : .34f + (u-.68f)*(.66f/.32f);
+                    u = BoltTravel(loose,t);
                 }
                 Pose(p,u,gear);
                 if (bolt && u < .34f)
@@ -311,13 +358,22 @@ namespace BORis
                 else if (bolt) ResetTool(false);
                 yield return null;
             }
-            if (bolt) ResetTool();
+            if (bolt)
+            {
+                pausedBolts.Remove(p);
+                ResetTool();
+            }
             if (p == Part.Gear)
             {
                 State.SwapGear(loose ? gear : GearKind.Empty);
                 if (!loose) turn = 0;
             }
             else State.Toggle(p);
+            if (!loose && p is Part.Vest or Part.Skirt or Part.Drive)
+            {
+                foreach (var fastener in Parts)
+                    if (Bolt(fastener) && State.Blocked(fastener) != null) pausedBolts.Remove(fastener);
+            }
             Commit();
             sound.Play(p switch {
                 Part.Gear => Cue.Gear, Part.Drive => Cue.Module, Part.Belt => Cue.Belt, Part.Plug => Cue.Plug,

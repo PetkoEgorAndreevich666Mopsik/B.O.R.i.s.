@@ -12,6 +12,8 @@ namespace BORis
         [SerializeField] GameObject panel, menu;
         static readonly string[] Modes = { "Без рамки", "Полноэкранный", "Оконный" };
         static readonly string[] Quality = { "Низкое", "Среднее", "Высокое" };
+        static readonly string[] Shadows = { "Выкл.", "Низкие", "Средние", "Высокие" };
+        static readonly string[] Smoothing = { "Выкл.", "MSAA 2×", "MSAA 4×" };
         static readonly string[] Caps = { "30", "60", "120", "Без ограничения" };
         static readonly string[] Channels = { "Общая громкость", "Музыка", "Звуковые эффекты", "Окружение", "Голоса" };
         readonly List<Selectable> rows = new();
@@ -23,6 +25,7 @@ namespace BORis
         WorkshopSettings draft;
         int tab;
         Text help;
+        readonly List<Action> graphicsLabels = new();
 
         public static bool ToggleHoldEnabled => PlayerPrefs.GetInt(WorkshopSettings.Hold) == 1;
         internal bool IsOpen => page != null;
@@ -58,6 +61,7 @@ namespace BORis
             Destroy(page.parent.gameObject);
             page = null;
             rows.Clear();
+            graphicsLabels.Clear();
         }
 
         void Build(int index)
@@ -132,7 +136,18 @@ namespace BORis
             Choice("ScreenMode", "Режим экрана", () => Modes[draft.mode], n => draft.mode = Cycle(draft.mode, n, 3));
             Choice("Resolution", "Разрешение", () => $"{draft.size.x} × {draft.size.y}",
                 n => draft.size = sizes[Cycle(sizes.IndexOf(draft.size), n, sizes.Count)]);
-            Choice("Quality", "Качество графики", () => Quality[draft.quality], n => draft.quality = Cycle(draft.quality, n, 3));
+            Choice("Quality", "Качество графики", () => Quality[draft.quality], n =>
+            {
+                draft.SelectPreset(Cycle(draft.quality,n,3));
+                foreach (var refresh in graphicsLabels) refresh();
+                Info();
+            });
+            Box(page, "GraphicsPaper", 977, 273, 537, 307, new Color(.036f,.09f,.09f,.92f));
+            Label(page,"GraphicsHeading","Детализация",1000,286,485,53,28,Cream,true);
+            Choice("Shadows", "Тени", () => Shadows[draft.shadows], n => draft.shadows = Cycle(draft.shadows,n,4));
+            Choice("AntiAliasing", "Сглаживание", () => Smoothing[draft.antiAliasing],
+                n => draft.antiAliasing = Cycle(draft.antiAliasing,n,3));
+            Switch("PostProcessing", "Постобработка", () => draft.postProcessing, value => draft.postProcessing = value);
             Choice("FrameRate", "Ограничение FPS", () => Caps[draft.fps], n => draft.fps = Cycle(draft.fps, n, 4));
             Switch("VSync", "Вертикальная синхронизация", () => draft.sync, value => { draft.sync = value; Info(); });
             Bar("Brightness", "Яркость", draft.brightness, n => { draft.brightness = n; draft.Preview(); });
@@ -174,7 +189,16 @@ namespace BORis
 
         Image Row(string name, string title)
         {
-            float y = 294 + 65 * rows.Count;
+            bool detail = name is "Shadows" or "AntiAliasing" or "PostProcessing";
+            float y = detail ? 347 + 65 * (rows.Count - 3) : 294 + 65 * (rows.Count - graphicsLabels.Count);
+            if (detail)
+            {
+                var option = Box(page,name,996,y,499,64,Color.white);
+                option.raycastTarget = true;
+                Box(option.transform,"Line",5,62,489,2,new Color(.68f,.78f,.72f,.14f));
+                Label(option.transform,"Title",title,9,0,211,64,22,Cream);
+                return option;
+            }
             var row = Box(page, name, 96, y, 812, 64, Color.white);
             row.raycastTarget = true;
             Box(row.transform, "Line", 19, 62, 792, 2, new Color(.68f, .78f, .72f, .14f));
@@ -189,22 +213,24 @@ namespace BORis
         {
             var image = Row(name, title);
             var root = image.transform;
+            bool detail = image.rectTransform.rect.width < 600;
+            int offset = detail ? 313 : 0;
             var button = image.gameObject.AddComponent<SettingsChoice>();
             button.targetGraphic = image;
             button.colors = RowColors();
             button.gameObject.AddComponent<MenuFocus>();
             rows.Add(button);
-            var value = Label(root, "Value", "", state == null ? 520 : 650, 0, state == null ? 228 : 72,
+            var value = Label(root, "Value", "", state == null ? 520-offset : 650-offset, 0, state == null ? 228 : 72,
                 64, 22, Cream, true, TextAnchor.MiddleCenter);
             Image track = null, knob = null;
             if (state == null)
             {
-                Label(root, "Previous", "‹", 470, -3, 40, 64, 38, Muted);
-                Label(root, "Next", "›", 779, -3, 32, 64, 38, Muted);
+                Label(root, "Previous", "‹", detail ? 209 : 470, -3, 40, 64, 38, Muted);
+                Label(root, "Next", "›", 779-offset, -3, 32, 64, 38, Muted);
             }
             else
             {
-                track = Box(root, "Track", 740, 19, 56, 26, Gold);
+                track = Box(root, "Track", 740-offset, 19, 56, 26, Gold);
                 knob = Box(root, "Knob", 743, 22, 22, 20, Ink);
             }
             void Show()
@@ -212,10 +238,11 @@ namespace BORis
                 value.text = read();
                 if (state == null) return;
                 track.color = state() ? Gold : Muted;
-                Place(knob, state() ? 771 : 743, 22, 22, 20);
+                Place(knob, (state() ? 771 : 743)-offset, 22, 22, 20);
             }
             button.Step = n => { change(n); Show(); WorkshopAudio.Play(WorkshopSound.UiClick, .16f); };
             button.onClick.AddListener(() => button.Step(1));
+            if (detail) graphicsLabels.Add(Show);
             Show();
         }
 
@@ -236,9 +263,11 @@ namespace BORis
             fill.rectTransform.anchoredPosition = knob.rectTransform.anchoredPosition = Vector2.zero;
             slider.fillRect = fill.rectTransform;
             slider.handleRect = knob.rectTransform;
+            fill.rectTransform.sizeDelta = Vector2.zero;
+            knob.rectTransform.sizeDelta = new Vector2(11,13);
             slider.maxValue = 100;
             slider.wholeNumbers = true;
-            slider.SetValueWithoutNotify(value);
+            slider.value = value;
             string Format(int v) => name == "Sensitivity" ? v.ToString() : v + "%";
             var number = Label(row.transform, "Value", Format(value), 720, 0, 82, 64, 22, Cream, true, TextAnchor.MiddleRight);
             slider.onValueChanged.AddListener(n => { change((int)n); number.text = Format((int)n); });

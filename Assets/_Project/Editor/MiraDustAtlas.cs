@@ -10,25 +10,38 @@ namespace BORis
     // masks once keeps the procedural noise out of the customer's arrival.
     public static class MiraDustAtlas
     {
-        const string Path = "Assets/_Project/Resources/MiraDust.png";
-
         public static void Rebuild()
         {
+            Bake("MiraDust", (int)Surface.None);
+            RebuildWorkshopDust();
+        }
+
+        [MenuItem("BORis/Rebuild workshop dust")]
+        public static void RebuildWorkshopDust()
+        {
+            Bake("BorisDust", 3);
+            Bake("ServiceDust", 3);
+        }
+
+        static void Bake(string atlasName, int count)
+        {
+            string path = $"Assets/_Project/Resources/{atlasName}.png";
             const int size = WarehouseDust.Size;
-            var atlas = new Texture2D(size, size * (int)Surface.None, TextureFormat.RGBA32, false);
+            var atlas = new Texture2D(size, size * count, TextureFormat.RGBA32, false);
             try
             {
                 var pixels = new Color32[size * size];
-                for (int i = 0; i < (int)Surface.None; i++)
+                for (int i = 0; i < count; i++)
                 {
-                    Paint((Surface)i, size, pixels);
+                    if (atlasName == "MiraDust") Paint((Surface)i, size, pixels);
+                    else PaintWorkshop((Surface)i, size, pixels, atlasName == "BorisDust");
                     atlas.SetPixels32(0, i * size, size, size, pixels);
                 }
-                File.WriteAllBytes(Path, atlas.EncodeToPNG());
+                File.WriteAllBytes(path, atlas.EncodeToPNG());
             }
             finally { Object.DestroyImmediate(atlas); }
-            AssetDatabase.ImportAsset(Path);
-            var importer = (TextureImporter)AssetImporter.GetAtPath(Path);
+            AssetDatabase.ImportAsset(path);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
             importer.textureCompression = TextureImporterCompression.Uncompressed;
             importer.npotScale = TextureImporterNPOTScale.None;
             importer.isReadable = true;
@@ -48,6 +61,61 @@ namespace BORis
         static float Layers(float x, float y) =>
             .39f * PerlinNoise(x, y) + .27f * PerlinNoise(x * 2.63f, y * 2.63f)
             + .21f * PerlinNoise(x * 7.14f, y * 7.14f) + .13f * PerlinNoise(x * 18.7f, y * 18.7f);
+
+        static void PaintWorkshop(Surface surface, int size, Color32[] pixels, bool boris)
+        {
+            int seed = (boris ? 47 : 93) + 7 * (int)surface;
+            var random = new System.Random(seed);
+            bool frame = surface == Surface.Frame;
+            bool inside = surface == Surface.Filter; // Flat inner cover on this chassis.
+            Color dark = boris ? new Color(.26f,.19f,.13f) : new Color(.19f,.18f,.17f);
+            Color light = boris ? new Color(.77f,.60f,.39f) : new Color(.61f,.54f,.43f);
+            for (int j = 0; j < size; j++)
+            for (int i = 0; i < size; i++)
+            {
+                float u = (i + .5f) / size, v = (j + .5f) / size;
+                float sx = u * (frame ? 1.4f : inside ? 4 : 3.2f);
+                float sy = v * (frame ? 4.23f : inside ? 2.5f : 2);
+                float cloud = Layers(seed + sx, 12 + sy) - .5f;
+                float grit = Layers(11 + sx * 4, seed + sy * 4) - .5f;
+                float grain = (float)random.NextDouble();
+                float x = u + cloud * .16f, y = v + grit * .13f;
+                float deposit;
+                if (frame)
+                {
+                    // Long vertical runoff follows the narrow, rounded side rail.
+                    float seam = boris ? .63f : .38f;
+                    float tracks = PerlinNoise(seed + u * 18, v * 2);
+                    deposit = Spot(x,y,seam,.49f,.19f,.43f) * (.36f + tracks)
+                        + .59f * Spot(x,y,.49f,boris ? .25f : .72f,.28f,.14f);
+                }
+                else if (inside)
+                {
+                    // Deposits along the lower lip and oily spray from the drive.
+                    float cx = boris ? .35f : .68f;
+                    float radius = Sqrt(Pow((x-cx)*1.6f,2) + Pow(y-.47f,2));
+                    deposit = .81f * Spot(x,y,.51f,.21f,.39f,.12f)
+                        + .54f * Spot(x,y,cx,.5f,.22f,.28f)
+                        + .35f * Fade(Abs(radius-.24f),.085f,.01f);
+                }
+                else
+                {
+                    float streak = PerlinNoise(seed + u * 6, (v + .26f*u)*72);
+                    deposit = boris
+                        ? .92f * Spot(x,y,.33f,.58f,.24f,.27f) + .73f * Spot(x,y,.68f,.36f,.26f,.18f)
+                            + .34f * Spot(x,y,.58f,.72f,.25f,.1f) * streak
+                        : .78f * Spot(x,y,.62f,.60f,.24f,.29f) + .86f * Spot(x,y,.33f,.29f,.26f,.13f)
+                            + .28f * streak * Spot(x,y,.48f,.44f,.42f,.26f);
+                }
+                float edge = Fade(Min(u,1-u),.02f,.16f) * Fade(Min(v,1-v),.02f,.16f);
+                float density = deposit * (1 + cloud * 1.75f + grit) + grit * .46f;
+                Color tint = Color.Lerp(dark,light,.41f + .86f*grit + .62f*(grain-.5f) - (inside ? .13f : 0));
+                tint.a = edge * Clamp01(density * (.72f + .48f * grain) + (grain > .971f ? .36f : 0))
+                    * Fade(deposit,.035f,.18f);
+                if (tint.a < .075f) tint.a = 0;
+                pixels[i + j * size] = tint;
+            }
+        }
 
         static void Paint(Surface surface, int size, Color32[] pixels)
         {

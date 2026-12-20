@@ -13,7 +13,8 @@ internal sealed class SettingsSnapshot : IDisposable
     internal SettingsSnapshot()
     {
         foreach (string name in new[] { "Display.Width", "Display.Height", "Display.Mode", "Display.Quality",
-            "Display.Cap", "Display.Sync", "Display.Brightness", "Input.ToggleHold", "Input.ControlHints",
+            "Display.Cap", "Display.Sync", "Display.Brightness", "Display.AA", "Display.Post", "Display.Shadows",
+            "Input.ToggleHold", "Input.ControlHints",
             "Input.Sensitivity", "UI.Scale", "UI.Subtitles" })
         {
             var key = "BORis." + name;

@@ -128,8 +128,23 @@ namespace BORis
         {
             if (!IsRemoved || ghostMaterial == null) return;
             ghostProperties ??= new MaterialPropertyBlock();
-            ghostProperties.SetColor("_BaseColor", new Color(.65f, .86f, .96f, hovered ? .85f : .4f));
+            TintGhost(ghostProperties, hovered);
             foreach (MeshRenderer renderer in renderers) renderer.SetPropertyBlock(ghostProperties);
+        }
+
+        static void TintGhost(MaterialPropertyBlock properties, bool highlighted) =>
+            properties.SetColor("_BaseColor", new Color(.65f, .86f, .96f, highlighted ? .85f : .4f));
+
+        internal static void DrawGhost(MeshFilter bolt, Pose seat, Material material,
+            MaterialPropertyBlock properties, Camera view, bool highlighted)
+        {
+            if (!bolt || !bolt.sharedMesh || !material) return;
+            TintGhost(properties, highlighted);
+            var matrix = Matrix4x4.TRS(seat.position, seat.rotation, bolt.transform.lossyScale);
+            var mesh = bolt.sharedMesh;
+            for (int i = 0; i < mesh.subMeshCount; i++)
+                Graphics.DrawMesh(mesh, matrix, material, bolt.gameObject.layer, view, i, properties,
+                    UnityEngine.Rendering.ShadowCastingMode.Off, false);
         }
     }
 }

@@ -19,6 +19,7 @@ public class OutlineFeature : ScriptableRendererFeature
     class RenderSilhouettePass : ScriptableRenderPass
     {
         private readonly Material silhouetteMaterial;
+        readonly Plane[] frustum = new Plane[6];
         private static readonly int SilhouetteTextureID = Shader.PropertyToID("_OutlineRenderTexture");
         private static readonly int OutlineObjectID = Shader.PropertyToID("_OutlineObjectId");
 
@@ -33,6 +34,7 @@ public class OutlineFeature : ScriptableRendererFeature
             public Material material;
             public OutlineTarget[] targets;
             public int cameraCullingMask;
+            public Plane[] planes;
         }
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -45,6 +47,7 @@ public class OutlineFeature : ScriptableRendererFeature
             TextureDesc texDesc = new TextureDesc(cameraData.cameraTargetDescriptor.width, cameraData.cameraTargetDescriptor.height)
             {
                 colorFormat = GraphicsFormat.R8G8B8A8_UNorm,
+                msaaSamples = renderGraph.GetTextureDesc(resourceData.activeDepthTexture).msaaSamples,
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp,
                 clearBuffer = true,
@@ -58,6 +61,8 @@ public class OutlineFeature : ScriptableRendererFeature
                 passData.material = silhouetteMaterial;
                 passData.targets = OutlineTarget.ActiveTargets;
                 passData.cameraCullingMask = cameraData.camera.cullingMask;
+                GeometryUtility.CalculateFrustumPlanes(cameraData.camera, frustum);
+                passData.planes = frustum;
 
                 builder.SetRenderAttachment(silhouetteTexture, 0, AccessFlags.Write);
                 builder.SetRenderAttachmentDepth(resourceData.activeDepthTexture, AccessFlags.Read);
@@ -80,7 +85,9 @@ public class OutlineFeature : ScriptableRendererFeature
                         for (int rendererIndex = 0; rendererIndex < renderers.Length; rendererIndex++)
                         {
                             Renderer targetRenderer = renderers[rendererIndex];
-                            if (!target.Owns(targetRenderer) || !CanRender(targetRenderer, data.cameraCullingMask))
+                            if (!CanRender(targetRenderer, data.cameraCullingMask)
+                                || !GeometryUtility.TestPlanesAABB(data.planes, targetRenderer.bounds)
+                                || !target.Owns(targetRenderer))
                                 continue;
 
                             int subMeshCount = GetSubMeshCount(targetRenderer);
@@ -183,6 +190,7 @@ public class OutlineFeature : ScriptableRendererFeature
 
     public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
     {
+        if (OutlineTarget.ActiveTargets.Length == 0) return;
         if (settings.SilhouetteMaterial != null && settings.OutlineMaterial != null)
         {
             renderer.EnqueuePass(silhouettePass);

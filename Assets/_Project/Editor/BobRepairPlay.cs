@@ -108,6 +108,7 @@ public static class BobRepairPlay
         var cases = new[] { BobBenchState.Restore(SessionState.GetString(key+"0",""),false),
                             BobBenchState.Restore(SessionState.GetString(key+"1",""),true) };
         bench.gameObject.AddComponent<BobBench>().Bind(rig, camera, driver.transform, cases,
-            state => SessionState.SetString(key + (state.Slip ? "1" : "0"), state.Save()));
+            state => SessionState.SetString(key + (state.Slip ? "1" : "0"), state.Save()),
+            AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/ScrewGhost.mat"));
     }
 }

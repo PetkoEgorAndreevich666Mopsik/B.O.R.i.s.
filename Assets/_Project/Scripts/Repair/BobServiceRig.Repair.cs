@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using Part = BORis.BobBenchState.Part;
 using GearKind = BORis.BobBenchState.GearKind;
@@ -9,6 +10,7 @@ namespace BORis
     {
         BobBenchState state;
         Part moving;
+        IReadOnlyDictionary<Part,float> pausedBolts;
         float progress;
         Mesh replacement, cleanHousing, originalHousing;
         MeshFilter housing;
@@ -71,12 +73,15 @@ namespace BORis
         {
             if (state == null) return demo;
             if (moving == part) return progress;
+            if (pausedBolts != null && pausedBolts.TryGetValue(part, out float travel)) return travel;
             return state.Off(part) ? 1 : 0;
         }
 
         public void Pose(BobBenchState current, bool service, Load load, float lift, Part part,
-                         float fractionOff, GearKind movingGear, float angle)
+                         float fractionOff, GearKind movingGear, float angle,
+                         IReadOnlyDictionary<Part,float> paused = null)
         {
+            pausedBolts = paused;
             state = current;
             moving = part;
             progress = fractionOff;

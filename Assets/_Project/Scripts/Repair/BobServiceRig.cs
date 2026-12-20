@@ -35,6 +35,11 @@ namespace BORis
         Vector3 origin;
 
         public Transform Node(string name) => nodes[name];
+        public Vector3 Seat(Part part)
+        {
+            string key = part.ToString();
+            return nodes[key].parent.TransformPoint(rest[key]);
+        }
 
         internal void HideSupports()
         {

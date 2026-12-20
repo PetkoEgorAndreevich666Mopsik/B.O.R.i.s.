@@ -138,6 +138,13 @@ namespace BORis
             return null;
         }
 
+        internal void TestInstalledDrive()
+        {
+            if (Off(Part.Drive) || Off(Part.DriveLid) || Installed == GearKind.Empty) return;
+            if (Replacement) replacementTested = true;
+            else originalTested = true;
+        }
+
         public bool Fails(Load load) => load == Load.Meal && !Fixed;
 
         public string Test(Load load)

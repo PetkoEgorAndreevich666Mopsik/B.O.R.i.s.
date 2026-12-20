@@ -137,7 +137,8 @@ Shader "BORis/Coastal sunset"
                 col+=float3(1,.57,.21)*(1-STORM)*(1-NIGHT)*(glow*.42+exp(-20*r)+3*(1-smoothstep(.026,.028,r)));
                 col=lerp(col,scatter+trans*col,smoothstep(.027,.16,h));
                 float star=step(.9986,hash(floor(d.xz/(h+.15)*540)))*smoothstep(.18,.5,h);
-                return weather(col)+star*NIGHT*trans*(1-STORM)*.48;
+                float3 skyColor = weather(col)+star*NIGHT*trans*(1-STORM)*.48;
+                return lerp(seaHorizon(d),skyColor,smoothstep(0,.075+.035*STORM,h));
             }
             float3 water(float3 p,float3 d,float distanceToEye)
             {
@@ -173,7 +174,7 @@ Shader "BORis/Coastal sunset"
                 float foam=max(spray*(1-smoothstep(.2,2.4+STORM*2,edge)),wash*smoothstep(.21,.62,lace));
                 foam=max(foam,STORM*smoothstep(.98,1.21,breaking+lace*.33));
                 col=lerp(col,float3(.84,.84,.82),foam);
-                return lerp(weather(col),seaHorizon(d),max(exp(-abs(d.y)*18),smoothstep(42,185,distanceToEye)));
+                return lerp(weather(col),seaHorizon(d),max(exp(-abs(d.y)*15),smoothstep(35,145-40*STORM,distanceToEye)));
             }
             half4 Frag(Varyings i) : SV_Target
             {
