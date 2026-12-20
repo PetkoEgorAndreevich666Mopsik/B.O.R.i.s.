@@ -133,11 +133,25 @@ public sealed partial class MiraServiceTests
         Object.Destroy(GameObject.Find("Workshop audio/ScrewInTray"));
         Object.Destroy(GameObject.Find("Workshop audio/LidInTray"));
         Capture("01-arrival");
+        var card = hint.canvas.rootCanvas.transform.Find("RepairGuide");
+        string Field(string id) => card.Find(id).GetComponent<Text>().text;
+        input.Press(Keyboard.current.f1Key);
+        yield return null;
+        input.Release(Keyboard.current.f1Key);
+        yield return null;
+        Capture("01-help");
         interaction.ToggleBrush();
         yield return Sweep(zones[0]);
         yield return Sweep(zones[2]);
+        yield return null;
+        Assert.That(Field("Item0"),Does.Contain("2/3"));
+        Capture("plinth");
         yield return Sweep(mira.PlinthDirt);
         yield return Sweep(zones[3]);
+        yield return new WaitForSeconds(.4f);
+        Assert.That(Field("Keys"),Does.Contain("Убрать щётку"));
+        Assert.That(Field("Count"),Is.EqualTo("2/7"));
+        Capture("screws");
         interaction.ToggleBrush();
         Assert.That(mira.StickerKept, Is.True);
         Assert.That(zones[1].Cleanliness, Is.Zero);
@@ -153,6 +167,7 @@ public sealed partial class MiraServiceTests
             Assert.That(screw.IsRemoved, Is.True, $"{screw.name}: {interaction.Feedback}");
         }
         Assert.That(mira.ScrewTray.Count, Is.EqualTo(4));
+        Capture("lid");
         yield return PlayInput.Click(Screen(zones[0].transform.position));
         yield return new WaitForSeconds(.8f);
         Assert.That(cover.IsInstalled, Is.False, interaction.Feedback);
@@ -162,19 +177,30 @@ public sealed partial class MiraServiceTests
         Capture("02-filter");
         interaction.ToggleBrush();
         yield return Sweep(mira.ShelfDirt);
+        Capture("folds");
         Assert.That(Hint(), Is.EqualTo(mira.FilterDirt.transform));
         Assert.That(RepairChecklistView.GoalFor(mira, session.ActiveOrder, false), Does.Contain("фильтре"));
         yield return Sweep(zones[1]);
         interaction.ToggleBrush();
         Assert.That(mira.CheckCleaning(out string reason), Is.True, reason);
         Assert.That(mira.Connector.IsConnected && mira.InstalledDrive != null, Is.True);
+        yield return new WaitForSeconds(.45f);
+        Assert.That(Field("Count"),Is.EqualTo("5/7"));
         Capture("03-clean");
         Assert.That(GameObject.Find("Workshop audio/ScrewInTray"), Is.Not.Null);
         Assert.That(GameObject.Find("Workshop audio/LidInTray"), Is.Not.Null);
         yield return RefitAndInspect(mira, view);
         Assert.That(mira.ScrewTray.Count, Is.Zero);
         Assert.That(session.IsRepairComplete, Is.True);
+        yield return new WaitForSeconds(.55f);
+        Assert.That(Field("Count"),Is.EqualTo("7/7"));
         Capture("05-ready");
+        interaction.ExitWorkbench();
+        yield return new WaitForSeconds(.8f);
+        RobotTransportTestFlow.Deliver(session);
+        Assert.That(session.Window.TrySend(out var sendError), Is.True, sendError);
+        yield return new WaitUntil(() => !session.Window.IsBusy, System.TimeSpan.FromSeconds(12), () => Assert.Fail("Conveyor stalled"));
+        Assert.That(session.Balance, Is.EqualTo(100));
     }
 
     [UnityTest]

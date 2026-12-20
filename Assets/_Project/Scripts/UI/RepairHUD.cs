@@ -180,15 +180,27 @@ namespace BORis
                     ShowBenchGuide(interaction, robot, clean, cleanliness);
                 }
             }
+            bool mira = robot != null && robot.ShelfDirt != null && checklist != null;
             bool guide = showHelp && !speaking && !showDiagnosis && !IsJournalOpen && !interaction.IsViewMoving;
             Transform nextTarget = guide ? NextHintTarget(interaction) : null;
+            if (!mira || working || showDiagnosis || IsJournalOpen || interaction.IsViewMoving || cleanliness != lastClean || previousUnit != robot)
+                idleSince = Time.time;
+            previousUnit = robot;
+            lastClean = cleanliness;
+            DirtPatch glow = null;
+            if (mira && !clean && (guide || ShowControlHints && Time.time-idleSince>7))
+            {
+                var target = nextTarget ?? NextHintTarget(interaction);
+                if (target && target.TryGetComponent<DirtPatch>(out var area) && !area.IsClean) glow = area;
+            }
+            LightDust(glow);
             if (hintHighlight != null)
             {
                 if (interaction.HeldLimb != null) hintHighlight.Show(interaction.HeldLimb.Seam, interaction.View, 8f);
                 else if (introduction && showDiagnosis && diagnosisHelpLevel == 3
                     && adviceContext is RobotRepair.AdviceStage.Power or RobotRepair.AdviceStage.Signal)
                     hintHighlight.Show(robot.SolderJoint.transform, interaction.View, 8f);
-                else if (guide) hintHighlight.Show(nextTarget, interaction.View);
+                else if (guide && !glow && !(mira && (interaction.HeldPart || robot.IsTesting))) hintHighlight.Show(nextTarget, interaction.View);
                 else hintHighlight.Hide();
             }
             if (assemblyState != null)
@@ -352,6 +364,8 @@ namespace BORis
                 if (context != null)
                 {
                     if (showDiagnosis || IsJournalOpen) context.Hide();
+                    else if (mira && !feedback && string.IsNullOrEmpty(interaction.Session?.CheckpointWarning) && !interaction.PointedLamp)
+                        context.Hide();
                     else if (speaking) context.PresentSpeech(robot.VisibleSubtitle);
                     else if (contextText?.StartsWith("Борис · ", System.StringComparison.Ordinal) == true) context.PresentSpeech(contextText);
                     else if (interaction.IsViewMoving) context.Hide();
@@ -377,7 +391,7 @@ namespace BORis
                     }
             if (cameraHints != null)
             {
-                cameraHints.gameObject.SetActive(ShowControlHints && robot != null && !IsJournalOpen && !showDiagnosis && !working && !speaking
+                cameraHints.gameObject.SetActive(!mira && ShowControlHints && robot != null && !IsJournalOpen && !showDiagnosis && !working && !speaking
                     && (Time.time < cameraHintUntil || showHelp));
                 cameraHints.text = interaction.HeldPart != null
                     ? "ПКМ — вращать деталь · Колесо — зум · R — сброс"
@@ -393,7 +407,18 @@ namespace BORis
         static readonly string[] bobTasks = { "Проба с обедом", "Ремонт привода", "Сборка корпуса", "Проверка подноса" };
         static readonly string[] luggage = { "Фотография", "Договор", "Ключ C-07" };
         static readonly string[] dust = { "Очистить корпус", "Снять крышку", "Убрать пыль внутри" };
-        static readonly string[] miraDust = { "Очистить корпус", "Очистить наклейку", "Снять крышку", "Смести песок с полки", "Очистить фильтр" };
+        readonly string[] miraOrder = { "", "Очистить кораблик", "Снять крышку", "Смести песок с полки", "Очистить фильтр", "Закрепить крышку", "Проверить плечо" };
+        DirtPatch litDust;
+        RobotRepair previousUnit;
+        float idleSince, lastClean;
+
+        void LightDust(DirtPatch patch)
+        {
+            if (litDust == patch) return;
+            if (litDust) litDust.GuidePulse(false);
+            litDust = patch;
+            if (patch) patch.GuidePulse(true);
+        }
 
         internal void ShowBobGuide(BobBenchState state, string task, string keys)
         {
@@ -463,11 +488,8 @@ namespace BORis
                 bool inside = outsideClean && shoulderClean;
                 if (hasInside)
                 {
-                    items = unit.ShelfDirt ? miraDust : dust;
+                    items = dust;
                     maskDone = (outsideClean ? 1 : 0) | (!cover.IsInstalled || insideClean ? 2 : 0) | (insideClean ? 4 : 0);
-                    if (unit.ShelfDirt) maskDone = (outsideClean ? 1 : 0) | (shoulderClean ? 2 : 0)
-                        | (!cover.IsInstalled || insideClean ? 4 : 0) | (unit.ShelfDirt.IsClean ? 8 : 0)
-                        | (unit.FilterDirt.IsClean ? 16 : 0);
                 }
                 task = inside && cover.IsInstalled ? cover.IsReleased ? "Снимите крышку" : "Выкрутите винты крышки"
                     : unit.ShelfDirt ? !outsideClean ? unit.NextBodyDust == unit.PlinthDirt
@@ -498,6 +520,56 @@ namespace BORis
             else if (unit.IsIntroduction && drive.WasInitiallyInstalled && unit.LastProbe == ArmProbe.NoPower) task = "Отключите разъём для проверки привода";
             else if (unit.IsIntroduction && unit.LastProbe != ArmProbe.Response) task = "Проба руки · треугольник на пульте";
             else task = serviced ? "Установите крышку" : "Осмотрите привод и контакты";
+            if (unit.ShelfDirt)
+            {
+                int body = (unit.DirtPatches[0].IsClean ? 1 : 0) + (unit.DirtPatches[2].IsClean ? 1 : 0) + (unit.PlinthDirt.IsClean ? 1 : 0);
+                miraOrder[0] = $"Очистить корпус     {body}/3";
+                items = miraOrder;
+                maskDone = (body==3 ? 1 : 0) | (unit.ShoulderDirt.IsClean ? 2 : 0)
+                    | (!cover.IsInstalled || unit.ShelfDirt.IsClean && unit.FilterDirt.IsClean ? 4 : 0)
+                    | (unit.ShelfDirt.IsClean ? 8 : 0) | (unit.FilterDirt.IsClean ? 16 : 0)
+                    | (clean && assembled ? 32 : 0) | (passed ? 64 : 0);
+                title = passed ? "Мира готова" : $"Очистка   {Mathf.RoundToInt(amount*100)}%";
+                int tight = 0;
+                foreach (var screw in cover.Screws) if (screw.IsTight) tight++;
+                progress = amount;
+                bool open = !clean && body==3 && unit.ShoulderDirt.IsClean && cover.IsInstalled;
+                bool brushing = !clean && !open;
+                bool fastening = cover.IsInstalled && (open && !cover.IsReleased || clean && !assembled);
+                bool toggle = SettingsMenu.ToggleHoldEnabled;
+                string key = toggle ? "ЛКМ  Нажать" : "ЛКМ";
+                if (unit.IsTesting) { task = "Мира осматривает плечо"; key = ""; }
+                else if (passed && !unit.StickerLifted) { task = "Отнесите Миру к окну выдачи"; key = "Esc  Встать"; }
+                else if (input.SeatingPart) key = "";
+                else if (input.HeldPart) key = toggle ? "ЛКМ  Установить" : "Отпустите ЛКМ";
+                else if (brushing)
+                {
+                    if (unit.NextBodyDust == unit.DirtPatches[0]) task = "Сметите пыль с крышки";
+                    else if (unit.NextBodyDust == unit.DirtPatches[2]) task = "Пройдите по верхней рамке";
+                    else if (!unit.ShoulderDirt.IsClean && body==3) task = "От центра к краям наклейки";
+                    else if (unit.ShelfDirt.IsClean && body==3) task = "Фильтр на крышке слева";
+                    key = !input.BrushSelected ? "1  Взять щётку" : toggle ? "ЛКМ  Начать мазок" : "Держите ЛКМ";
+                }
+                else if (input.BrushSelected)
+                {
+                    task = open ? "Выкрутите четыре винта" : assembled ? "Осмотрите плечо" : "Пора собрать корпус";
+                    key = "1  Убрать щётку";
+                }
+                else if (fastening)
+                {
+                    int removed = 0;
+                    foreach (var screw in cover.Screws) if (screw.IsRemoved) removed++;
+                    task = open ? $"Выкрутите винты   {removed}/4" : $"Затяните винты   {tight}/4";
+                    key = toggle ? "ЛКМ  Вращать" : "Держите ЛКМ";
+                }
+                else if (clean && !cover.IsInstalled && serviced && unit.Connector.IsConnected)
+                {
+                    task = "Верните крышку из лотка";
+                    key = toggle ? "ЛКМ  Взять" : "Держите ЛКМ";
+                }
+                else if (assembled && !unit.StickerLifted) task = "Нажмите на кораблик";
+                keys = !hints ? "" : key + (passed || unit.IsTesting ? "" : showHelp ? "    F1  Скрыть" : "    F1  Помощь");
+            }
             checklist.Guide(title,task,progress,keys,items,maskDone);
         }
 
@@ -853,6 +925,7 @@ namespace BORis
 
         public void Hide()
         {
+            LightDust(null);
             IsJournalOpen = false;
             if (checklist != null) checklist.Hide();
             if (repairNotice != null) repairNotice.gameObject.SetActive(false);
@@ -874,6 +947,7 @@ namespace BORis
 
         void OnDisable()
         {
+            LightDust(null);
             Canvas.preWillRenderCanvases -= FitDiagnosis;
             Hide();
             if (context != null) context.Hide();

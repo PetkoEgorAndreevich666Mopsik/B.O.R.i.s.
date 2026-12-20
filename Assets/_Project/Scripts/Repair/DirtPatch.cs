@@ -67,6 +67,10 @@ namespace BORis
         public float Cleanliness => initialDirty == 0 ? 1f : 1f - (float)remainingDirty / initialDirty;
         public bool IsClean => Cleanliness >= (deposit == WarehouseDust.Surface.None ? .9f : .95f);
         public Texture2D Mask => mask;
+        internal void GuidePulse(bool visible)
+        {
+            if (material != null) material.SetFloat("_GuidePulse", visible ? 1f : 0f);
+        }
         public Texture2D ActivePattern { get; private set; }
 
         // Configure a runtime surface while its GameObject is still inactive.

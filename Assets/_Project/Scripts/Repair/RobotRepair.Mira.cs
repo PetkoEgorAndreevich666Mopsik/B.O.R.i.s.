@@ -43,6 +43,7 @@ namespace BORis
             ShoulderDirt = label.AddComponent<DirtPatch>();
             ShoulderDirt.Configure("Плечо Миры", 721, new Vector2(.8f, .8f), 128);
             ShoulderDirt.Brushed += sticker.Brush;
+            ShoulderDirt.Brushed += LookAtSticker;
             ShoulderDirt.ConfigureWarehouseDust();
             label.SetActive(true);
             var panel = System.Array.Find(DirtPatches, p => p.name == "OuterDirt");
@@ -110,7 +111,28 @@ namespace BORis
         {
             if (!StickerLifted || IsTesting || IsOnDriveStand) return false;
             sticker.SetLifted(false);
+            LookAtSticker(default, default);
             return true;
+        }
+
+        float nextGlance;
+        void LookAtSticker(Vector3 from, Vector3 to)
+        {
+            if (!serviceHead || IsTesting || Time.time < nextGlance || !isActiveAndEnabled) return;
+            nextGlance = Time.time + 2.5f;
+            StartCoroutine(StickerGlance());
+        }
+
+        IEnumerator StickerGlance()
+        {
+            for (float t = 0; t < 1; t += Time.deltaTime * 1.4f)
+            {
+                if (IsTesting) yield break;
+                float look = Lift(t,0,.32f,.54f,1);
+                serviceHead.localRotation = Quaternion.Euler(-9*look,-13*look,-4*look) * restingHead;
+                yield return null;
+            }
+            if (!IsTesting) serviceHead.localRotation = restingHead;
         }
 
         internal string ShoulderHint(bool brush)

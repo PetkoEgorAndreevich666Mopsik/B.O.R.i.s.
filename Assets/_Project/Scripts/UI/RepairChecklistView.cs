@@ -190,7 +190,11 @@ namespace BORis
 
         RectTransform guide, meter, track, focus;
         Text stage, action, keys, counter;
-        readonly Text[] lines = new Text[5];
+        readonly Text[] lines = new Text[7];
+        readonly float[] markedAt = new float[7];
+        string[] lastList;
+        int previousMask;
+        float displayedFraction;
         static readonly Color Pencil = new(.08f,.09f,.07f);
         static readonly Color Teal = new(.04f,.28f,.22f);
 
@@ -219,7 +223,7 @@ namespace BORis
             Strip("Bookmark",new Color(.82f,.34f,.15f),16,-3,9,29);
             Strip("Rule",new Color(.34f,.30f,.24f,.35f),14,36,240,1);
             stage = Label(guide,"Stage",18,Pencil,true,34,8,171,24);
-            counter = Label(guide,"Count",16,Teal,true,205,8,48,24);
+            counter = Label(guide,"Count",16,Teal,true,196,8,57,24);
             counter.alignment = TextAnchor.MiddleRight;
             focus = Strip("Highlight",new Color(1,.67f,.18f,.60f),9,42,250,24);
             for (int i=0;i<lines.Length;i++)
@@ -237,6 +241,7 @@ namespace BORis
         internal void Guide(string title, string task, float fraction, string shortcuts,
             string[] items = null, int completed = 0, bool bob = false)
         {
+            bool resume = guide.gameObject.activeSelf && items != null && items == lastList;
             guide.gameObject.SetActive(true);
             guide.anchoredPosition = new Vector2(-18,bob ? -78 : -18);
             stage.text = title;
@@ -249,6 +254,10 @@ namespace BORis
                 line.gameObject.SetActive(i<n);
                 if (i>=n) continue;
                 bool finished = (completed & (1<<i)) != 0;
+                if (!resume || !finished) markedAt[i] = -1;
+                else if ((previousMask & (1<<i)) == 0) markedAt[i] = Time.time;
+                float phase = Mathf.Clamp01((Time.time-markedAt[i])/.38f);
+                line.rectTransform.localScale = Vector3.one * (1 + .055f*Mathf.Sin(phase*Mathf.PI));
                 if (finished) done++;
                 else if (active<0) active=i;
                 line.text = (finished ? "✓  " : active==i ? "›   " : "·   ") + items[i];
@@ -260,7 +269,18 @@ namespace BORis
             counter.text = n>0 ? $"{done}/{n}" : "";
             float y = n>0 ? 47+24*n : 42;
             track.anchoredPosition = new Vector2(15,-y);
-            Place(meter,15,y,238*Mathf.Clamp01(fraction),4);
+            lastList = items;
+            previousMask = completed;
+            displayedFraction = resume ? Mathf.MoveTowards(displayedFraction,fraction,Time.deltaTime*1.6f) : fraction;
+            Place(meter,15,y,238*Mathf.Clamp01(displayedFraction),4);
+            guide.localScale = Vector3.one * Mathf.Min(1,canvas.rect.height/590f);
+            if (n>0 && done==n)
+            {
+                float t = Mathf.Clamp01((Time.time-markedAt[n-1])/.65f);
+                guide.anchoredPosition += Vector2.up * (5*Mathf.Sin(t*Mathf.PI));
+                stage.color = Teal;
+            }
+            else stage.color = Pencil;
             y+=11;
             action.text = task;
             float h = Mathf.Ceil(action.preferredHeight)+3;

@@ -9,6 +9,7 @@ Shader "BORis/RepairDirt"
         [HideInInspector] _DirtSurfaceDirectionWS ("Surface Direction WS", Vector) = (0,0,-1,0)
         [HideInInspector] _DirtNormalThreshold ("Normal Threshold", Float) = 0.72
         [HideInInspector] _MatteDust ("Matte dust", Float) = 0
+        [HideInInspector] _GuidePulse ("Guide pulse", Float) = 0
     }
     SubShader
     {
@@ -51,6 +52,7 @@ Shader "BORis/RepairDirt"
             float4 _DirtSurfaceDirectionWS;
             float _DirtNormalThreshold;
             half _MatteDust;
+            half _GuidePulse;
             Varyings Vert(Attributes input)
             {
                 Varyings output;
@@ -98,6 +100,9 @@ Shader "BORis/RepairDirt"
                     powder.occlusion = 1;
                     half3 lit = UniversalFragmentBlinnPhong(lighting, powder).rgb;
                     dirt.rgb = min(lit, dirt.rgb * 1.35h);
+                    half pulse = _GuidePulse * (.62h + .32h * sin(_Time.y * 4));
+                    dirt.rgb = lerp(dirt.rgb, half3(.15h, .96h, .69h), pulse);
+                    dirt.a = lerp(dirt.a, saturate(dirt.a * 4), pulse);
                 }
                 return dirt;
             }
