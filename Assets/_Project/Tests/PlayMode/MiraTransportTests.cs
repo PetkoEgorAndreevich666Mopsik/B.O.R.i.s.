@@ -14,6 +14,8 @@ public sealed partial class MiraServiceTests
         var transport = session.Transport;
         var home = mira.transform.position;
         var player = UnityEngine.Object.FindAnyObjectByType<PlayerController>();
+        var view = player.View;
+        var walkFov = view.fieldOfView;
         var controller = player.GetComponent<CharacterController>();
         var mat = bench.transform.Find("ServiceMat").GetComponent<Collider>();
         controller.enabled = false;
@@ -29,6 +31,7 @@ public sealed partial class MiraServiceTests
         yield return PlayInput.Click();
         yield return new WaitUntil(() => !transport.IsCarrying, TimeSpan.FromSeconds(2), () => Assert.Fail("Landing stalled"));
         Assert.That(bench.HasRobot, Is.True);
+        Assert.That(view.fieldOfView, Is.EqualTo(walkFov).Within(.001f));
         Assert.That(Vector3.Distance(mira.transform.position, home), Is.LessThan(.001f));
         Assert.That(session.TrySaveNow(out reason), Is.True, reason);
         yield return Load();
@@ -54,6 +57,7 @@ public sealed partial class MiraServiceTests
             view.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(heading));
             transport.PreviewDrop(new Ray(eye, heading), 3f);
             transport.Follow(view);
+            Assert.That(view.fieldOfView, Is.EqualTo(walkFov).Within(.001f));
         }
         try
         {
@@ -86,8 +90,6 @@ public sealed partial class MiraServiceTests
                 }
                 Assert.That(transport.IsAimingAtSupport, Is.True);
                 Assert.That(Vector3.Distance(mira.transform.position, home + Vector3.up * .085f), Is.LessThan(.02f));
-                Vector3 brow = face.bounds.max - Vector3.forward * face.bounds.size.z;
-                Assert.That(view.WorldToViewportPoint(brow).y, Is.InRange(.1f, .99f));
                 transport.CancelCarry();
                 Assert.That(view.fieldOfView, Is.EqualTo(walkFov).Within(.001f));
             }

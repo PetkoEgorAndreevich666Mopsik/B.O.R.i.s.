@@ -2,19 +2,19 @@ using UnityEditor;
 using UnityEditor.TestTools.TestRunner.Api;
 using UnityEngine;
 
-[InitializeOnLoad]
 static class CodexRunWorkbenchClearanceTests
 {
-    const string SessionKey = "Codex.WorkbenchClearanceTests.20261214.v3";
+    const string Command = "BORis/Проверки/Верстак и осмотр";
     static TestRunnerApi api;
 
-    static CodexRunWorkbenchClearanceTests() => EditorApplication.delayCall += RunOnce;
+    [MenuItem(Command, true)]
+    static bool CanRun() => !Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode
+        && !EditorApplication.isCompiling;
 
-    static void RunOnce()
+    [MenuItem(Command)]
+    static void Run()
     {
-        if (Application.isBatchMode || SessionState.GetBool(SessionKey, false)
-            || EditorApplication.isPlayingOrWillChangePlaymode) return;
-        SessionState.SetBool(SessionKey, true);
+        if (!CanRun()) return;
         api = ScriptableObject.CreateInstance<TestRunnerApi>();
         api.Execute(new ExecutionSettings(new Filter
         {
