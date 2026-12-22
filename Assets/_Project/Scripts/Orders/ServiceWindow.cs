@@ -81,7 +81,9 @@ namespace BORis
         public string ParcelStatus => Phase switch
         {
             ServiceWindowPhase.ParcelArriving => "Коробка прибывает к окну",
-            ServiceWindowPhase.ParcelReady => session.SpareDriveOrdered
+            ServiceWindowPhase.ParcelReady => session.TweezersOrdered ? "Распакуйте пинцет у окна"
+                : session.SpareGearOrdered ? "Заберите коробку с ленты · шестерня"
+                : session.SpareDriveOrdered
                 ? "Заберите коробку с ленты · ПР-2" : "Заберите коробку с ленты",
             ServiceWindowPhase.ParcelCarried => "Поставьте коробку справа на верстаке",
             _ => IsBusy ? "Дождитесь остановки ленты"
@@ -96,7 +98,8 @@ namespace BORis
 
         public bool TryTakeParcel(Collider target)
         {
-            if (!IsParcel(target) || IsBusy || session.Transport.IsCarrying || session.SpareDriveOrdered) return false;
+            if (!IsParcel(target) || IsBusy || session.Transport.IsCarrying
+                || !session.SolderingStationOrdered) return false;
             Phase = ServiceWindowPhase.ParcelCarried;
             parcel.Hitbox.enabled = false;
             WorkshopAudio.Play(WorkshopSound.PaperLift, .35f, parcel.Root.position);
@@ -104,13 +107,20 @@ namespace BORis
         }
 
         public bool TryOpenDriveParcel(Collider target, out string reason)
+            => TryOpenSupplyParcel(target, out reason);
+
+        public bool TryOpenSupplyParcel(Collider target, out string reason)
         {
             reason = "Дождитесь остановки ленты";
-            if (!IsParcel(target) || IsBusy || session.Transport.IsCarrying || !session.TryUnpackDrive(out reason)) return false;
+            bool gear = session.SpareGearOrdered;
+            bool tweezers = session.TweezersOrdered;
+            if (!IsParcel(target) || IsBusy || session.Transport.IsCarrying) return false;
+            if (!(tweezers ? session.TryUnpackTweezers(out reason) : session.TryUnpackDrive(out reason))) return false;
             WorkshopAudio.Play(WorkshopSound.PaperLift, .52f, parcel.Root.position);
-            StartCoroutine(parcel.Unpack(session));
+            StartCoroutine(parcel.Unpack(workbench.SpareDrawer));
             Phase = session.ActiveOrder != null ? ServiceWindowPhase.InRepair : ServiceWindowPhase.WaitingForNext;
-            lastReceipt = reason = "Привод ПР-2 · ящик A-02 под верстаком";
+            lastReceipt = reason = tweezers ? "Пинцет на верстаке рядом с планшетом"
+                : gear ? "Шестерня · правый отсек ящика А-02" : "Привод ПР-2 · левый отсек ящика А-02";
             RefreshDisplay();
             return true;
         }
@@ -196,7 +206,7 @@ namespace BORis
             {
                 if (session.ParcelPending)
                 {
-                    if (terminal != null && !terminal.IsOpen)
+                    if (terminal != null && !terminal.IsOpen && parcel?.Unpacking != true)
                     {
                         if (session.ParcelAtWindow) RestoreParcel();
                         else sequence = StartCoroutine(DeliverParcel());
@@ -208,7 +218,7 @@ namespace BORis
             }
 
             if (!session.IsIntroductionPending && (Phase == ServiceWindowPhase.AwaitingConversation || Phase == ServiceWindowPhase.AwaitingPickup)
-                && Robot != null && Time.time - gestureStarted <= 1.3f)
+                && Robot != null && Time.time - gestureStarted <= 1.3f && !Robot.TryGetComponent<ZhuzhaCustomer>(out _))
                 Robot.ShowServiceGesture((Time.time - gestureStarted) / 1.3f);
             RefreshDisplay();
         }
@@ -235,6 +245,7 @@ namespace BORis
             displayedOrder = session.OfferedOrder;
             introductionSignalPlayed = true;
             Phase = ServiceWindowPhase.AwaitingConversation;
+            if (Robot && Robot.TryGetComponent<ZhuzhaCustomer>(out var zhuzha)) zhuzha.Arrive(platform, true);
             RefreshDisplay();
         }
 
@@ -267,7 +278,8 @@ namespace BORis
                 reason = session.IsIntroductionPending ? "Сначала прочтите карточку" : "Сначала поговорите с роботом";
             else if (displayedOrder != session.OfferedOrder || !IsVisitor(Robot))
                 reason = "Предложение изменилось. Дождитесь посетителя";
-            else if (!(session.IsIntroductionPending || Robot.IsMira ? Robot.CanTransport(out reason) : Robot.CanRunTest(out reason))) return false;
+            else if (!Robot.TryGetComponent<ZhuzhaCustomer>(out _) &&
+                !(session.IsIntroductionPending || Robot.IsMira ? Robot.CanTransport(out reason) : Robot.CanRunTest(out reason))) return false;
             if (reason.Length > 0) return false;
             if (!session.TryAcceptOrder(out reason)) return false;
             Robot.ResetServicePose();
@@ -280,6 +292,7 @@ namespace BORis
         public bool TrySend(out string reason)
         {
             if (!session.IsProgressReady) return session.TryReloadProgress(out reason);
+            if (session.Epilogue != null) return session.Epilogue.TryClose(out reason);
             if (CanCallVisitor)
             {
                 if (!session.TryCallVisitor(out reason)) return false;
@@ -331,6 +344,7 @@ namespace BORis
                 yield break;
             }
             yield return Convey(outside, platform, speed: speed);
+            if (arriving && arriving.TryGetComponent<ZhuzhaCustomer>(out var zhuzha)) zhuzha.Arrive(platform);
             yield return MoveDoor(false, speed);
             Phase = arriving != null && Robot == arriving ? ServiceWindowPhase.AwaitingConversation : ServiceWindowPhase.Loading;
             gestureStarted = Time.time;
@@ -344,14 +358,17 @@ namespace BORis
             string instance = session.ActiveOrderId;
             int reward = session.NetReward;
             RobotRepair departing = session.ActiveRobot;
+            departing.TryGetComponent<ZhuzhaCustomer>(out var zhuzha);
             Speak(departing.IsMira ? departing.MiraFarewell : string.IsNullOrEmpty(displayedOrder.Farewell)
                 ? "Работает! Спасибо за помощь." : displayedOrder.Farewell, 8f);
             for (float elapsed = 0f; elapsed < 1.3f; elapsed += Time.deltaTime)
             {
-                departing.ShowServiceGesture(elapsed / 1.3f);
+                if (zhuzha) zhuzha.Farewell(elapsed / 1.3f);
+                else departing.ShowServiceGesture(elapsed / 1.3f);
                 yield return null;
             }
-            departing.ShowServiceGesture(0f);
+            if (zhuzha) zhuzha.Farewell(1);
+            else departing.ShowServiceGesture(0f);
             yield return MoveDoor(true);
             yield return Convey(platform, outside);
             yield return MoveDoor(false);
@@ -372,10 +389,34 @@ namespace BORis
             sequence = null;
         }
 
+        internal void Ring() => signal.Play();
+
+        internal IEnumerator BringSupper(SupperGift gift, bool arriving)
+        {
+            yield return MoveDoor(true);
+            float length = Vector3.Dot(platform.position - outside.position, transform.forward);
+            float last = arriving ? 0 : 1;
+            BeltDirection = arriving ? 1 : -1;
+            motor.Play();
+            for (float elapsed = 0; ; elapsed += Time.deltaTime)
+            {
+                float position = Mathf.SmoothStep(arriving ? 0 : 1, arriving ? 1 : 0, elapsed / transitDuration);
+                MoveBelt(length * (position - last));
+                if (arriving) gift.Present(position, 0);
+                else gift.Depart(position);
+                last = position;
+                if (elapsed >= transitDuration) break;
+                yield return null;
+            }
+            BeltDirection = 0;
+            motor.Stop();
+            yield return MoveDoor(false);
+        }
+
         void PrepareParcel()
         {
             parcel ??= new EquipmentParcel(transform, terminal.InstallationPoint);
-            parcel.Label(session.SpareDriveOrdered);
+            parcel.Label(session.SpareDriveOrdered, session.SpareGearOrdered, session.TweezersOrdered);
         }
 
         internal void RestoreParcel()
@@ -511,10 +552,20 @@ namespace BORis
             }
             else if (Phase == ServiceWindowPhase.ParcelArriving || Phase == ServiceWindowPhase.ParcelReady || IsCarryingParcel)
             {
-                state = session.SpareDriveOrdered && session.DrivePaymentDue > 0
+                state = session.TweezersOrdered ? session.TweezersPaymentDue > 0
+                    ? $"ПИНЦЕТ · ВЫЧЕТ {session.TweezersPaymentDue}" : "ПИНЦЕТ · ОПЛАЧЕНО"
+                    : session.SpareGearOrdered ? $"ШЕСТЕРНЯ · {WorkshopSession.BobGearPrice} ПРИ УСТАНОВКЕ"
+                    : session.SpareDriveOrdered && session.DrivePaymentDue > 0
                     ? $"СНАБЖЕНИЕ · ВЫЧЕТ {session.DrivePaymentDue}" : "СНАБЖЕНИЕ · ОПЛАЧЕНО";
                 details = ParcelStatus;
                 light = new Color(1f, .65f, .22f);
+            }
+            else if (session.Ending != ShiftEnding.None)
+            {
+                bool open = session.Ending == ShiftEnding.Close;
+                state = open ? "ПРИЁМ ОТКРЫТ" : "ПРИЁМ ЗАКРЫТ";
+                details = open ? lastReceipt : "До завтра!";
+                light = open ? new Color(.35f, 1, .5f) : new Color(.43f, .21f, .08f);
             }
             else if (Phase == ServiceWindowPhase.WaitingForNext || Phase == ServiceWindowPhase.Loading)
             {
@@ -549,6 +600,8 @@ namespace BORis
             if (buttonLabel != null)
             {
                 string action = CardAvailable ? "КАРТОЧКА"
+                    : session.Ending == ShiftEnding.Close ? session.Epilogue != null && session.Epilogue.CanClose ? "ЗАКРЫТЬ" : "ОЖИДАНИЕ"
+                    : session.Ending != ShiftEnding.None ? "ЗАКРЫТО"
                     : HasParcel ? "ПОСТАВКА"
                     : Supply != null && !TerminalReady && Phase == ServiceWindowPhase.Loading ? "ВЫДАЧА"
                     : CanCallVisitor ? "ВЫЗВАТЬ"

@@ -12,6 +12,7 @@ namespace BORis
         [SerializeField] Material ghostMaterial;
         Vector3 seatedPosition;
         Quaternion seatedRotation;
+        Vector3 axis = Vector3.up;
         MeshRenderer[] renderers;
         Material[][] metalMaterials;
         MaterialPropertyBlock ghostProperties;
@@ -25,6 +26,32 @@ namespace BORis
         public bool IsTight => !IsRemoved && tightness == 1f;
         public bool IsTightening { get; private set; }
         internal DirtPatch BrushSurface { get; private set; }
+
+        // A model imported as a single mesh may carry its own slotted head
+        // and use a different spindle axis from the original Y-up prefabs.
+        internal void Mount(Vector3 position, Quaternion rotation, Vector3 outward, float travelDistance, Material ghost)
+        {
+            seatedPosition = position;
+            seatedRotation = rotation;
+            axis = outward.normalized;
+            travel = travelDistance;
+            ghostMaterial = ghost;
+            UpdatePose();
+        }
+
+        internal void RestoreThread(bool removed, float depth, bool tightening)
+        {
+            float value = removed ? 0f : Mathf.Clamp01(depth);
+            IsTightening = tightening;
+            if (IsRemoved == removed && Mathf.Approximately(tightness, value))
+            {
+                UpdateTransform();
+                return;
+            }
+            IsRemoved = removed;
+            tightness = value;
+            UpdatePose();
+        }
 
         internal void ShareCoverDust(DirtPatch panel)
         {
@@ -97,11 +124,16 @@ namespace BORis
             return visual;
         }
 
-        void UpdatePose()
+        void UpdateTransform()
         {
             float loose = IsRemoved ? 0f : 1f - tightness;
-            transform.localPosition = seatedPosition + seatedRotation * Vector3.up * (loose * travel);
-            transform.localRotation = seatedRotation * Quaternion.AngleAxis(-loose * turns * 360f, Vector3.up);
+            transform.localPosition = seatedPosition + seatedRotation * axis * (loose * travel);
+            transform.localRotation = seatedRotation * Quaternion.AngleAxis(-loose * turns * 360f, axis);
+        }
+
+        void UpdatePose()
+        {
+            UpdateTransform();
             if (looseIndicator != null) looseIndicator.SetActive(false);
             if (tightIndicator != null) tightIndicator.SetActive(IsTight);
             if (headDust) headDust.enabled = !IsRemoved;

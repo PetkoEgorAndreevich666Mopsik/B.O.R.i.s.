@@ -82,11 +82,12 @@ namespace BORis
         internal const int ExtraMiraZones = (1 << 4) | (1 << 5);
         public IntroductionRepair assembly;
         public string bob;
+        public ZhuzhaProgress zhuzha;
 
         internal bool Matches(CustomerRepair other) =>
             location == other.location && coverParked == other.coverParked && stickerLifted == other.stickerLifted
             && cleanZones == other.cleanZones && warehouseDust == other.warehouseDust && assembly.Matches(other.assembly)
-            && (bob ?? "") == (other.bob ?? "");
+            && (bob ?? "") == (other.bob ?? "") && zhuzha.Matches(other.zhuzha);
 
         internal bool IsValid(string order) => location == CustomerLocation.Reception ? Matches(default)
             : location is CustomerLocation.Workbench or CustomerLocation.Return
@@ -109,6 +110,8 @@ namespace BORis
         public bool solderingStationOrdered;
         public bool equipmentOfferPending;
         public int completedOrders;
+        public bool firstShiftDemo;
+        public ShiftEnding ending;
         public string nextOrder;
         public string activeOrder;
         public string activeInstance;
@@ -128,19 +131,75 @@ namespace BORis
         // Missing fields in older v1/v2 files mean no shipment, no credit and a fresh robot on the belt.
         public CustomerRepair customer;
         public SpareDriveLocation spareDrive;
+        public SpareDriveLocation spareGear;
+        // Older v2 profiles offered a wheel directly at the stand. Only a
+        // wheel that was actually handled should survive the change to supply.
+        public int gearSupplyVersion;
+        public int tweezersSupplyVersion, tweezersPaymentDue;
+        public bool hasTweezers, tweezersOrdered;
+
+        // A previous version supplied the tool for free. Preserve an interrupted
+        // pull (and an already completed repair) without retroactively charging.
+        internal bool LegacyTweezers => tweezersSupplyVersion == 0 && version == 2 &&
+            (customer.zhuzha.removed > 0 || completedOrderIds != null &&
+                Array.IndexOf(completedOrderIds, OrderDefinition.ZhuzhaId) >= 0);
+
+        bool ValidTweezers()
+        {
+            if (tweezersSupplyVersion is < 0 or > 1) return false;
+            if (version != 2) return !hasTweezers && !tweezersOrdered && tweezersPaymentDue == 0;
+            if (tweezersOrdered && (hasTweezers || LegacyTweezers || solderingStationOrdered ||
+                spareDrive == SpareDriveLocation.Ordered || spareGear == SpareDriveLocation.Ordered ||
+                nextOrder != OrderDefinition.ZhuzhaId || ending != ShiftEnding.None)) return false;
+            if (customer.zhuzha.removed > 0 && !hasTweezers && !LegacyTweezers) return false;
+            return tweezersPaymentDue == 0 || tweezersPaymentDue == WorkshopSession.TweezersPrice &&
+                activeOrder == OrderDefinition.ZhuzhaId && activeReward >= tweezersPaymentDue &&
+                (tweezersOrdered || hasTweezers);
+        }
         // Only deferred shipping stock goes here. The fitted gear is tracked once in customer.bob.
         public int paymentDue;
         public bool parcelAtWindow, miraServiced, miraStickerKept;
         public long partsCost, equipmentCost;
 
+        internal static bool HasGearInRepair(BobBenchState bob) => bob != null &&
+            (bob.GearUsed || bob.table.Parked(BobBenchState.Part.Gear, BobBenchState.GearKind.New));
+
+        internal SpareDriveLocation GearLocation(BobBenchState bob) =>
+            gearSupplyVersion == 0 && spareGear == SpareDriveLocation.None && HasGearInRepair(bob)
+                ? SpareDriveLocation.Bench : spareGear;
+
         bool ValidBob()
         {
+            if (gearSupplyVersion is < 0 or > 1 || spareGear < SpareDriveLocation.None || spareGear > SpareDriveLocation.Bench)
+                return false;
+            if (spareGear != SpareDriveLocation.None && (version != 2 || activeOrder != "B-001"
+                || activeReward - paymentDue < WorkshopSession.BobGearPrice)) return false;
+            if (spareGear == SpareDriveLocation.Ordered && (solderingStationOrdered || spareDrive == SpareDriveLocation.Ordered))
+                return false;
             if (string.IsNullOrEmpty(customer.bob)) return true; // Legacy repair or another customer.
             if (version != 2 || activeOrder != "B-001" || customer.coverParked || customer.cleanZones != 0
                 || !customer.assembly.Matches(default) || !BobBenchState.TryRestore(customer.bob, false, out var bob))
                 return false;
             return (!bob.Replacement || spareDrive == SpareDriveLocation.Bench)
+                && (!HasGearInRepair(bob) || GearLocation(bob) == SpareDriveLocation.Bench)
                 && (!bob.GearUsed || activeReward - paymentDue >= WorkshopSession.BobGearPrice);
+        }
+
+        // Pre-Z-001 profiles can be between Bob's payment and calling Mira.
+        // A visitor already on the belt, or a signed contract, keeps its original id.
+        internal string QueuedOrder => version == 2 && nextOrder == "C" && !visitorCalled
+            && string.IsNullOrEmpty(activeOrder) && completedOrders == 2 && completedOrderIds?.Length == 2
+            && completedOrderIds[0] == "A-001" && completedOrderIds[1] == "B-001"
+            ? OrderDefinition.ZhuzhaId : nextOrder;
+
+        bool ValidZhuzha()
+        {
+            if (activeOrder != OrderDefinition.ZhuzhaId)
+                return customer.zhuzha.Matches(default) && (nextOrder != OrderDefinition.ZhuzhaId || version == 2);
+            if (version != 2 || nextOrder != activeOrder || introductionAtWorkbench
+                || customer.coverParked || customer.cleanZones != 0 || !customer.assembly.Matches(default)
+                || !ZhuzhaBenchState.TryRestore(customer.zhuzha, out var repair)) return false;
+            return customer.location != CustomerLocation.Return || repair.Ready;
         }
 
         public bool IsValid => (version == 1 || version == 2) && balance >= 0 && completedOrders >= 0 && activeReward >= 0
@@ -148,7 +207,7 @@ namespace BORis
             && savedUtcTicks >= 0 && savedUtcTicks <= DateTime.MaxValue.Ticks
             && !(hasSolderingStation && solderingStationOrdered)
             && (!visitorCalled || version == 2 && string.IsNullOrEmpty(activeOrder))
-            && customer.IsValid(activeOrder) && ValidBob()
+            && customer.IsValid(activeOrder) && ValidBob() && ValidZhuzha() && ValidTweezers()
             && spareDrive >= SpareDriveLocation.None && spareDrive <= SpareDriveLocation.Bench
             && (spareDrive == SpareDriveLocation.None || version == 2)
             && (spareDrive != SpareDriveLocation.Ordered || !solderingStationOrdered)
@@ -157,11 +216,16 @@ namespace BORis
                 || spareDrive == SpareDriveLocation.Bench)
             && (paymentDue == 0 || paymentDue > 0 && paymentDue <= activeReward && activeOrder == "B-001"
                 && spareDrive != SpareDriveLocation.None)
-            && (!parcelAtWindow || !visitorCalled && (solderingStationOrdered || spareDrive == SpareDriveLocation.Ordered)
+            && (!parcelAtWindow || !visitorCalled && (solderingStationOrdered || spareDrive == SpareDriveLocation.Ordered
+                    || spareGear == SpareDriveLocation.Ordered || tweezersOrdered)
                 && (string.IsNullOrEmpty(activeOrder) || customer.location == CustomerLocation.Workbench))
             && (!miraStickerKept || miraServiced) && partsCost >= 0 && equipmentCost >= 0
             && (completedOrderIds == null || completedOrderIds.Length <= 8 && completedOrderIds.Length <= completedOrders)
             && !string.IsNullOrWhiteSpace(nextOrder)
+            && (ending == ShiftEnding.None || firstShiftDemo && version == 2
+                && ending is ShiftEnding.Close or ShiftEnding.Supper or ShiftEnding.Note or ShiftEnding.Terrace or ShiftEnding.Finished
+                && !visitorCalled && string.IsNullOrEmpty(activeOrder) && completedOrderIds?.Length > 0
+                && completedOrderIds[^1] == OrderDefinition.ZhuzhaId)
             && (version == 2 || !introductionAtWorkbench && !introductionCoverParked && introductionCleanZones == 0)
             && introductionCleanZones >= 0
             && (!introductionRepair.tested || (introductionCleanZones & RequiredCleanZones) == RequiredCleanZones)
@@ -193,8 +257,12 @@ namespace BORis
                 string trial = UnityEditor.SessionState.GetString(MenuTrialKey, "");
                 if (!string.IsNullOrEmpty(trial)) return trial;
 #endif
+                string root = Application.persistentDataPath;
+#if BORIS_DEMO
+                root = Path.Combine(root, "FirstShiftDemo");
+#endif
                 return Environment.GetEnvironmentVariable("BORIS_SAVE_PATH")
-                    ?? Path.Combine(Application.persistentDataPath, "workshop.json");
+                    ?? Path.Combine(root, "workshop.json");
             }
         }
         public static string IntroductionPath => Path.ChangeExtension(DefaultPath, "intro.json");

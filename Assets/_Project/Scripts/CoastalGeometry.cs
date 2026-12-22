@@ -48,7 +48,8 @@ namespace BORis
             {
                 if (!renderer.enabled || renderer.forceRenderingOff || renderer.HasPropertyBlock()
                     || renderer.isPartOfStaticBatch || renderer.lightmapIndex >= 0
-                    || (lit && renderer.transform.IsChildOf(lit))) continue;
+                    || (lit && renderer.transform.IsChildOf(lit))
+                    || renderer.GetComponentInParent<WorkshopDoor>()) continue;
                 var material = renderer.sharedMaterial;
                 if (!material || material.renderQueue > 2500 || renderer.sharedMaterials.Length != 1
                     || !renderer.TryGetComponent<MeshFilter>(out var filter)) continue;

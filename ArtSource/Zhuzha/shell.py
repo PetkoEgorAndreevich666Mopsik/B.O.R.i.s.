@@ -11,7 +11,7 @@ def deck(y, w, d, z, r, h, mat, bevel=0):
 def dome():
     # Double-wall longitudinal sections. Vent slots go through both skins.
     part('Hood',(0,287,311))
-    half = [1.2,18,34,52,57,66,76,90,105,120,135,150,165,180,195,
+    half = [1.2,18,34,52,57,61,63,66,76,90,105,120,135,150,165,180,195,
             208,220,230,239,246,251,255,257,257.95]
     xkeys = [-v for v in reversed(half)] + half
     arc = [0,4,9,14,18,23,27,32] + list(range(36,181,4))
@@ -39,8 +39,10 @@ def dome():
             if (i,j) in slots:
                 continue
             color = 'Yellow'
-            if -57<=x<57 and j>=8:
-                color = 'Honey' if x==-1.2 else 'Cream'
+            if -57<=x<57 and 8<=j<ny-3:
+                color = 'Bronze' if x==-1.2 else 'Cream'
+            if 61 <= abs((x+xkeys[i+1])*.5) <= 63 and 8<=j<ny-3:
+                color = 'Cream'
             for s in (0,1):
                 q([idx(a,b,s) for a,b in ring], 'Honey' if s else color)
             for e,neighbour in enumerate(((i,j-1),(i+1,j),(i,j+1),(i-1,j))):
@@ -85,12 +87,14 @@ def dome():
         x=222*sin(a*pi*.48)
         k=(1-(abs(x)/258)**2.6)**(1/2.6)
         z=12-291*k
-        h=302-14*abs(a)**3
+        h=312-30*abs(a)**3
         end=1-.76*abs(a)**16
         rings.append([(x,h+dy*end,z+dz*end) for dy,dz in
                       [(0,16),(10,11),(13,-4),(10,-19),(5,-28),(-2,-30),
                        (-7,-26),(-9,-17),(-7,2)]])
     sweep(rings,'Yellow')
+    # The return under the visor casts a thin shadow over the two lenses.
+    curve([(r[7][0],r[7][1]+.35,r[7][2]-.45) for r in rings[3:-3]],1.6,'Honey',8)
 
     # Carrying bow folds forward against the top and follows the opening hood.
     for s,side in SIDES:
@@ -206,6 +210,15 @@ def chassis():
         cyl((s*241,264,-134),Z,8,83,'Brass',2)
         for z in (-180,-78):
             cyl((s*244,201,z),X,4,6,'Brass',.7,16)
+        # Three stamped air slots on the motor access panel.
+        for j in range(3):
+            sweep([[(s*h, y, z) for z,y in rect(-147, 245-j*13, 44-4*j, 6, 2.7, 4)]
+                   for h in (245.8,247.4)],'Bronze',.55)
+            sweep([[(s*h, y, z) for z,y in rect(-147, 245.7-j*13, 40-4*j, 3.6, 1.5, 3)]
+                   for h in (247,247.78)],'Dark')
+        for j in range(3):
+            # Copper cheek vents set into the small gap beside the optics.
+            rod((s*(168+6*j),186,-265.2),(s*(171+6*j),197,-265.2),1.45,'Brass',0,8)
     sweep([[(x,y,z) for x,z in rect(0,base,w,d,r,8)] for y,base,w,d,r in
            [(171,279,335,84,33),(178,278,355,99,38),(196,278,364,102,42),
             (240,273,366,96,43),(268,265,357,85,39),(277,264,335,78,38)]],'Yellow')
@@ -217,6 +230,10 @@ def chassis():
         lathe(p,Z,[(-30,55),(-31,58),(-31,68),(-28,72),(-21,73),(-16,72),(-13,66),(-13,54)],'Brass',True,64)
         lathe(p,Z,[(-30,53),(-32,54),(-31,56),(-26,57),(-25,52)],'Bronze',True,48)
         lathe(p,Z,[(-23,54),(-28,53),(-34,47),(-39,32),(-41,17),(-41.8,5)],'Glass',n=56)
+        # Small catchlights stay on the convex glass when the pupil blinks.
+        for dx,dy,r,z in ((-25,24,3.65,-288.2),(-32,16,1.8,-287.9)):
+            lathe((s*84+dx,208+dy,z),Z,[(-1.6,r*.45),(-1,r*.88),
+                  (0,r),(1.52,r*.65)],'Paper',n=14)
         for i,a in enumerate(angles(4)):
             x,y=s*84+63*cos(a),208+63*sin(a)
             cyl((x,y,-281),Z,5,5,'Bronze',.8,16)
@@ -243,6 +260,8 @@ def wheels():
         for ofs,r,length,mat in ((0,102,73,'Iron'),(34,90,12,'Dark'),
                                  (40,85,13,'Teal'),(46,32,5,'Pine'),(50,28,8,'Brass')):
             cyl((s*(220+ofs),140,114),X,r,length,mat,2,48)
+        lathe(c,axis,[(45,75),(47,76),(48,78),(47,80),(45,81)],'Brass',True,52)
+        lathe(c,axis,[(45,35),(48,37),(48,40),(45,42)],'Dark',True,44)
         rod((s*274,131,98),(s*274,149,130),2.6,'Bronze',.4,12)
         for a in angles(3):
             y,z=140+64*cos(a),114+64*sin(a)
@@ -256,6 +275,9 @@ def wheels():
                      (307,159),(296,165),(280,167),(270,163),(262,153),(259,144),
                      (251,143.8),(196,143.8),(175,143.8),(173,142)]]
         sweep([arch(radians(-3+186*i/36)) for i in range(37)],'Teal')
+        sweep([[(s*x,140+r*sin(t),114+r*cos(t)) for x,r in
+                [(275,164),(275,168),(279,168),(279,164)]]
+               for t in [radians(-2+184*i/44) for i in range(45)]],'Cream')
         for z in (-37,265):
             box((s*284,132,z),(43,7,14),'Brass',2)
 

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using Part = BORis.BobBenchState.Part;
 using GearKind = BORis.BobBenchState.GearKind;
@@ -12,7 +13,8 @@ namespace BORis
         WorkshopSession session;
         Workbench bench;
         Vector3 feet;
-        bool posing, onTable, dirty, stocked;
+        bool posing, onTable, dirty, stocked, gearStocked;
+        readonly List<Collider> suspended = new();
         public BobServiceRig Rig { get; private set; }
         internal CarryVolume SupportShape { get; private set; }
         MeshRenderer[] swinging;
@@ -22,6 +24,7 @@ namespace BORis
         {
             // Prepare the silhouette in the actual cradle pose, including the separate
             // tray, without adding fixed fixtures to the robot's collision volume.
+            Rig.Support(0,false,false,false);
             Rig.Pose(session.BobState,true,Load.Empty,0,Part.None,0,GearKind.Empty,0);
             Rig.HideSupports();
             SupportShape = new CarryVolume(transform,bench.Robot,model:Rig.Root,bind:bench.RobotTablePose);
@@ -98,6 +101,27 @@ namespace BORis
 
         public void Control(bool active)
         {
+            // Walking and transport still use the hidden RobotRepair shell.
+            // Its solid cover intersects both of Bob's panels at their seats.
+            // The trays are real workshop furniture and must stay solid.
+            if (active && !posing)
+            {
+                var panels = transform.Find("CoverTray");
+                var screws = transform.Find("ScrewTray");
+                foreach (var shape in GetComponentsInChildren<Collider>())
+                {
+                    if (!shape.enabled || shape.isTrigger || shape.transform.IsChildOf(panels)
+                        || shape.transform.IsChildOf(screws)) continue;
+                    suspended.Add(shape);
+                    shape.enabled = false;
+                }
+            }
+            else if (!active)
+            {
+                foreach (var shape in suspended)
+                    if (shape) shape.enabled = true;
+                suspended.Clear();
+            }
             posing = active;
             dirty = true;
             if (!active) LateUpdate();
@@ -108,14 +132,22 @@ namespace BORis
             if (posing || !bench || !session || Rig == null || !Rig.Root) return;
             bool table = bench.RobotOnTable && bench.Robot && bench.Robot.gameObject == gameObject;
             bool onMat = session.SpareDriveOnBench && !(bench.SpareDrawer && bench.SpareDrawer.InTransit);
-            if (dirty || table != onTable || stocked != onMat)
+            bool gear = session.SpareGearOnBench && !(bench.SpareDrawer && bench.SpareDrawer.GearInTransit);
+            if (dirty || table != onTable || stocked != onMat || gearStocked != gear)
             {
                 dirty = false;
                 onTable = table;
                 stocked = onMat;
-                Rig.Stock(table && stocked,session.BobState?.Replacement == true);
+                gearStocked = gear;
+                Rig.Stock(table && stocked,session.BobState?.Replacement == true,table && gear);
                 if (table)
-                    Rig.Pose(session.BobState ?? new BobBenchState(),true,Load.Empty,0,Part.None,0,GearKind.Empty,0);
+                {
+                    var state = session.BobState ?? new BobBenchState();
+                    var layout = state.table;
+                    Rig.Support(layout.raised ? 1 : 0,layout.tray,layout.cup,layout.meal);
+                    Rig.Pose(state,true,layout.meal ? Load.Meal : layout.cup ? Load.Cup : Load.Empty,
+                        0,Part.None,0,GearKind.Empty,layout.angle);
+                }
                 else
                 {
                     Rig.Apply(transform.TransformPoint(feet),transform.rotation,false,true,0,0,false,0,0,0);

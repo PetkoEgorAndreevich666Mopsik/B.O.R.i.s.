@@ -165,9 +165,11 @@ namespace BORis
                 }
             }
             SpareDrawer?.SyncDrive();
-            if (destination != null)
+            robot.TryGetComponent<ZhuzhaCustomer>(out var zhuzha);
+            if (destination != null) robot.transform.rotation = destination.rotation;
+            if (zhuzha) zhuzha.Position(destination);
+            else if (destination != null)
             {
-                robot.transform.rotation = destination.rotation;
                 SynchronizeRobotPhysics();
                 Bounds bounds = robot.InspectionPivot.GetComponentInChildren<Renderer>().bounds;
                 foreach (Renderer renderer in robot.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(renderer.bounds);
@@ -198,6 +200,7 @@ namespace BORis
             if (oldRobot.IsIntroduction) PrepareIntroduction(introductionKit);
             else if (oldRobot.IsMira) robot.PrepareMira();
             else if (oldRobot.TryGetComponent<BobCustomer>(out var bob)) bob.RestoreOn(robot);
+            else if (oldRobot.TryGetComponent<ZhuzhaCustomer>(out var zhuzha)) zhuzha.RestoreOn(robot);
             Destroy(oldRobot.gameObject);
             Focus(null);
             return robot;
@@ -285,10 +288,8 @@ namespace BORis
                             }
             inspectionPivot = liftedPart != null ? bounds.center : inspectionRoot.position;
 
-            float halfFov = Mathf.Atan(Mathf.Tan(inspectionFieldOfView * Mathf.Deg2Rad * .5f)
-                * Mathf.Min(1f, inspectionCamera.aspect));
             initialDistance = part == null ? Mathf.Max(.1f, Vector3.Distance(cameraAnchor.position, inspectionPivot))
-                : Mathf.Max(.35f, bounds.extents.magnitude / Mathf.Sin(halfFov) * 1.1f);
+                : InspectionDistance(bounds.extents.magnitude, FramingFieldOfView, inspectionCamera.aspect);
             minimumDistance = Mathf.Min(initialDistance,
                 Mathf.Max(bounds.extents.magnitude + inspectionCamera.nearClipPlane + .05f, initialDistance * .25f));
             maximumDistance = initialDistance + .55f;
@@ -392,6 +393,50 @@ namespace BORis
             SynchronizeRobotPhysics();
         }
 
+        // Inspection of a whole robot, a RepairPart or a loose model shares the
+        // same framing and input settings. Turning is relative to the player's eye.
+        internal static float InspectionDistance(float radius, float fieldOfView, float aspect)
+        {
+            float halfFov = Mathf.Atan(Mathf.Tan(fieldOfView * Mathf.Deg2Rad * .5f) * Mathf.Min(1f, aspect));
+            return Mathf.Max(.35f, radius / Mathf.Sin(halfFov) * 1.1f);
+        }
+
+        internal Vector2 InspectionDelta(Vector2 delta)
+        {
+            if (!float.IsFinite(delta.x)) delta.x = 0f;
+            if (!float.IsFinite(delta.y)) delta.y = 0f;
+            return Vector2.ClampMagnitude(delta * GameplaySettings.TurnMultiplier, maximumPointerDelta);
+        }
+
+        internal Quaternion InspectionTurn(Transform eye, Vector2 delta) =>
+            Quaternion.AngleAxis(-delta.x * rotationSensitivity, eye.up)
+            * Quaternion.AngleAxis(delta.y * rotationSensitivity, eye.right);
+
+        internal float InspectionZoom(float distance, float wheel, float min, float max) =>
+            Mathf.Clamp(distance * Mathf.Exp(-Mathf.Sign(wheel) * zoomStep), min, max);
+
+        // Moving fixtures keep their own pivot instead of spinning the client
+        // out of the cradle. The bench still owns the eye and restores it on exit.
+        internal void FrameStation(Vector3 position, Quaternion rotation)
+        {
+            if (!IsOccupied) return;
+            overviewPosition = position;
+            overviewRotation = rotation;
+            view.SetPositionAndRotation(position,rotation);
+        }
+
+        // Keep the ceiling switch in reach to the left of the work area on narrow screens.
+        float FramingFieldOfView
+        {
+            get
+            {
+                const float minimumAspect = 16f / 9f;
+                if (inspectionCamera.aspect >= minimumAspect) return inspectionFieldOfView;
+                float width = Camera.VerticalToHorizontalFieldOfView(inspectionFieldOfView, minimumAspect);
+                return Camera.HorizontalToVerticalFieldOfView(width, inspectionCamera.aspect);
+            }
+        }
+
         public bool UpdateView(Vector2 orbitDelta, float zoom)
         {
             if (view == null) return false;
@@ -402,10 +447,7 @@ namespace BORis
             bool changed = false;
             if (IsFocused && inspectionRoot != null && !robot.IsTesting && !robot.IsOnDriveStand)
             {
-                orbitDelta = new Vector2(
-                    float.IsFinite(orbitDelta.x) ? orbitDelta.x : 0f,
-                    float.IsFinite(orbitDelta.y) ? orbitDelta.y : 0f);
-                orbitDelta = Vector2.ClampMagnitude(orbitDelta * GameplaySettings.TurnMultiplier, maximumPointerDelta);
+                orbitDelta = InspectionDelta(orbitDelta);
                 if (liftedPart != null && orientCover)
                 {
                     if (orbitDelta.sqrMagnitude > 0f) orientCover = false;
@@ -418,17 +460,13 @@ namespace BORis
                 }
                 if (orbitDelta.sqrMagnitude > 0f)
                 {
-                    // Screen-relative axes make horizontal, vertical and diagonal
-                    // drags predictable while the camera itself remains stationary.
-                    Quaternion turn = Quaternion.AngleAxis(-orbitDelta.x * rotationSensitivity, view.up)
-                        * Quaternion.AngleAxis(orbitDelta.y * rotationSensitivity, view.right);
-                    inspectionRoot.rotation = turn * inspectionRoot.rotation;
+                    inspectionRoot.rotation = InspectionTurn(view, orbitDelta) * inspectionRoot.rotation;
                     if (liftedPart == null) robotDisplayRotation = inspectionRoot.rotation;
                     changed = true;
                 }
                 if (zoom != 0f)
                 {
-                    inspectionDistance = Mathf.Clamp(inspectionDistance * Mathf.Exp(-Mathf.Sign(zoom) * zoomStep), minimumDistance, maximumDistance);
+                    inspectionDistance = InspectionZoom(inspectionDistance, zoom, minimumDistance, maximumDistance);
                     changed = true;
                 }
                 Vector3 center = inspectionPivot + overviewRotation * Vector3.forward * (inspectionDistance - initialDistance);
@@ -453,7 +491,7 @@ namespace BORis
                 view.rotation = Quaternion.Slerp(view.rotation, overviewRotation, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
             }
             else view.SetPositionAndRotation(overviewPosition, overviewRotation);
-            inspectionCamera.fieldOfView = Mathf.Lerp(inspectionCamera.fieldOfView, inspectionFieldOfView,
+            inspectionCamera.fieldOfView = Mathf.Lerp(inspectionCamera.fieldOfView, FramingFieldOfView,
                 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
             return moving || changed;
         }

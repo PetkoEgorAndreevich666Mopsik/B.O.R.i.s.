@@ -24,7 +24,17 @@ namespace BORis
         {
             if (interaction == null) interaction = GetComponentInParent<InteractionController>();
             Mode = WorkbenchPointerMode.Hidden;
-            if (Time.timeScale != 0 && interaction != null && interaction.IsAtWorkbench && !interaction.AtBobBench && interaction.Session?.Arrival?.BlocksInput != true)
+            if (Time.timeScale != 0 && interaction && interaction.ZhuzhaStation is { } cleaner && cleaner && !cleaner.Reading)
+            {
+                if (!cleaner.HidePointer) Mode = cleaner.CanPoint ? WorkbenchPointerMode.Hand : WorkbenchPointerMode.Dot;
+                Cursor.visible = false;
+            }
+            else if (Time.timeScale != 0 && interaction && interaction.BobStation is { } bob && bob && !bob.Reading)
+            {
+                if (!bob.HidePointer) Mode = bob.CanPoint ? WorkbenchPointerMode.Hand : WorkbenchPointerMode.Dot;
+                Cursor.visible = false;
+            }
+            else if (Time.timeScale != 0 && interaction != null && interaction.IsAtWorkbench && !interaction.AtSpecialBench && interaction.Session?.Arrival?.BlocksInput != true)
             {
                 bool overUI = interaction.IsPointerOverUI;
                 bool tool = interaction.BrushSelected || interaction.SolderingSelected

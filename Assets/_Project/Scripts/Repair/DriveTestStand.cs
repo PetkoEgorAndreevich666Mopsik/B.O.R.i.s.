@@ -1,5 +1,7 @@
 using System.Collections;
 using UnityEngine;
+using UnityEngine.UI;
+using static BORis.MiraMesh.Finish;
 
 namespace BORis
 {
@@ -15,8 +17,14 @@ namespace BORis
         Quaternion spindleRest;
         Vector3 returnPosition;
         Quaternion returnRotation;
+        Transform adapter;
+        Mesh frame, key;
+        Material[] finish;
+        Text screen;
+        bool showingDrive;
 
         public Transform Socket => socket;
+        public Collider StartButton { get; private set; }
         public RepairPart Part { get; private set; }
         public RepairPart LastTestedPart { get; private set; }
         public bool IsTesting => routine != null;
@@ -34,12 +42,102 @@ namespace BORis
 
         void Update()
         {
+            if (showingDrive) return;
             if (robot != null && (Part == null || !Part.isActiveAndEnabled || !robot.isActiveAndEnabled
                 || workbench == null || workbench.Robot != robot || !workbench.IsOccupied)) Cancel();
-            if (display != null) display.text = IsTesting ? "ВРАЩЕНИЕ…"
-                : Part != null ? "ЛКМ — ТЕСТ"
-                : LastTestedPart != null ? LastTestedPart.StandResult == DriveTestResult.Smooth ? "РОВНОЕ ВРАЩЕНИЕ" : "ВРАЩЕНИЕ ПРЕРЫВАЕТСЯ"
-                : "СТЕНД ПРИВОДА";
+            if (display != null) display.text = Readout(Part, IsTesting,
+                LastTestedPart ? LastTestedPart.StandResult == DriveTestResult.Smooth : null, false);
+        }
+
+        static string Readout(bool loaded, bool testing, bool? passed, bool open, bool compact = false) =>
+            testing ? "ВРАЩЕНИЕ…" : open ? "РУЧНАЯ ПРОБА"
+            : loaded && compact && !RepairHUD.ShowControlHints ? "ГОТОВ К ПУСКУ"
+            : loaded ? "ЛКМ — ТЕСТ"
+            : compact && passed is true ? "РОВНОЕ\nВРАЩЕНИЕ"
+            : compact && passed is false ? "ВРАЩЕНИЕ\nПРЕРЫВАЕТСЯ"
+            : passed is true ? "РОВНОЕ ВРАЩЕНИЕ" : passed is false ? "ВРАЩЕНИЕ ПРЕРЫВАЕТСЯ"
+            : "СТЕНД ПРИВОДА";
+
+        // An articulated module has its own shaft and stays in its fixture after
+        // the run. Use the same instrument without taking ownership of a RepairPart.
+        public void ShowDrive(bool onPad, bool spinning, bool? lastPassed, bool open)
+        {
+            if (!showingDrive)
+            {
+                if (!adapter) BuildAdapter();
+                adapter.gameObject.SetActive(true);
+                showingDrive = true;
+            }
+            screen.text = Readout(onPad && !lastPassed.HasValue, spinning, lastPassed, onPad && open, true);
+            StartButton.transform.localPosition = new Vector3(.187f, spinning ? .080f : .089f, 0);
+            finish[(int)Copper].color = !onPad || open ? new Color(.46f, .52f, .48f)
+                : spinning ? new Color(.93f, .47f, .12f) : new Color(1f, .74f, .31f);
+        }
+
+        public void ClearDrive()
+        {
+            if (!showingDrive) return;
+            showingDrive = false;
+            if (adapter) adapter.gameObject.SetActive(false);
+        }
+
+        void BuildAdapter()
+        {
+            adapter = new GameObject("Drive stand adapter").transform;
+            adapter.SetParent(transform, false);
+
+            // The prefab's front-facing TextMesh is intentionally disabled in
+            // CoastalWorkshop. Leave it alone. Face the operator from the top,
+            // 6 mm above the glass and to the left of the physical key.
+            var panel = new GameObject("Drive stand LCD", typeof(Canvas)).GetComponent<Canvas>();
+            panel.renderMode = RenderMode.WorldSpace;
+            panel.transform.SetParent(adapter, false);
+            panel.transform.SetLocalPositionAndRotation(new Vector3(-.056f, .076f, 0), Quaternion.Euler(90, 0, 0));
+            panel.transform.localScale = Vector3.one * .0005f;
+            ((RectTransform)panel.transform).sizeDelta = new Vector2(704, 340);
+            screen = new GameObject("Drive status", typeof(Text)).GetComponent<Text>();
+            screen.transform.SetParent(panel.transform, false);
+            screen.rectTransform.sizeDelta = new Vector2(704, 340);
+            screen.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            screen.fontStyle = FontStyle.Bold;
+            screen.fontSize = 78;
+            screen.alignment = TextAnchor.MiddleCenter;
+            screen.color = new Color(.035f, .13f, .12f);
+            screen.raycastTarget = false;
+
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            finish = new Material[(int)Brass + 1];
+            void Paint(MiraMesh.Finish slot, Color color)
+            {
+                finish[(int)slot] = new Material(shader) { name = slot.ToString(), color = color,
+                    hideFlags = HideFlags.HideAndDontSave };
+            }
+            Paint(Ink, new Color(.07f, .14f, .15f));
+            Paint(Copper, Color.white);
+            Paint(Brass, new Color(.73f, .52f, .28f));
+
+            // A 55 mm gap separates the rear edge of the instrument from the
+            // wider module cradle. Pair the two with short contact rails.
+            var fixedParts = new MiraMesh();
+            foreach (int sign in new[] { -1, 1 })
+            {
+                float x = 27 + sign * 171;
+                fixedParts.Box(Ink, x, 183, 36, 94, -15, 9, 3);
+                fixedParts.Box(Brass, x, 183, 15, 94, 7, 13, 2);
+            }
+            fixedParts.Turn(Ink, 187, 0, 32, (49, 69), (49, 75), (46, 78), (0, 78));
+            fixedParts.Turn(Brass, 187, 0, 32, (46, 78), (45, 80), (40, 80), (39, 78));
+            frame = fixedParts.Build(adapter, "Drive stand contacts", finish);
+            var cap = new MiraMesh();
+            cap.Turn(Copper, 0, 0, 32, (37, -12), (37, -3), (34, 0), (0, 0));
+            Vector3 corner = new(-10, 1, 17);
+            cap.Quad(Ink, new(-10, 1, -17), corner, corner, new(18, 1, 0));
+            key = cap.Build(adapter, "DriveStandStart", finish);
+            var button = adapter.GetChild(adapter.childCount - 1).gameObject.AddComponent<BoxCollider>();
+            // Rise above the broad hit box used to pick the instrument itself.
+            button.center = new Vector3(0, .017f, 0);
+            button.size = new Vector3(.107f, .066f, .107f);
+            StartButton = button;
         }
 
         public bool CanLoad(RobotRepair owner, RepairPart part, out string reason)
@@ -133,6 +231,13 @@ namespace BORis
         }
 
         void OnApplicationFocus(bool focused) { if (!focused) Cancel(); }
-        void OnDisable() => Cancel();
+        void OnDisable() { ClearDrive(); Cancel(); }
+
+        void OnDestroy()
+        {
+            if (frame) Destroy(frame);
+            if (key) Destroy(key);
+            if (finish != null) foreach (var paint in finish) if (paint) Destroy(paint);
+        }
     }
 }

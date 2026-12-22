@@ -9,41 +9,81 @@ from zh_parts import *
 
 
 def _tufts(x):
-    # Flared bundles with a scalloped rim, narrow grooves and fine highlighted
-    # strands. They share the brush's transform, including when it is removed.
-    count = 40
-    for i in range(count):
-        centre = i * 2 * pi / count
-        width = .974 * pi / count
-        root = 92.2 + .65 * sin(i * 7)
-        edge = 134.25 + .75 * cos(i * 3)
-        inner = 96 + 1.35 * sin(i * 17)
+    """Two staggered rings of drilled bunches, one mesh per removable disc."""
+    from random import Random
+    rng = Random(321 if x > 0 else 917)
+    verts, faces, tones = [], [], []
+    # Each fibre is a closed, tapered triangular section. Shared side normals
+    # keep the highlights soft without additional radial subdivisions.
+    for row, (count, fibres, radius, reach) in enumerate(((30, 51, 87.4, 122),
+                                                        (27, 34, 74.5, 99))):
+        for i in range(count):
+            a = 2*pi*(i + .52*row)/count
+            u, v = cos(a), sin(a)
+            bow = rng.uniform(-3, 3)
+            fan = rng.uniform(.88, 1.02)
+            lean = rng.uniform(9, 14)*(1 if x > 0 else -1)
+            warm = rng.uniform(-.11, .11)
+            # A dark ferrule holds the ends just inside the metal rim.
+            cyl((x+radius*u, 55.2-row*1.9, -210+radius*v), Y,
+                6.86-row*1.02, 4.2, 'Pine', n=12)
+            for j in range(fibres):
+                # Sunflower packing keeps the cut ends distinct even from below.
+                phi = 2.399963*j + i*.8 + rng.uniform(-.019,.019)
+                k = ((j+.4)/fibres)**.5
+                radial, lateral = k*cos(phi), k*sin(phi)
+                spread = rng.uniform(-.38,.38)
+                flick = rng.uniform(-.43,.43)
+                r0 = radius + radial*(6.25-row)
+                r1 = reach + radial*10.9*fan + spread + bow*.47
+                tip = max(0, rng.uniform(-1, 2.2) + k*.55)
+                if j%19 == 7:
+                    tip += rng.uniform(1, 4)
+                    flick += 2.9*lateral
+                w = rng.uniform(.78,.89)*(1-.04*row)
+                # Nearest spiral neighbours are 5, 8, 13 or 21 samples apart.
+                # Stagger their triangular faces to avoid parallel, touching sides.
+                rot = a + (j % 9)*(2*pi/27) + rng.uniform(-.013,.013)
+                sample = rng.random()+warm-.1*row
+                shade = 0 if sample < .12 else 1 if sample < .58 else 2 if sample < .91 else 3
+                root = rng.uniform(57.9, 59.65)-row*1.8
+                cut = [rng.uniform(0, .94) for _ in range(3)]
+                lowest = min(cut)
+                base = len(verts)
+                for h,t in enumerate((0, .36, .73, 1)):
+                    r = r0 + (r1-r0)*(.58*t+.42*t*t) + bow*t*(1-t)
+                    z = lateral*(6.67-row + 5.45*t*fan) + flick*t*t + lean*t*t
+                    y = root*(1-t) + tip*t
+                    for l in range(3):
+                        th = rot + l*2*pi/3 + t*.28
+                        d = w*(1,1.24,1.43,1.36)[h]
+                        R, T = r+d*cos(th), z+d*sin(th)
+                        end = cut[l]-lowest if h==3 else .38*sin(th)*(1-t)
+                        verts.append((x+u*R-v*T, y+end, -210+v*R+u*T))
+                        if h:
+                            p = base+(h-1)*3
+                            b, c = p+l, p+(l+1)%3
+                            faces.append((b,c,c+3,b+3))
+                            tones.append(shade)
+                faces.extend([(base,base+2,base+1),(base+9,base+10,base+11)])
+                tones.extend((0,min(3,shade+1)))
 
-        def strand(a, y, r):
-            return (x + r * cos(a), y, -210 + r * sin(a))
-
-        # Each cross section is a solid tuft. Slight irregularity keeps the
-        # band from reading as a single corrugated plastic skirt.
-        def ring(y, r, inside):
-            return [strand(centre + width * (k / 3 - 1), y,
-                           r + (.34 if k % 2 else -.45))
-                    for k in range(7)] + [
-                strand(centre + width * d, y, inside) for d in (1, 0, -1)]
-
-        sweep([ring(.24, edge, inner), ring(59, root, 72)],
-              ('Straw', 'Straw', 'StrawLight', 'Straw', 'StrawDark')[i % 5])
-        # Comb marks on the contact face, also visible with the disk removed.
-        for j in (-1,0,1):
-            a=centre+j*width*.59
-            sweep([[strand(a+d, h, r) for d,h in
-                    ((-.006,.5),(.006,.5),(.004,0),(-.004,0))]
-                   for r in (inner+1.5,edge-1.5)], 'StrawDark' if j else 'StrawLight')
-        for j, tone in enumerate(('StrawDark', 'StrawLight', 'Straw')):
-            a = centre + width * ((j - 1) * .65 + .025 * sin(i + j))
-            # Tapered glints, set into the edge so no filament floats clear.
-            sweep([[strand(a + da, y, r + dr) for da, dr in
-                    [(-.008, -.45), (.008, -.45), (.004, .42), (-.004, .42)]]
-                   for y, r in ((.55, edge - .31), (58, root + .68))], tone)
+    mesh = bpy.data.meshes.new('Tufts')
+    mesh.from_pydata([point(p) for p in verts], [], faces)
+    for tone in ('StrawDark','Straw','StrawLight','Paper'):
+        mesh.materials.append(materials[tone])
+    mesh.polygons.foreach_set('material_index',tones)
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    for f in bm.faces:
+        f.smooth = len(f.verts)==4
+    for e in bm.edges:
+        e.smooth = all(f.smooth for f in e.link_faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+    parts['BrushL' if x>0 else 'BrushR'].append(mesh)
 
 
 def _disc(x, side):
@@ -67,6 +107,18 @@ def _disc(x, side):
                  (82, 59), (81, 45), (79, 39), (76, 32)], 'Honey', True, 44)
     lathe(c, Y, [(51, 48), (51, 50), (52.5, 50.8), (54, 47.8)],
           'Pine', True, 44)
+    # Rolled lip, brass bead and indexing ticks on the replaceable rim.
+    lathe(c, Y, [(57,95),(58,97.35),(61,97.45),(62,96.4),(62,95)],
+          'Pine', True, 64)
+    lathe(c, Y, [(70,95.2),(70.3,96.65),(72,96.45),(72.6,95.05),(72,94)],
+          'Brass', True, 64)
+    for k in range(3):
+        a = pi*(.5 + k*2/3)
+        sweep([[(x + r*cos(a+d), y, -210+r*sin(a+d))
+                for d in (-.048,.048)] +
+               [(x + (r-1.85)*cos(a+d), y, -210+(r-1.85)*sin(a+d))
+                for d in (.048,-.048)]
+               for y,r in ((63,97.65),(69,97.19))], 'Cream')
     for t in angles(4):
         dx, dz = 63 * cos(t), 63 * sin(t)
         lathe((x + dx, 0, -210 + dz), Y,

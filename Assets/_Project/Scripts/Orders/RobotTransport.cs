@@ -15,6 +15,7 @@ namespace BORis
         bool fromDelivery;
         CarryVolume volume;
         BobCustomer bob;
+        ZhuzhaCustomer zhuzha;
         Vector3 platformOffset;
         Pose preview;
         bool previewing;
@@ -74,10 +75,17 @@ namespace BORis
                 reason = "Борис сам идёт к стойке";
             else if (!isActiveAndEnabled || Robot == null || !Robot.isActiveAndEnabled || workbench.IsOccupied || IsCarrying)
                 reason = "Робот недоступен для переноса";
+            else if (session != null && session.ZhuzhaState != null)
+            {
+                if (workbench.RobotOnTable && !session.IsRepairComplete)
+                    reason = session.ZhuzhaState.Goal;
+            }
             else if (session != null && session.BobState != null)
             {
-                // Reception and a legacy return can always go back to the bench.
-                if (workbench.RobotOnTable && !session.IsRepairComplete)
+                // Keep the client on the hinged cradle until the lever has been released.
+                if (workbench.RobotOnTable && session.BobState.table.raised)
+                    reason = "Верните поднос на стол и опустите опору";
+                else if (workbench.RobotOnTable && !session.IsRepairComplete)
                     reason = session.ParcelPending ? "Сначала заберите коробку с ленты"
                         : session.BobState.Complete ? "Проверьте поднос с обедом" : "Сначала соберите Боба";
             }
@@ -98,7 +106,8 @@ namespace BORis
                 bob.Control(false);
                 bob.BeginCarry(previousPlace == null);
             }
-            volume = new CarryVolume(held, Robot, model: bob ? bob.Rig.Root : null);
+            Robot.TryGetComponent(out zhuzha);
+            volume = new CarryVolume(held, Robot, model: bob ? bob.Rig.Root : zhuzha ? zhuzha.Rig.Root : null);
             if (previousPlace == null)
             {
                 held.SetPositionAndRotation(start.position, start.rotation);
@@ -127,7 +136,7 @@ namespace BORis
             if (!previewing || Blocked)
             {
                 Quaternion facing = Quaternion.Euler(0f, view.transform.eulerAngles.y, 0f);
-                float reach = Robot.IsMira || bob ? 1.47f : 1.2f;
+                float reach = Robot.IsMira || bob || zhuzha ? 1.47f : 1.2f;
                 target = new Pose(view.transform.position + facing * (new Vector3(.28f, -.55f, reach) - volume.Bounds.center), facing);
             }
             else target.position += Vector3.up * .085f;
@@ -138,7 +147,7 @@ namespace BORis
 
         void FrameCarry(Camera view, Pose goal)
         {
-            if (!Robot.IsMira && !bob) return;
+            if (!Robot.IsMira && !bob && !zhuzha) return;
             if (carryView != view)
             {
                 carryView = view;
@@ -201,7 +210,7 @@ namespace BORis
                 return onTable ? workbench.transform : null;
             }
             onTable = hit && target.collider.GetComponentInParent<Workbench>() == workbench;
-            if (session != null && session.BobState != null && !session.IsRepairComplete)
+            if (session != null && (session.BobState != null || session.ZhuzhaState != null) && !session.IsRepairComplete)
                 return onTable ? workbench.transform : null;
             bool onDelivery = deliveryZone != null && deliveryZone.Raycast(ray, out RaycastHit zoneHit, reach)
                 && (!hit || target.collider == deliveryZone || zoneHit.distance <= target.distance + .05f);
@@ -306,6 +315,7 @@ namespace BORis
             landingPlace = null;
             volume = null;
             bob = null;
+            zhuzha = null;
             IsAimingAtSupport = false;
             if (tablePlacementHint != null) tablePlacementHint.SetActive(false);
             if (windowPlacementHint != null) windowPlacementHint.SetActive(false);

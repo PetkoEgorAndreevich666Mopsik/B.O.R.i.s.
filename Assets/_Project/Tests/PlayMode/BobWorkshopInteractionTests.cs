@@ -9,7 +9,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Part = BORis.BobBenchState.Part;
 
-public sealed class BobWorkshopInteractionTests
+public sealed partial class BobWorkshopInteractionTests
 {
     const string HoldMode = "BORis.Input.ToggleHold";
     readonly InputTestFixture input = new();
@@ -153,15 +153,15 @@ public sealed class BobWorkshopInteractionTests
         Assert.That(interaction.IsInspecting || interaction.ShowReticle, Is.False);
         Assert.That(interaction.Screwdriver, Is.Null);
         var pointer = Object.FindAnyObjectByType<WorkbenchPointer>();
-        if (pointer) Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Hidden));
+        if (pointer) Assert.That(pointer.Mode, Is.Not.EqualTo(WorkbenchPointerMode.Hidden));
     }
 
-    IEnumerator Press(Key key)
+    IEnumerator Press(Key key, bool expectMotion = true)
     {
         PlayInput.Set(keys[key], true);
         yield return null;
         yield return null;
-        if (key == Key.Space) Assert.That(repair.Busy, Is.True, "The tray must move on Space");
+        if (key == Key.Space) Assert.That(repair.Busy, Is.EqualTo(expectMotion), "Unexpected motion after Space");
         PlayInput.Set(keys[key], false);
         yield return null;
         yield return new WaitUntil(() => (!repair || !repair.Busy) && !player.IsReturning,
@@ -169,40 +169,28 @@ public sealed class BobWorkshopInteractionTests
     }
 
     [UnityTest]
-    public IEnumerator StartingGearboxClosesLidSeatsDriveAndRecordsResult()
+    public IEnumerator CeilingSwitchStaysInPlaceAndWorksDuringBobsOrder()
     {
-        var transport = session.Transport;
-        Assert.That(transport.TryPickUp(out var reason), Is.True, reason);
+        var socket = GameObject.Find("Ceiling cord socket").transform;
+        var home = socket.position;
+        var control = GameObject.Find("Workbench lamp switch").GetComponent<Collider>();
+        var drop = control.bounds.center;
+        Assert.That(session.Transport.TryPickUp(out var reason), Is.True, reason);
         var mat = bench.transform.Find("ServiceMat").GetComponent<Collider>();
-        Assert.That(transport.TryDrop(new Ray(mat.bounds.center + Vector3.up * .5f, Vector3.down),1f), Is.True);
-        var state = session.BobState;
-        BobOrderTests.PutOnStand(state);
-        Assert.That(state.Toggle(Part.DriveLid), Is.Null);
+        Assert.That(session.Transport.TryDrop(new Ray(mat.bounds.center + Vector3.up * .5f, Vector3.down), 1), Is.True);
         yield return Enter();
-        yield return Press(Key.Space);
-        Assert.That(state.Off(Part.Drive) || state.Off(Part.DriveLid), Is.False);
-        Assert.That(state.TestedDrive, Is.True);
-        Assert.That(state.Off(Part.DriveA) && state.Off(Part.Plug), Is.True);
-        var rig = session.ActiveRobot.GetComponent<BobCustomer>().Rig;
-        foreach (var part in new[] { Part.DriveA, Part.DriveB, Part.Low, Part.Belt, Part.Tension, Part.Plug })
-        {
-            bool screw = part is Part.DriveA or Part.DriveB;
-            Vector2 point = screw || part == Part.Plug
-                ? (Vector2)player.View.WorldToScreenPoint(rig.Seat(part)) : repair.ScreenPoint(part);
-            if (part == Part.DriveA)
-            {
-                yield return PlayInput.Gesture(true, point);
-                yield return new WaitForSeconds(.32f);
-                yield return PlayInput.Gesture(false);
-                Assert.That(state.Off(part), Is.True);
-                Assert.That(Vector3.Distance(rig.Node("DriveA").position,rig.Seat(part)), Is.LessThan(.26f));
-            }
-            yield return PlayInput.Gesture(true, point);
-            yield return new WaitUntil(() => !repair.Busy, System.TimeSpan.FromSeconds(4),
-                () => Assert.Fail("Timed out installing " + part));
-            yield return PlayInput.Gesture(false);
-            Assert.That(state.Off(part), Is.False, "Failed to install " + part);
-        }
+        Assert.That(socket.position, Is.EqualTo(home));
+        Assert.That(Vector3.Distance(control.bounds.center, drop), Is.LessThan(.001f));
+        var point = player.View.WorldToViewportPoint(drop);
+        Assert.That(point.x, Is.InRange(.02f, .98f));
+        Assert.That(point.y, Is.InRange(.02f, .98f));
+        yield return BobFrame("lamp-bob");
+        var light = GameObject.Find("TaskLight").GetComponent<Light>();
+        bool wasOn = light.enabled;
+        yield return PlayInput.Click(player.View.WorldToScreenPoint(control.bounds.center));
+        Assert.That(light.enabled, Is.Not.EqualTo(wasOn));
+        yield return Press(Key.Escape);
+        Assert.That(socket.position, Is.EqualTo(home));
     }
 
     [UnityTest]
@@ -217,7 +205,7 @@ public sealed class BobWorkshopInteractionTests
         BobOrderTests.PutOnStand(session.BobState);
         Assert.That(session.SaveBob(session.BobState), Is.True);
         yield return Enter();
-        yield return Press(Key.X);
+        Assert.That(bob.Rig.StockDrive.gameObject.activeInHierarchy, Is.False);
         Assert.That(session.BobState.Replacement, Is.False);
         yield return Press(Key.Escape);
         Assert.That(session.TryOrderSpareDrive(true,out reason), Is.True, reason);
@@ -227,14 +215,16 @@ public sealed class BobWorkshopInteractionTests
         Assert.That(session.Window.TryOpenDriveParcel(box,out reason), Is.True, reason);
         Assert.That(session.TryMoveSpareDrive(true,out reason), Is.True, reason);
         yield return Enter();
-        yield return Press(Key.X);
+        yield return ClickWorld(bob.Rig.StockDrive.position);
+        yield return ClickWorld(bob.Rig.Node("Drive").position);
         Assert.That(session.BobState.Replacement, Is.True);
         Assert.That(bob.Rig.Wheel(BobBenchState.GearKind.Worn).gameObject.activeInHierarchy, Is.False);
         Assert.That(session.NetReward, Is.EqualTo(75));
         yield return Press(Key.Escape);
         Assert.That(session.TryMoveSpareDrive(false,out _), Is.False);
         yield return Enter();
-        yield return Press(Key.X);
+        yield return ClickWorld(bob.Rig.StockDrive.position);
+        yield return ClickWorld(bob.Rig.Node("Drive").position);
         Assert.That(session.BobState.Replacement, Is.False);
         yield return Press(Key.Escape);
         Assert.That(session.TryMoveSpareDrive(false,out reason), Is.True, reason);
@@ -249,6 +239,12 @@ public sealed class BobWorkshopInteractionTests
         var mat = bench.transform.Find("ServiceMat").GetComponent<Collider>();
         Assert.That(transport.TryDrop(new Ray(mat.bounds.center + Vector3.up * .5f, Vector3.down), 1f), Is.True);
         var state = session.BobState;
+        Assert.That(session.TryOrderSpareGear(out reason), Is.True, reason);
+        yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
+            () => Assert.Fail(session.Window.ParcelStatus));
+        var box = GameObject.Find("SpareGearParcel").GetComponent<Collider>();
+        Assert.That(session.Window.TryOpenDriveParcel(box,out reason),Is.True,reason);
+        Assert.That(session.TryMoveSpareGear(true,out reason),Is.True,reason);
         BobOrderTests.PutOnStand(state);
         Assert.That(state.Toggle(Part.DriveLid), Is.Null);
         Assert.That(state.SwapGear(BobBenchState.GearKind.Empty), Is.Null);
@@ -265,8 +261,11 @@ public sealed class BobWorkshopInteractionTests
         yield return Press(Key.Escape);
         Assert.That(player.GetComponent<RepairHUD>().IsJournalOpen, Is.False);
         Assert.That(interaction.IsAtWorkbench, Is.True);
-        yield return Press(Key.Digit2);
-        yield return Press(Key.Space);
+        var rig = session.ActiveRobot.GetComponent<BobCustomer>().Rig;
+        yield return SetUpTray(rig);
+        yield return MoveDish(rig,"Cup",rig.CupSeat);
+        Assert.That(state.table.cup && !state.table.meal, Is.True);
+        yield return TestPhysicalTray(rig,false,"support-08-repaired-cup");
         Assert.That(state.Finished, Is.False);
         yield return Press(Key.Escape);
         Assert.That(interaction.IsAtWorkbench || bench.IsOccupied || repair, Is.False);
@@ -275,11 +274,22 @@ public sealed class BobWorkshopInteractionTests
         Assert.That(transport.TryPickUp(out _), Is.False);
         PlayerPrefs.SetInt(HoldMode, 1);
         yield return Enter();
-        yield return Press(Key.Digit3);
-        yield return Press(Key.Space);
+        yield return new WaitForSeconds(.5f);
+        Assert.That(state.table.raised && state.table.tray && state.table.cup, Is.True);
+        Assert.That(Vector3.Distance(rig.Node("Cup").position,rig.CupSeat.position), Is.LessThan(.005f));
+        yield return BobFrame("support-09-restored");
+        yield return MoveDish(rig,"Meal",rig.MealSeat);
+        Assert.That(state.table.cup && state.table.meal, Is.True);
+        yield return TestPhysicalTray(rig,false,"support-10-success");
         Assert.That(state.Finished && session.IsRepairComplete, Is.True);
         yield return Press(Key.Escape);
         Assert.That(interaction.IsAtWorkbench || bench.IsOccupied || repair, Is.False);
+        Assert.That(transport.TryPickUp(out _), Is.False, "The support is still raised");
+        yield return Enter();
+        yield return new WaitForSeconds(.5f);
+        yield return PutAwayTray(rig);
+        Assert.That(state.Finished && session.IsRepairComplete, Is.True);
+        yield return Press(Key.Escape);
         RobotTransportTestFlow.Deliver(session);
         Assert.That(session.CanDeliverOrder(out reason), Is.True, reason);
     }

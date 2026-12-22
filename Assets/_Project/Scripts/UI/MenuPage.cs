@@ -7,6 +7,7 @@ namespace BORis
 {
     public abstract class MenuPage : MonoBehaviour
     {
+        protected static readonly string[] Authors = { "Бакалдин Кирилл", "Мадреимов Алан", "Петько Егор", "Трепов Михаил" };
         Font typeface;
         protected Font face => typeface != null ? typeface : typeface =
             Font.CreateDynamicFontFromOSFont(new[] { "Bahnschrift", "Segoe UI", "Arial" }, 32);
@@ -123,6 +124,7 @@ namespace BORis
 
         protected static string Activity(WorkshopProgress data)
         {
+            if (data.ending != ShiftEnding.None) return ShiftEpilogue.Activity(data.ending);
             if (data.nextOrder == "boris-introduction")
             {
                 if (data.introductionRepair.spoken) return "Борис   ·   Первые шаги";
@@ -133,9 +135,10 @@ namespace BORis
                 if (data.arrival.unlocked) return "Первая смена   ·   Мастерская";
                 return "Первая смена   ·   Прибытие";
             }
-            string client = (string.IsNullOrEmpty(data.activeOrder) ? data.nextOrder : data.activeOrder) switch
+            string client = (string.IsNullOrEmpty(data.activeOrder) ? data.QueuedOrder : data.activeOrder) switch
             {
-                "A-001" or "C" => "Мира", "B-001" => "Боб", "D-001" => "Алекс", "E-001" => "Саша", _ => "C-07"
+                "A-001" or "C" => "Мира", "B-001" => "Боб", OrderDefinition.ZhuzhaId => "Жужа",
+                "D-001" => "Алекс", "E-001" => "Саша", _ => "C-07"
             };
             if (data.parcelAtWindow) return client + "   ·   Посылка у окна";
             if (data.visitorCalled) return client + "   ·   У окна";

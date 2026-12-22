@@ -7,7 +7,7 @@ namespace BORis
 {
     // The repair root also owns stationary trays. Only the inspection pivot
     // moves. The agent supplies the floor trajectory, never a second pose.
-    public sealed class BorisWalk : MonoBehaviour
+    public sealed partial class BorisWalk : MonoBehaviour
     {
         const float HipOffset = .383f;
         const float LegLength = .60f;
@@ -136,13 +136,18 @@ namespace BORis
         {
             menuArm = left.GetComponentInParent<BorisMount>();
             pivot.SetPositionAndRotation(ramp.Counter + new Vector3(.22f, BodyHeight, 0), MenuFacing);
+            PlantFeet();
+            PoseInMenu(0);
+        }
+
+        void PlantFeet()
+        {
             for (int i = 0; i < 2; i++)
             {
                 scale[i] = legs[i].localScale;
                 planted[i] = CurrentSole(i);
                 feet[i].SetParent(legs[i].parent, true);
             }
-            PoseInMenu(0);
         }
 
         internal void PoseInMenu(float elapsed)
@@ -267,13 +272,13 @@ namespace BORis
 
         void OnDestroy() => ReleaseFloor();
 
-        bool Blocked(Vector3 start, Vector3 end)
+        bool Blocked(Vector3 start, Vector3 end, float clearance = .85f)
         {
             if (!player) return false;
             Vector3 delta = player.position - start, line = end - start;
             delta.y = line.y = 0f;
             float fraction = Mathf.Clamp01(Vector3.Dot(delta, line) / Mathf.Max(.0001f, line.sqrMagnitude));
-            return (delta - line * fraction).sqrMagnitude < .85f * .85f;
+            return (delta - line * fraction).sqrMagnitude < clearance * clearance;
         }
 
         static float Ease(float t, float start, float end) =>
@@ -431,7 +436,7 @@ namespace BORis
             agent.isStopped = true;
         }
 
-        IEnumerator WaitForClearance(Vector3 centre, Quaternion facing, Vector3 ahead, bool onBench)
+        IEnumerator WaitForClearance(Vector3 centre, Quaternion facing, Vector3 ahead, bool onBench, float clearance = .85f)
         {
             WaitingForPlayer = true;
             // Complete the lifted foot rather than freezing it in mid-air.
@@ -446,7 +451,7 @@ namespace BORis
             planted[swinging] = foot;
             progress = 0f;
             swinging = 1 - swinging;
-            while (Blocked(centre, ahead)) yield return null;
+            while (Blocked(centre, ahead, clearance)) yield return null;
             WaitingForPlayer = false;
         }
 

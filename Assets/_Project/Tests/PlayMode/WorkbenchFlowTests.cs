@@ -39,10 +39,10 @@ public sealed class WorkbenchFlowTests
 
     IEnumerator KeyPress(Key key)
     {
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+        PlayInput.Set(keyboard[key], true);
         yield return null;
         yield return null;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        PlayInput.Set(keyboard[key], false);
         yield return null;
         yield return null;
         if (key == Key.Escape) yield return new WaitForSeconds(.5f);
@@ -74,19 +74,19 @@ public sealed class WorkbenchFlowTests
         Vector3 position = player.transform.position;
         Quaternion rotation = player.transform.rotation;
         Quaternion benchView = view.rotation;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+        PlayInput.Set(keyboard.wKey, true);
         InputSystem.QueueStateEvent(mouse, new MouseState { delta = new Vector2(200, 150) });
         yield return new WaitForSeconds(.15f);
         Assert.That(Vector3.Distance(player.transform.position, position), Is.LessThan(.001f));
         Assert.That(Quaternion.Angle(player.transform.rotation, rotation), Is.LessThan(.001f));
         Assert.That(Quaternion.Angle(view.rotation, benchView), Is.LessThan(.001f));
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        PlayInput.Set(keyboard.wKey, false);
         yield return KeyPress(Key.Escape);
         Assert.That(interaction.IsAtWorkbench, Is.False);
         Assert.That(view.parent, Is.EqualTo(player.transform));
         Assert.That(Vector3.Distance(view.localPosition, originalLocal), Is.LessThan(.001f));
         Assert.That(Quaternion.Angle(view.localRotation, originalRotation), Is.LessThan(.001f));
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+        PlayInput.Set(keyboard.wKey, true);
         yield return new WaitForSeconds(.15f);
         Assert.That(player.transform.position.z - position.z, Is.GreaterThan(.15f));
     }
@@ -102,12 +102,12 @@ public sealed class WorkbenchFlowTests
         interaction.ExitWorkbench();
         Assert.That(player.IsReturning, Is.True);
         Assert.That(Vector3.Distance(player.View.transform.localPosition, start), Is.LessThan(.001f));
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+        PlayInput.Set(keyboard.wKey, true);
         yield return new WaitForSeconds(.15f);
         Assert.That(Vector3.Distance(player.View.transform.localPosition, start), Is.GreaterThan(.01f));
         Assert.That(Vector3.Distance(player.View.transform.localPosition, originalPosition), Is.GreaterThan(.01f));
         Assert.That(Vector3.Distance(player.transform.position, playerPosition), Is.LessThan(.001f));
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        PlayInput.Set(keyboard.wKey, false);
         yield return new WaitForSeconds(.4f);
         Assert.That(player.IsReturning, Is.False);
         Assert.That(Vector3.Distance(player.View.transform.localPosition, originalPosition), Is.LessThan(.001f));
@@ -127,7 +127,7 @@ public sealed class WorkbenchFlowTests
         }
         float startZ = player.transform.position.z;
         float startTime = Time.time;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+        PlayInput.Set(keyboard.wKey, true);
         yield return new WaitForSeconds(.15f);
         float expectedDistance = 3f * (Time.time - startTime);
         Assert.That(player.transform.position.z - startZ, Is.InRange(expectedDistance * .65f, expectedDistance * 1.35f));
@@ -192,7 +192,7 @@ public sealed class WorkbenchFlowTests
         Assert.That(interaction.IsAtWorkbench, Is.False);
         Assert.That(player.View.transform.parent, Is.EqualTo(player.transform));
         float startZ = player.transform.position.z;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+        PlayInput.Set(keyboard.wKey, true);
         yield return new WaitForSeconds(.15f);
         Assert.That(player.transform.position.z - startZ, Is.GreaterThan(.15f));
     }

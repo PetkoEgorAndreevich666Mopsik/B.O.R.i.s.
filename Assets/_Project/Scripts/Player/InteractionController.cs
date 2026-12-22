@@ -42,6 +42,9 @@ namespace BORis
         InputAction orbit, orbitDelta, alignInspection;
         Workbench activeWorkbench;
         BobBench bobBench;
+        internal BobBench BobStation => bobBench;
+        ZhuzhaBench zhuzhaBench;
+        internal ZhuzhaBench ZhuzhaStation => zhuzhaBench;
         OrderDesk activeOrderDesk;
         EquipmentShop activeEquipmentShop;
         ScrewdriverTool screwdriver;
@@ -74,13 +77,14 @@ namespace BORis
         readonly List<RaycastResult> uiHits = new();
         readonly List<RepairHintView> placementZones = new();
 
-        internal bool AtBobBench => bobBench != null;
-        public bool IsAtWorkbench => activeWorkbench != null && (AtBobBench || bench != null && bench.enabled);
+        internal bool AtSpecialBench => bobBench != null || zhuzhaBench != null;
+        public bool IsAtWorkbench => activeWorkbench != null && (AtSpecialBench || bench != null && bench.enabled);
         public bool IsAtOrderDesk => activeOrderDesk != null;
         public bool IsAtEquipmentShop => activeEquipmentShop != null;
         public bool CanInteract { get; private set; }
         public bool ShowReticle => player != null && isActiveAndEnabled && !IsAtWorkbench && !IsAtOrderDesk && !IsAtEquipmentShop
             && !player.IsReturning && !ReadingJournal && !ReadingCard && !ShowingCoast
+            && (session == null || session.Epilogue == null || !session.Epilogue.ShowingCredits && !session.Epilogue.ReadingNote)
             && (session == null || session.Arrival == null || !session.Arrival.IsPresenting);
         public bool IsInspecting => IsAtWorkbench && activeWorkbench.IsFocused;
         float RepairReach => reach + (activeWorkbench != null ? activeWorkbench.CameraOffset : 0f);
@@ -170,9 +174,21 @@ namespace BORis
         {
             if (Time.timeScale == 0) return;
             CanInteract = false;
-            if (AtBobBench)
+            var ending = session != null ? session.Epilogue : null;
+            if (ending != null && ending.ShowingCredits) return;
+            if (ending != null && ending.ReadingNote)
             {
-                if (!bobBench.isActiveAndEnabled || activeWorkbench == null || !activeWorkbench.IsOccupied)
+                if (interact.WasPressedThisFrame() || Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+                {
+                    ending.PutBackNote(out string error);
+                    Say(error, error.Length > 0);
+                }
+                return;
+            }
+            if (AtSpecialBench)
+            {
+                if (bobBench && !bobBench.isActiveAndEnabled || zhuzhaBench && !zhuzhaBench.isActiveAndEnabled
+                    || activeWorkbench == null || !activeWorkbench.IsOccupied)
                     ExitWorkbench();
                 return;
             }
@@ -260,7 +276,8 @@ namespace BORis
             else
             {
                 if (session != null && session.IsProgressReady && !session.IsBorisWalking && session.Transport?.IsCarrying != true
-                    && session.Window?.IsCarryingParcel != true && carryCandidate == null)
+                    && session.Window?.IsCarryingParcel != true && carryCandidate == null
+                    && (ending == null || !ending.Carrying && !ending.InDialogue))
                 {
                     if (Keyboard.current?.tabKey.wasPressedThisFrame == true && arrival != null && arrival.TryTablet()) return;
                     if (repairHUD != null && repairHUD.HandleRoomJournal(this))
@@ -307,6 +324,16 @@ namespace BORis
                         if (openingPrompt.Length > 0) openingControl = hit.collider;
                         else if (pointedDoor != null && pointedDoor == opening.EntryDoor)
                             openingPrompt = pointedDoor.OpenFraction > .5f ? "Закрыть дверь" : "Открыть дверь";
+                        else if (ending != null && pointedDoor != null && pointedDoor == opening.Balcony)
+                        {
+                            if (pointedDoor.BorisCrossing)
+                            {
+                                pointedDoor = null;
+                                openingPrompt = "Пропустите Бориса";
+                                promptIsAction = false;
+                            }
+                            else openingPrompt = pointedDoor.SavedPosition == 0 ? "Открыть балкон" : "Закрыть балкон";
+                        }
                     }
                     string arrivalAction = arrival != null ? arrival.ActionFor(hit.collider) : "";
                     if (arrivalAction.Length > 0)
@@ -316,18 +343,47 @@ namespace BORis
                     }
                 }
 
+                if (ending != null)
+                {
+                    string action = ending.ActionFor(player.View, pointedSendButton);
+                    CanInteract = action.Length > 0;
+                    if (CanInteract || ending.Carrying || ending.InDialogue || pointedSendButton)
+                    {
+                        if (CanInteract && interact.WasPressedThisFrame())
+                        {
+                            ending.Interact(player.View, pointedSendButton, out string error);
+                            Say(error, error.Length > 0);
+                            if (ending.ReadingNote)
+                            {
+                                if (repairHUD) repairHUD.ShowShop("");
+                                return;
+                            }
+                            action = "";
+                        }
+                        string prompt = !string.IsNullOrEmpty(Feedback) ? Feedback
+                            : action.Length > 0 && RepairHUD.ShowControlHints ? "ЛКМ · " + action : action;
+                        if (ending.Speech.Length != 0) prompt = ending.Speech;
+                        if (repairHUD) repairHUD.ShowRoom(this, prompt, ending.Speech.Length != 0);
+                        return;
+                    }
+                    pointedWindow = null;
+                    PointedWorkbench = null;
+                }
                 RobotTransport transport = session != null ? session.Transport : null;
                 bool carrying = transport != null && transport.IsCarrying;
-                bool bobOrder = session != null && session.BobState != null;
+                bool zhuzhaOrder = session != null && session.ZhuzhaState != null;
+                bool specialOrder = zhuzhaOrder || session != null && session.BobState != null;
                 ServiceWindow window = session != null ? session.Window : null;
                 bool carryingParcel = window != null && window.IsCarryingParcel;
                 var drawer = !carrying && !carryingParcel && hit.collider != null
                     ? hit.collider.GetComponentInParent<SpareDriveDrawer>() : null;
-                bool companion = !carrying && !carryingParcel && pointedParcel == null && session != null && session.Companion != null
+                bool companion = ending == null && !carrying && !carryingParcel && pointedParcel == null && session != null && session.Companion != null
                     && session.Companion.FacingCounterGuest(player.View, reach, hit.collider != null ? hit.distance : reach);
                 bool readingOffer = window != null && window.CardAvailable && (pointedSendButton || window.IsVisitor(pointedRobot)
                     || pointedWindow == window && arrivalControl == null && PointedEquipmentShop == null && pointedParcel == null);
-                if (pointedParcel != null) openingPrompt = session.SpareDriveOrdered
+                if (pointedParcel != null) openingPrompt = session.TweezersOrdered
+                    ? "Распаковать пинцет · на верстак" : session.SpareGearOrdered
+                    ? "Распаковать шестерню · в ящик А-02" : session.SpareDriveOrdered
                     ? "Распаковать ПР-2 · в ящик A-02" : "Поднять коробку со станцией";
                 else if (companion) openingPrompt = "Поговорить с Борисом";
                 else if (drawer != null)
@@ -337,10 +393,10 @@ namespace BORis
                     openingPrompt = drawer.ActionFor(hit.collider);
                 }
                 else if (readingOffer) openingPrompt = "Открыть карточку";
-                else if (bobOrder && PointedWorkbench != null && PointedWorkbench.HasRobot && RepairHUD.ShowControlHints)
+                else if (specialOrder && PointedWorkbench != null && PointedWorkbench.HasRobot && RepairHUD.ShowControlHints)
                     openingPrompt = pointedRobot == session.ActiveRobot && session.IsRepairComplete
-                        ? SettingsMenu.ToggleHoldEnabled ? "Поднять Боба" : "Поднять Боба · удерживайте"
-                        : "Открыть верстак Боба";
+                        ? (zhuzhaOrder ? "Поднять Жужу" : "Поднять Боба") + (SettingsMenu.ToggleHoldEnabled ? "" : " · удерживайте")
+                        : zhuzhaOrder ? "Открыть верстак Жужи" : "Открыть верстак Боба";
                 else if (pointedSendButton && window != null && !session.IsProgressReady)
                     openingPrompt = "Повторить загрузку";
                 else if (pointedSendButton && window != null && window.CanCallVisitor)
@@ -408,9 +464,9 @@ namespace BORis
                     }
                     carryCandidate = null;
                 }
-                else if (pointedParcel != null && !carrying && interact.WasPressedThisFrame() && session.SpareDriveOrdered)
+                else if (pointedParcel != null && !carrying && interact.WasPressedThisFrame() && !session.SolderingStationOrdered)
                 {
-                    bool unpacked = window.TryOpenDriveParcel(pointedParcel, out string reason);
+                    bool unpacked = window.TryOpenSupplyParcel(pointedParcel, out string reason);
                     Say(reason, !unpacked);
                     carryCandidate = null;
                 }
@@ -465,7 +521,7 @@ namespace BORis
                     {
                         carryAttempted = true;
                         if (PointedWorkbench != null && PointedWorkbench.HasRobot && (session.IsIntroductionPending
-                            || (bobOrder || toggle && arrival != null) && !session.IsRepairComplete))
+                            || (specialOrder || toggle && arrival != null) && !session.IsRepairComplete))
                             enterWorkbench = true;
                         else if (pointedRobot != carryCandidate) Say(RepairHUD.ShowControlHints
                             ? "Для подхвата удерживайте ЛКМ на корпусе робота" : "Корпус вне досягаемости");
@@ -480,7 +536,7 @@ namespace BORis
                                 transport.Follow(player.View);
                             }
                             else Say(window != null && window.IsBusy ? "Дождитесь остановки ленты и закрытия двери" : reason,
-                                priority: bobOrder);
+                                priority: specialOrder);
                         }
                     }
                     if (!interact.IsPressed() && carryCandidate != null)
@@ -531,24 +587,34 @@ namespace BORis
                         : "Верстак пуст. Дождитесь клиента у окна приёма");
                 else if (PointedWorkbench != null && (enterWorkbench
                     || (transport == null || pointedRobot == null) && interact.WasPressedThisFrame())
-                    && PointedWorkbench.Enter(player.View, focusRobot: !bobOrder))
+                    && PointedWorkbench.Enter(player.View, focusRobot: !specialOrder))
                 {
                     carryCandidate = null;
                     activeWorkbench = PointedWorkbench;
                     shop.Disable();
-                    if (bobOrder)
+                    if (specialOrder)
                     {
-                        // Bob owns the camera, cursor and all repair gestures until he releases the table.
+                        // The dedicated repair owns the camera, cursor and gestures until exit.
                         CanInteract = false;
                         if (repairHUD != null) repairHUD.ShowShop("");
                         else if (hint != null) hint.text = "";
                         try
                         {
-                            bobBench = BobBench.Open(session, activeWorkbench, player.View, LeaveBob);
-                            bobBench.GuideHud = repairHUD;
-                            bobBench.HandleJournal = () => repairHUD != null && repairHUD.HandleRoomJournal(this);
+                            bool Journal() => repairHUD != null && repairHUD.HandleRoomJournal(this);
+                            if (zhuzhaOrder)
+                            {
+                                zhuzhaBench = ZhuzhaBench.Open(session, activeWorkbench, player.View, LeaveSpecialBench);
+                                zhuzhaBench.GuideHud = repairHUD;
+                                zhuzhaBench.HandleJournal = Journal;
+                            }
+                            else
+                            {
+                                bobBench = BobBench.Open(session, activeWorkbench, player.View, LeaveSpecialBench);
+                                bobBench.GuideHud = repairHUD;
+                                bobBench.HandleJournal = Journal;
+                            }
                         }
-                        finally { if (!AtBobBench) ExitWorkbench(); }
+                        finally { if (!AtSpecialBench) ExitWorkbench(); }
                         return;
                     }
                     waitForPrimaryRelease = true;
@@ -573,7 +639,7 @@ namespace BORis
                     string carryPrompt = transport != null && transport.IsCarrying
                         ? transport.IsAimingAtSupport
                             ? SettingsMenu.ToggleHoldEnabled ? "ЛКМ · Поставить робота" : "Отпустите ЛКМ · Поставить робота"
-                            : session.BobState != null && !session.IsRepairComplete ? "Наведитесь на верстак · Esc отменяет перенос"
+                            : (session.BobState != null || session.ZhuzhaState != null) && !session.IsRepairComplete ? "Наведитесь на верстак · Esc отменяет перенос"
                             : session.IsIntroductionPending ? "Наведитесь на отмеченную опору · Esc отменяет перенос"
                             : "Наведитесь на место посадки · Esc отменяет перенос"
                         : session != null && session.Window != null && session.Window.IsCarryingParcel
@@ -591,7 +657,8 @@ namespace BORis
                     if (!IsAtOrderDesk && !IsAtEquipmentShop && carryPrompt.Length == 0 && session != null
                         && !(priorityFeedback && !string.IsNullOrEmpty(Feedback)) && session.CheckpointWarning.Length == 0)
                     {
-                        if (session.Companion != null) line = session.Companion.VisibleSubtitle;
+                        if (ending != null) line = ending.Speech;
+                        else if (session.Companion != null) line = session.Companion.VisibleSubtitle;
                         if (line.Length == 0 && arrival != null) line = arrival.SpokenNotice;
                         if (line.Length == 0 && session.Window != null) line = session.Window.CurrentSpeech;
                     }
@@ -949,6 +1016,7 @@ namespace BORis
 
         public void ToggleBrush()
         {
+            if (zhuzhaBench) { zhuzhaBench.ToggleTool(true); return; }
             if (!IsAtWorkbench || robot == null || robot.IsTesting || robot.IsOnDriveStand || robot.Leaving) return;
             CancelLimb();
             SelectTool(BrushSelected ? null : brush);
@@ -1283,6 +1351,7 @@ namespace BORis
 
         // Escape belongs to the topmost interaction. P always bypasses this check.
         internal bool CanPauseWithEscape => !IsAtWorkbench && !IsAtOrderDesk && !IsAtEquipmentShop
+            && session?.Epilogue?.ReadingNote != true
             && !ReadingJournal && !ReadingCard && !ShowingCoast && !player.IsReturning && carryCandidate == null
             && session?.Arrival?.BlocksInput != true && session?.Window?.IsCarryingParcel != true
             && session?.Transport?.IsCarrying != true;
@@ -1290,6 +1359,7 @@ namespace BORis
         // A release over the pause menu must never drop a part or finish a tool stroke.
         internal void InterruptGesture()
         {
+            if (bobBench) bobBench.InterruptGesture();
             CancelLimb();
             carryCandidate = null;
             if (PointedScrew != null) PointedScrew.SetHovered(false);
@@ -1310,7 +1380,7 @@ namespace BORis
             {
                 InterruptGesture();
                 CancelPart();
-                if (!AtBobBench && activeWorkbench != null) activeWorkbench.AlignInspection();
+                if (!AtSpecialBench && activeWorkbench != null) activeWorkbench.AlignInspection();
                 if (DriveStand != null) DriveStand.Cancel();
                 if (robot != null) robot.CancelTest();
             }
@@ -1329,19 +1399,21 @@ namespace BORis
             return uiHits.Count > 0;
         }
 
-        void LeaveBob()
+        void LeaveSpecialBench()
         {
-            if (!AtBobBench) return;
+            if (!AtSpecialBench) return;
             bobBench = null;
+            zhuzhaBench = null;
             ExitWorkbench();
         }
 
         public void ExitWorkbench()
         {
-            if (AtBobBench)
+            if (AtSpecialBench)
             {
-                var closing = bobBench;
+                MonoBehaviour closing = bobBench ? bobBench : zhuzhaBench;
                 bobBench = null;
+                zhuzhaBench = null;
                 closing.enabled = false;
                 Destroy(closing);
             }
@@ -1379,7 +1451,7 @@ namespace BORis
 
         public void ResetRepair()
         {
-            if (!IsAtWorkbench || AtBobBench) return;
+            if (!IsAtWorkbench || AtSpecialBench) return;
             CancelLimb();
             PointedStand = null;
             ClearObservation();

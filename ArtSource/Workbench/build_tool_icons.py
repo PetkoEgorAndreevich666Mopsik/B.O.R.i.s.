@@ -1,4 +1,4 @@
-"""Draw the four monochrome workbench sprites. Run with Python 3 and Pillow 12.2."""
+"""Draw the monochrome workbench sprites. Run with Python 3 and Pillow 12.2."""
 
 from pathlib import Path
 
@@ -41,6 +41,18 @@ def draw_icon(name):
         box(23, 53, 77, 62, 2)
         polygon((23, 67), (77, 67), (78, 86), (65, 88), (61, 73),
                 (59, 88), (42, 88), (39, 77), (35, 87), (20, 84))
+    elif name == "Tweezers":
+        angle = 42
+        # Leave the jaws open so the tapered tips stay distinct at HUD scale.
+        box(38, -7, 62, 12, 9)
+        box(46, -2, 54, 6, 4, 0)
+        for side in (-1, 1):
+            polygon(*[(50 + side * x, y) for x, y in
+                      ((0, 9), (12, 3), (22, 64), (18, 77), (9, 101),
+                       (5, 101), (10, 67), (3, 16))])
+            for y in (35, 44, 53):
+                x = 50 + side * (12 + (y - 35) // 6)
+                box(x - 4, y, x + 4, y + 4, 1, 0)
     elif name == "Screwdriver":
         angle = 45
         box(32, -5, 68, 44, 11)
@@ -74,3 +86,5 @@ def draw_icon(name):
 if __name__ == "__main__":
     for tool in ("Hand", "Brush", "Screwdriver", "SolderingIron"):
         draw_icon(tool).save(OUTPUT / (tool + ".png"))
+    # The additional tool slot is created when its parcel has been unpacked.
+    draw_icon("Tweezers").save(OUTPUT.parents[1] / "Resources/TweezersIcon.png")

@@ -24,7 +24,7 @@ namespace BORis
             // duplicate on the track lets the repaired arm actually reach it.
             var steel = new Color(.13f, .17f, .18f);
             var amber = new Color(.98f, .56f, .11f);
-            const float x = 3.65f;
+            const float x = 2.57f;
             const float z = 2.19f;
             Part("Switch bracket", new(x, 3.85f, 2.36f), new(.09f, .06f, .44f), steel);
             Part("Switch lead", new(x, 2.63f, z), new(.021f, 2.46f, .021f), steel);
@@ -130,7 +130,7 @@ namespace BORis
                 yield return Fade(false);
             }
             var initial = new Pose(camera.position, camera.rotation);
-            var close = new Vector3(2.46f, 1.74f, .32f);
+            var close = new Vector3(Button.x - 1.19f, 1.74f, .32f);
             var closeRotation = Quaternion.LookRotation(Button + new Vector3(.18f, -.13f, -.12f) - close);
             // Cross the centre of the pane at z=3 before the first letters appear.
             var sea = new Vector3(.1f, 2.38f, 3.74f);

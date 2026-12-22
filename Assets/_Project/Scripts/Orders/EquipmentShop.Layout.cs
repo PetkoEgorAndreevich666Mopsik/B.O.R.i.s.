@@ -42,8 +42,10 @@ namespace BORis
             mailTabLabel = tabs[(int)Page.Mail].GetComponentInChildren<Text>(true);
             products = new[]
             {
-                MakeButton("DriveProduct", "Привод ПР-2", 40, 146, 246, 42, Key, () => ChooseProduct(true)),
-                MakeButton("StationProduct", "Паяльная станция", 294, 146, 292, 42, Key, () => ChooseProduct(false))
+                MakeButton("DriveProduct", "Привод ПР-2", 40, 146, 182, 42, Key, () => ChooseProduct(Product.Drive)),
+                MakeButton("GearProduct", "Шестерня", 230, 146, 166, 42, Key, () => ChooseProduct(Product.Gear)),
+                MakeButton("TweezersProduct", "Пинцет", 230, 146, 166, 42, Key, () => ChooseProduct(Product.Tweezers)),
+                MakeButton("StationProduct", "Паяльная станция", 404, 146, 220, 42, Key, () => ChooseProduct(Product.Station))
             };
             category = Label("Terminal category", 40, 146, 600, 42, 20, Mint);
             heading = Label("Terminal title", 40, 198, 584, 48, 32, Ink);
@@ -66,7 +68,7 @@ namespace BORis
             sideNote = Label("Account summary", 672, 164, 296, 304, 21, Mint, TextAnchor.MiddleCenter);
             callButton = MakeButton("CallVisitorButton", "Вызвать клиента", 40, 552, 306, 52, Amber, CallVisitor);
             mailLink = MakeButton("OpenRequestButton", "Открыть заявку", 40, 552, 306, 52, Amber, () => OpenPage(Page.Reception));
-            inventoryLink = MakeButton("ViewDriveButton", "Посмотреть в магазине", 40, 552, 306, 52, Amber, () => OpenPage(Page.Shop, true));
+            inventoryLink = MakeButton("ViewDriveButton", "Посмотреть в магазине", 40, 552, 306, 52, Amber, () => OpenPage(Page.Shop));
             deferredButton = MakeButton("DeferredDriveButton", $"Из оплаты  ·  {WorkshopSession.DeferredDrivePrice} ед.",
                 362, 552, 306, 52, Mint, () => Purchase(true));
             buyLabel = ConfigureButton(buyButton, 40, 552, 306, 52, Amber, () => Purchase(false));
@@ -140,6 +142,26 @@ namespace BORis
 
         Button Tab(string name, string caption, Page target) =>
             MakeButton(name, caption, 40 + 190 * (int)target, 72, 184, 50, Key, () => OpenPage(target));
+
+        void ShowProducts(bool visible, bool shop, bool gear, bool tweezers)
+        {
+            // A later visit by Bob can put both the gear and the owned tool in the same row.
+            int count = 1 + (shop ? 1 : 0) + (gear ? 1 : 0) + (tweezers ? 1 : 0);
+            float x = 40;
+            void Place(Product key, bool offered, int width)
+            {
+                var button = products[(int)key];
+                button.gameObject.SetActive(visible && offered);
+                if (!visible || !offered) return;
+                Position((RectTransform)button.transform, x, 146, width, 42);
+                x += width + 8;
+            }
+            Place(Product.Drive, true, count == 4 ? 142 : count == 3 ? 182 : 288);
+            Place(Product.Gear, gear, count == 4 ? 120 : count == 3 ? 166 : 288);
+            Place(Product.Tweezers, tweezers, count == 4 ? 106 : count == 3 ? (shop ? 166 : 220) : 288);
+            Place(Product.Station, shop, count == 4 ? 192 : count == 3 ? 220 : 288);
+            if (visible) Highlight(products, (int)product);
+        }
 
         static void Highlight(Button[] buttons, int selection)
         {

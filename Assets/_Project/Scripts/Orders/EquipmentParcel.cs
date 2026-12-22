@@ -8,13 +8,17 @@ namespace BORis
     {
         readonly GameObject marker;
         readonly Transform[] flaps = new Transform[2];
-        GameObject contents;
+        GameObject driveModel, gearModel, tweezerModel;
+        bool containsGear, containsTweezers;
+        const float ToolBoxScale = .72f;
+        readonly Transform stampBase, stampArm;
         readonly TextMesh print;
         readonly Material cardboard, tape, label, ink, highlight;
         Vector3 velocity;
 
         public Transform Root { get; }
         public BoxCollider Hitbox { get; }
+        public bool Unpacking { get; private set; }
 
         public EquipmentParcel(Transform window, Transform destination)
         {
@@ -45,9 +49,8 @@ namespace BORis
             Panel(Root, "Front tape", new Vector3(0, .25f, -.177f), new Vector3(.085f, .1f, .004f), tape);
             Panel(Root, "Back tape", new Vector3(0, .25f, .177f), new Vector3(.085f, .1f, .004f), tape);
             Panel(Root, "Shipping label", new Vector3(0, .138f, -.18f), new Vector3(.36f, .15f, .004f), label);
-            Panel(Root, "Stamp · contact", new Vector3(-.133f, .105f, -.184f), new Vector3(.051f, .013f, .004f), ink);
-            Panel(Root, "Stamp · iron", new Vector3(-.119f, .142f, -.184f), new Vector3(.016f, .064f, .004f), ink)
-                .localRotation = Quaternion.Euler(0, 0, -38);
+            stampBase = Panel(Root, "Stamp · contact", new Vector3(-.133f, .105f, -.184f), new Vector3(.051f, .013f, .004f), ink);
+            stampArm = Panel(Root, "Stamp · iron", new Vector3(-.119f, .142f, -.184f), new Vector3(.016f, .064f, .004f), ink);
             print = new GameObject("Shipping label print").AddComponent<TextMesh>();
             print.transform.SetParent(Root, false);
             print.transform.localPosition = new Vector3(.034f, .14f, -.184f);
@@ -70,26 +73,49 @@ namespace BORis
             Hide();
         }
 
-        public void Label(bool drive)
+        public void Label(bool drive, bool gear, bool tweezers)
         {
-            Root.localScale = Vector3.one;
+            containsGear = gear;
+            containsTweezers = tweezers;
+            Root.localScale = Vector3.one * (tweezers ? ToolBoxScale : 1);
+            // The same carton can later carry a gear or the station. Reset both strokes of the stamp.
+            stampBase.localPosition = tweezers ? new(-.133f, .137f, -.184f) : new(-.133f, .105f, -.184f);
+            stampBase.localScale = tweezers ? new(.009f, .096f, .004f) : new(.051f, .013f, .004f);
+            stampBase.localRotation = Quaternion.Euler(0, 0, tweezers ? -29 : 0);
+            stampArm.localScale = tweezers ? new(.009f, .096f, .004f) : new(.016f, .064f, .004f);
+            stampArm.localRotation = Quaternion.Euler(0, 0, tweezers ? -11 : -38);
             foreach (var flap in flaps) flap.localRotation = Quaternion.identity;
-            if (contents != null) contents.SetActive(false);
+            if (driveModel) driveModel.SetActive(false);
+            if (gearModel) gearModel.SetActive(false);
+            if (tweezerModel) tweezerModel.SetActive(false);
             print.fontStyle = FontStyle.Bold;
             print.color = new(.016f, .036f, .042f);
-            print.characterSize = drive ? .0084f : .005f;
+            print.characterSize = gear || tweezers ? .0072f : drive ? .0084f : .005f;
             label.EnableKeyword("_EMISSION");
             label.SetColor("_EmissionColor", new Color(.34f, .33f, .26f));
-            Root.name = drive ? "SpareDriveParcel" : "SolderingStationParcel";
-            print.text = drive ? "ПР-2   /   А-02\n▮▮ ▮ ▮▮▮"
+            Root.name = tweezers ? "TweezersParcel" : gear ? "SpareGearParcel" : drive ? "SpareDriveParcel" : "SolderingStationParcel";
+            print.text = tweezers ? "ПИНЦЕТ\nИНСТРУМЕНТ" : gear ? "ШЕСТЕРНЯ\nПР-2   /   А-02"
+                : drive ? "ПР-2   /   А-02\n▮▮ ▮ ▮▮▮"
                 : "Б.О.Р.И.С.  /  СНАБЖЕНИЕ\nПАЯЛЬНАЯ СТАНЦИЯ\n01   ▮▮ ▮ ▮▮▮";
-            tape.color = drive ? new Color(.12f, .55f, .52f) : new Color(.86f, .58f, .27f);
+            tape.color = tweezers ? new Color(.21f, .49f, .68f) : gear ? new Color(.68f, .26f, .18f)
+                : drive ? new Color(.12f, .55f, .52f) : new Color(.86f, .58f, .27f);
         }
 
-        public System.Collections.IEnumerator Unpack(WorkshopSession session)
+        public System.Collections.IEnumerator Unpack(SpareDriveDrawer drawer)
         {
+            Unpacking = true;
+            var parcelScale = Root.localScale;
             Hitbox.enabled = false;
-            if (contents == null) contents = SpareDriveDrawer.MakeStockModel(session, Root);
+            if (containsTweezers)
+            {
+                if (!tweezerModel) tweezerModel = TweezersTool.BuildPreview(Root).gameObject;
+            }
+            else if (containsGear)
+            {
+                if (!gearModel && drawer) gearModel = drawer.MakeParcelPart(Root, true);
+            }
+            else if (!driveModel && drawer) driveModel = drawer.MakeParcelPart(Root, false);
+            var contents = containsTweezers ? tweezerModel : containsGear ? gearModel : driveModel;
             if (contents != null) contents.SetActive(true);
             bool lifted = false;
             for (float t = 0; t < .91f; t += Time.deltaTime)
@@ -109,11 +135,11 @@ namespace BORis
                 float away = Mathf.SmoothStep(0, 1, (t - .62f) / .28f);
                 if (contents != null)
                 {
-                    contents.transform.localPosition = new(0, .20f + lift * .24f, .012f * (1 - lift));
-                    contents.transform.localScale = Vector3.one * Mathf.Lerp(.74f, 1, lift * lift);
-                    contents.transform.localRotation = Quaternion.Euler(90 - lift * 26, lift * 12, 0);
+                    contents.transform.localPosition = new(0, (containsGear ? .176f : .20f) + lift * .24f, .012f * (1 - lift));
+                    contents.transform.localScale = Vector3.one * (Mathf.Lerp(.74f, 1, lift * lift) / parcelScale.x);
+                    contents.transform.localRotation = Quaternion.Euler(90 - lift * 26, lift * 12, containsTweezers ? 20 : 0);
                 }
-                Root.localScale = Vector3.one * (1 - away);
+                Root.localScale = parcelScale * (1 - away);
                 yield return null;
             }
             Hide();
@@ -183,6 +209,7 @@ namespace BORis
 
         public void Hide()
         {
+            Unpacking = false;
             Root.gameObject.SetActive(false);
             marker.SetActive(false);
         }

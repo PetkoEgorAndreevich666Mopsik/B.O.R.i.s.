@@ -182,6 +182,7 @@ namespace BORis
             Choice("UiScale", "Масштаб интерфейса", () => $"{draft.scale}%", n =>
                 draft.scale = Mathf.Clamp(draft.scale + 5 * n, 80, 150));
             Switch("ControlHints", "Подсказки управления", () => draft.hints, value => draft.hints = value);
+            Switch("EasyLine", "Леска по одному витку", () => draft.easyLine, value => draft.easyLine = value);
             help.text = "Реплики без озвучки останутся видны. Советы по ремонту доступны по запросу.";
         }
 

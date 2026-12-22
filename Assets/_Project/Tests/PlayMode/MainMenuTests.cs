@@ -1689,9 +1689,10 @@ public sealed class MainMenuFlowTests
         Assert.That(session.VisitorRobot.IsIntroduction, Is.False);
     }
 
-    internal static void SaveFrame(Camera view, Text label, string name, bool includeHud = false, RepairHintView marker = null)
+    internal static void SaveFrame(Camera view, Text label, string name, bool includeHud = false,
+                                   RepairHintView marker = null, string directory = null)
     {
-        string directory = Environment.GetEnvironmentVariable("BORIS_EVIDENCE");
+        directory ??= Environment.GetEnvironmentVariable("BORIS_EVIDENCE");
         if (string.IsNullOrEmpty(directory)) return;
         var texture = new Texture2D(1280, 720, TextureFormat.RGB24, false);
         var buffer = RenderTexture.GetTemporary(1280, 720, 24);

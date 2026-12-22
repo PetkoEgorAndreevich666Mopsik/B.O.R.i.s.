@@ -8,7 +8,7 @@ namespace BORis
     {
         [SerializeField] Vector3 openOffset;
         [SerializeField] float openAngle;
-        const float TravelTime = .48f;
+        [SerializeField, Min(.05f)] float travelTime = .48f;
 
         Vector3 closedPosition;
         Quaternion closedRotation;
@@ -22,6 +22,8 @@ namespace BORis
         readonly Collider[] obstacles = new Collider[16];
 
         public float OpenFraction => Mathf.SmoothStep(0f, 1f, travel);
+        internal Vector3 PassageCenter { get; private set; }
+        internal bool BorisCrossing { get; set; }
         // Resume at the intended stop. A swinging door can open to either side.
         internal int SavedPosition => !targetOpen ? 0 : swingAngle < 0f ? -1 : 1;
 
@@ -44,6 +46,9 @@ namespace BORis
             if (openAngle == 0f)
             {
                 Vector3 worldOffset = transform.parent != null ? transform.parent.TransformVector(openOffset) : openOffset;
+                // Midpoint of the gap swept by the closing edge, at floor level.
+                PassageCenter = transform.position + worldOffset * .5f
+                    - Vector3.Scale(worldOffset.normalized, travelBounds.extents);
                 travelBounds.Encapsulate(new Bounds(travelBounds.center + worldOffset, travelBounds.size));
             }
             else
@@ -65,7 +70,7 @@ namespace BORis
 
         public bool TryToggle(CharacterController body)
         {
-            if (!isActiveAndEnabled) return false;
+            if (!isActiveAndEnabled || BorisCrossing) return false;
             if (body == null) return false;
             if (openAngle == 0f && targetOpen && travelBounds.Intersects(body.bounds)) return false;
 
@@ -111,7 +116,7 @@ namespace BORis
                 if (!targetOpen) targetOpen = true;
             }
 
-            float next = Mathf.MoveTowards(travel, targetOpen ? 1f : 0f, Time.deltaTime / TravelTime);
+            float next = Mathf.MoveTowards(travel, targetOpen ? 1f : 0f, Time.deltaTime / travelTime);
             if (openAngle != 0f && BlocksSwing(next)) return;
             travel = next;
             ApplyPosition();

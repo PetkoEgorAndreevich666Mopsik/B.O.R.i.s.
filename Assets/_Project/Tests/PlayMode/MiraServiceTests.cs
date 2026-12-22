@@ -87,6 +87,14 @@ public sealed partial class MiraServiceTests
         var player = Object.FindAnyObjectByType<PlayerController>();
         yield return EnterBenchWithClick(player);
         var source = lamp.transform.position;
+        var point = player.View.WorldToViewportPoint(rocker.bounds.center);
+        Assert.That(point.x, Is.InRange(.02f, .98f));
+        Assert.That(point.y, Is.InRange(.02f, .98f));
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BORIS_EVIDENCE")))
+        {
+            var hint = Array.Find(Object.FindObjectsByType<UnityEngine.UI.Text>(FindObjectsInactive.Include), t => t.name == "Hint");
+            MainMenuFlowTests.SaveFrame(player.View, hint, "lamp-mira", true);
+        }
         Assert.That(lamp.enabled, Is.True);
         for (int i = 0; i < 12; ++i) bench.UpdateView(Vector2.zero, 1);
         Assert.That(Vector3.Distance(source, mira.InspectionPivot.position), Is.GreaterThan(1.5f));

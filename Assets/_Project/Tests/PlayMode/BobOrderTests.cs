@@ -78,6 +78,13 @@ public sealed class BobOrderTests
         Assert.That(workshop.SaveBob(bob), Is.True, workshop.SaveStatus);
     }
 
+    static WorkshopProgress WithGear(WorkshopProgress contract)
+    {
+        contract.spareGear = SpareDriveLocation.Bench;
+        contract.gearSupplyVersion = 1;
+        return contract;
+    }
+
     void FitGear()
     {
         PutOnStand(Bob);
@@ -103,13 +110,15 @@ public sealed class BobOrderTests
         Assert.That(store.TryLoad(out var saved, out reason), Is.True, reason);
         Assert.That(saved.spareDrive, Is.EqualTo(stock ? SpareDriveLocation.Drawer : SpareDriveLocation.None));
         Assert.That(saved.customer.bob, Is.Null.Or.Empty);
+        Assert.That(saved.nextOrder, Is.EqualTo("Z-001"));
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo(saved.nextOrder));
         Assert.That(saved.balance, Is.EqualTo(session.Balance));
     }
 
     [UnityTest]
-    public IEnumerator GearSurvivesLockedCheckpointAndPaysOnceWithoutAnOrder()
+    public IEnumerator GearSurvivesLockedCheckpointAndPaysOnceWithoutANewDrive()
     {
-        yield return Open(Contract());
+        yield return Open(WithGear(Contract()));
         FitGear();
         using (new FileStream(session.SavePath, FileMode.Open, FileAccess.Read, FileShare.None))
             Assert.That(session.SaveBob(Bob), Is.False);
@@ -132,7 +141,7 @@ public sealed class BobOrderTests
     {
         var order = Contract(SpareDriveLocation.Ordered, 45);
         order.parcelAtWindow = true;
-        yield return Open(order);
+        yield return Open(WithGear(order));
         FitGear();
         Reassemble(Bob);
         ConfirmTray(session);
@@ -150,7 +159,7 @@ public sealed class BobOrderTests
     [UnityTest]
     public IEnumerator SwitchingToNewDriveStillPaysForTheFittedGear()
     {
-        yield return Open(Contract(SpareDriveLocation.Bench, 45));
+        yield return Open(WithGear(Contract(SpareDriveLocation.Bench, 45)));
         FitGear();
         Assert.That(Bob.ExchangeDrive(), Is.Null);
         Assert.That(session.SaveBob(Bob), Is.True, session.SaveStatus);

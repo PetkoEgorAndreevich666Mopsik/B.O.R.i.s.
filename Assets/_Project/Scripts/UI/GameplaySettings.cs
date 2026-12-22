@@ -11,6 +11,12 @@ namespace BORis
         const string ScaleKey = "BORis.UI.Scale";
         internal static event System.Action ScaleChanged;
 
+        public static bool EasyLine
+        {
+            get => PlayerPrefs.GetInt("BORis.Input.EasyLine") == 1;
+            set => PlayerPrefs.SetInt("BORis.Input.EasyLine", value ? 1 : 0);
+        }
+
         public static int Sensitivity
         {
             get => Mathf.Clamp(PlayerPrefs.GetInt(SensitivityKey, 50), 0, 100);

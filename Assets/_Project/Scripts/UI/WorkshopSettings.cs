@@ -16,7 +16,7 @@ namespace BORis
         internal static readonly int[] FrameRates = { 30, 60, 120, -1 };
         internal readonly float[] volume = { 1, 1, 1, 1, 1 };
         internal int mode, quality = 2, fps = 3, brightness = 50, sensitivity = 50, scale = 100;
-        internal bool sync, toggle, subtitles = true, hints = true;
+        internal bool sync, toggle, easyLine, subtitles = true, hints = true;
         internal int shadows = 3, antiAliasing = 2;
         internal bool postProcessing = true;
         internal Vector2Int size;
@@ -65,6 +65,7 @@ namespace BORis
             for (int i = 0; i < Channels.Length; i++)
                 value.volume[i] = Mathf.Clamp01(PlayerPrefs.GetFloat("BORis.Audio." + Channels[i], 1));
             value.toggle = SettingsMenu.ToggleHoldEnabled;
+            value.easyLine = GameplaySettings.EasyLine;
             value.sensitivity = GameplaySettings.Sensitivity;
             value.scale = GameplaySettings.UiScale;
             value.subtitles = GameplaySettings.Subtitles;
@@ -87,6 +88,7 @@ namespace BORis
             for (int i = 0; i < Channels.Length; i++)
                 PlayerPrefs.SetFloat("BORis.Audio." + Channels[i], volume[i]);
             PlayerPrefs.SetInt(Hold, toggle ? 1 : 0);
+            GameplaySettings.EasyLine = easyLine;
             GameplaySettings.Sensitivity = sensitivity;
             GameplaySettings.UiScale = scale;
             GameplaySettings.Subtitles = subtitles;

@@ -591,23 +591,28 @@ public sealed partial class CoastalWorkshopBuilder
         var door=tower.Find("Facade/Glazing and sliding threshold/Sliding balcony door");
         door.SetParent(frame);
         foreach(Transform t in door.Cast<Transform>().ToArray()) Object.DestroyImmediate(t.gameObject);
-        door.localPosition=new(4.59f,0,2.832f);
+        const float leftJamb=2.85f, rightJamb=5.25f;
+        const float width=rightJamb-leftJamb, half=width/2, center=leftJamb+half;
+        // Keep the grab exposed beyond the fixed pane, even from the balcony.
+        const float travel=width-.22f;
+        door.localPosition=new(center,0,2.832f);
         var hit=door.GetComponent<BoxCollider>();
-        hit.size=new(1.34f,3.77f,.085f);
+        hit.size=new(width+.02f,3.77f,.085f);
         hit.center=new(0,1.9f,0);
-        Set(door.GetComponent<WorkshopDoor>(),"openOffset",p=>p.vector3Value=new(-1.178f,0,0));
-        Box(door,"Sliding pane",new(0,1.91f,0),new(1.29f,3.75f,.012f),glass);
+        Set(door.GetComponent<WorkshopDoor>(),"openOffset",p=>p.vector3Value=new(-travel,0,0));
+        Set(door.GetComponent<WorkshopDoor>(),"travelTime",p=>p.floatValue=.84f);
+        Box(door,"Sliding pane",new(0,1.91f,0),new(width-.03f,3.75f,.012f),glass);
         foreach(float side in new[]{-1f,1f})
         {
-            Box(door,"Stile",new(.64f*side,1.91f,0),new(.06f,3.79f,.075f),steel);
-            Box(door,"Grab",new(.553f,1.31f,.09f*side),new(.055f,.62f,.045f),brass);
+            Box(door,"Stile",new((half-.02f)*side,1.91f,0),new(.06f,3.79f,.075f),steel);
+            Box(door,"Grab",new(half-.107f,1.31f,.09f*side),new(.055f,.62f,.045f),brass);
             foreach(float y in new[]{1.04f,1.5f})
-                Box(door,"Handle foot",new(.59f,y,.057f*side),new(.13f,.043f,.074f),brass);
+                Box(door,"Handle foot",new(half-.07f,y,.057f*side),new(.13f,.043f,.074f),brass);
         }
         foreach(float y in new[]{.045f,3.77f})
-            Box(door,"Rail",new(0,y,0),new(1.32f,.074f,.07f),steel);
+            Box(door,"Rail",new(0,y,0),new(width,.074f,.07f),steel);
         Remove(tower,"Facade");
-        float[] xs={Left+.24f,-1.15f,1.39f,3.93f,5.25f,Right-.24f};
+        float[] xs={Left+.24f,-1.15f,1.39f,leftJamb,rightJamb,Right-.24f};
         for(int j=0;j<xs.Length;j++)
         {
             Box(frame,"Mullion",new(xs[j],1.95f,WindowZ),new(.065f,3.9f,.09f),steel,true);
@@ -623,7 +628,7 @@ public sealed partial class CoastalWorkshopBuilder
         Box(frame,"Curtain valance",new(Center,3.94f,2.57f),new(9.78f,.267f,.41f),steel);
         foreach(float side in new[]{-1f,1f})
             Box(frame,"Curtain pocket",new(Center+side*4.86f,1.98f,2.706f),new(.42f,3.95f,.30f),steel,true);
-        Box(frame,"Sliding track",new(4,3.86f,2.832f),new(2.64f,.12f,.135f),steel);
+        Box(frame,"Sliding track",new(center-travel/2,3.86f,2.832f),new(width+travel+.14f,.12f,.135f),steel);
         opening.Find("Opening controls/Curtain pull housing").SetPositionAndRotation(
             new(East-.03f,1.33f,2.39f),Quaternion.Euler(0,-90,0));
         var track=opening.Find("Curtain track");

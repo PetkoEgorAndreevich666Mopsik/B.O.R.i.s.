@@ -35,15 +35,12 @@ namespace BORis
         Vector3 origin;
 
         public Transform Node(string name) => nodes[name];
-        public Vector3 Seat(Part part)
-        {
-            string key = part.ToString();
-            return nodes[key].parent.TransformPoint(rest[key]);
-        }
 
         internal void HideSupports()
         {
             foreach (var item in fixtures) item.gameObject.SetActive(false);
+            nodes["Cup"].gameObject.SetActive(false);
+            nodes["Meal"].gameObject.SetActive(false);
             shadow.gameObject.SetActive(false);
         }
 
@@ -131,23 +128,7 @@ namespace BORis
             shadow.localPosition = Vector3.up * .003f;
             shadow.localRotation = Quaternion.Euler(90,0,0);
 
-            var pad = Surface("Support",new Color(.15f,.22f,.21f));
-            void Block(string name, Vector3 center, Vector3 size, PrimitiveType type = PrimitiveType.Cube)
-            {
-                var t = Primitive(name,type,pad);
-                fixtures.Add(t);
-                t.localPosition = Quaternion.Euler(-60,0,0) * (center-BenchLocal);
-                t.localRotation = Quaternion.Euler(-60,0,0);
-                t.localScale = size;
-            }
-            for (int i = -1; i <= 1; i+=2)
-            {
-                Block("Ложемент",new Vector3(i*.056f,1.28525f,.304f),new Vector3(.06f,.3685f,.1f));
-                Block("Упор",new Vector3(i*.155f,1.105825f,-.26f),new Vector3(.095f,.00965f,.095f));
-            }
-            for (int s=-1; s<=1; s+=2)
-                Block("Гнездо подноса",new Vector3(.865f+s*.098f,1.133f,.08f),new Vector3(.05f,.064f,.13f));
-            Block("Стенд ПР-2",new Vector3(-.873f,1.125f,-.235f),new Vector3(.46f,.048f,.401f));
+            BuildSupport();
         }
 
         Transform Primitive(string name, PrimitiveType type, Material mat)
@@ -164,8 +145,15 @@ namespace BORis
         Material Surface(string id, Color color)
         {
             if (surfaces.TryGetValue(id, out var result)) return result;
+            result = MakeSurface(id, color);
+            surfaces.Add(id,result);
+            return result;
+        }
+
+        internal static Material MakeSurface(string id, Color color)
+        {
             bool metal = id is "Bob_Brass" or "Bob_Steel" or "Bob_Gold" or "Bob_Bronze";
-            result = new Material(Shader.Find("Universal Render Pipeline/Lit"))
+            var result = new Material(Shader.Find("Universal Render Pipeline/Lit"))
                 { name = id, hideFlags = HideFlags.HideAndDontSave, color = color };
             result.SetFloat("_Smoothness",id switch
             {
@@ -178,7 +166,6 @@ namespace BORis
                 result.EnableKeyword("_EMISSION");
                 result.SetColor("_EmissionColor",color.linear*1.65f);
             }
-            surfaces.Add(id,result);
             return result;
         }
 
@@ -196,12 +183,14 @@ namespace BORis
             }
             foreach (var item in fixtures) item.gameObject.SetActive(bench);
             shadow.gameObject.SetActive(!bench);
-            nodes["Cup"].gameObject.SetActive(!bench && !belt && load == 1);
-            nodes["Meal"].gameObject.SetActive(!bench && !belt && load == 2);
+            nodes["Cup"].gameObject.SetActive(bench || !belt && load == 1);
+            nodes["Meal"].gameObject.SetActive(bench || !belt && load == 2);
             ParkPlug(bench ? Progress(Part.Plug, Step(removal,0,.14f)) : 0);
             var tray = nodes["Tray"];
             if (!bench && !belt)
             {
+                nodes["Cup"].SetParent(tray,false);
+                nodes["Meal"].SetParent(tray,false);
                 Serve(lift,load,fault && load == 2);
                 return;
             }
@@ -220,30 +209,47 @@ namespace BORis
             Arm("R",new Vector3(-.375f,.529f,-.02f),new Vector3(-1,0,-.1f),FaceUp);
             table = rotation * Quaternion.Euler(-60,0,0);
             origin = position - table*BenchLocal;
-            tray.SetPositionAndRotation(origin+table*new Vector3(.865f,1.163f,.08f),table);
+            PoseSupport(lift,load,fault);
             Service(open,removal,gearbox);
         }
 
-        void Serve(float lift, int load, bool fault)
+        void Serve(float lift, int load, bool fault, float ready = 1, float lean = 0)
         {
             // Lost motion is visible before the second hand intervenes.
             float catchUp = fault ? Step(lift,.69f,1) : 0;
             float bow = !fault && load==2 ? Step(lift,.83f,1) : 0;
             float h = fault ? Mathf.Min(lift,.53f) - .024f*Mathf.Sin(Mathf.PI*Step(lift,.53f,.67f)) : lift;
             var wrist = new Vector3(-.392f-.046f*h, .822f+.216f*h, -.169f+.021f*h-.058f*catchUp);
-            Arm("R",wrist,new Vector3(-.63f,-1,.16f),Quaternion.identity);
-            nodes["Tray"].localPosition = wrist+Vector3.up*.031f;
+            if (load == 1 && state?.Fixed == false)
+            {
+                // The lighter load passes over the same damaged tooth with a tremor.
+                float bump = Mathf.InverseLerp(.41f,.67f,lift);
+                wrist.y += .003f*Mathf.Sin(6*Mathf.PI*bump)*Mathf.Sin(Mathf.PI*bump);
+            }
+            var level = Quaternion.Euler(-lean,0,0);
+            wrist = Vector3.Lerp(new Vector3(-.375f,.529f,-.02f),wrist,ready);
+            Arm("R",wrist,Vector3.Lerp(new Vector3(-1,0,-.1f),new Vector3(-.63f,-1,.16f),ready),
+                Quaternion.Slerp(FaceUp,level,ready));
+            var tray = nodes["Tray"];
+            tray.SetLocalPositionAndRotation(wrist+level*Vector3.up*.031f,level);
 
             var target = new Vector3(.078f,.60f,-.222f);
+            // Even after a successful repair he's cautious until the tray clears the slip point.
+            float guard = load == 2 ? Step(lift,0,.48f) : 0;
+            target = Vector3.Lerp(target,new Vector3(-.043f,.812f,-.252f),guard);
             target = Vector3.Lerp(target,new Vector3(-.076f,.9905f,-.239f),catchUp);
             target = Vector3.Lerp(target,new Vector3(.137f,1.02f,-.196f),bow);
             target.z -= .067f*Mathf.Sin(Mathf.PI*(catchUp+bow));
             var hint = new Vector3(1,-.33f*catchUp-.52f*bow,-catchUp-.48f*bow);
-            Arm("L",target,hint,Quaternion.Euler(0,0,-78-12*catchUp-16*bow));
+            target = Vector3.Lerp(new Vector3(.365f,.524f,-.02f),target,ready);
+            target.z -= .068f*Mathf.Sin(Mathf.PI*ready);
+            Arm("L",target,Vector3.Lerp(new Vector3(1,0,-.1f),hint,ready),
+                Quaternion.Euler(0,0,Mathf.Lerp(2,-78-12*catchUp-16*bow,ready)));
             nodes["Inner"].localRotation = Quaternion.Euler(0,0,-15*catchUp);
             nodes["Outer"].localRotation = Quaternion.Euler(0,0,15*catchUp);
-            nodes["Head"].localRotation = Quaternion.Euler(-6*(1-h)-16*catchUp+4*bow,
-                6*(1-h)+17*catchUp,16-12*catchUp-6*bow);
+            nodes["Head"].localRotation = Quaternion.Slerp(Quaternion.Euler(0,0,8),
+                Quaternion.Euler(-lean-6*(1-h)-16*catchUp+4*bow,
+                    6*(1-h)+17*catchUp,16-12*catchUp-6*bow),ready);
             nodes["High"].localRotation = Quaternion.Euler(0,0,125*h);
             float lower = h + (fault && state?.Aligned == false ? .24f*Step(lift,.53f,.69f) : 0);
             nodes["Low"].localRotation = nodes["Gear"].localRotation = Quaternion.Euler(0,0,187.5f*lower);
@@ -308,11 +314,18 @@ namespace BORis
 
         void Service(float open, float removal, float gearbox)
         {
-            Park("StudTop",Progress(Part.StudTop,Step(open,0,.15f)),new Vector3(-.135f,1.145f,-.6f),.11f,540);
-            Park("StudLow",Progress(Part.StudLow,Step(open,.1f,.25f)),new Vector3(-.045f,1.145f,-.6f),.11f,540);
+            // Only the original fitting-room sliders animate dummy screw paths.
+            // During repairs the shared ScrewFastener and ScrewTray own the heads.
+            if (state == null)
+            {
+                Park("StudTop",Step(open,0,.15f),new Vector3(-.135f,1.145f,-.6f),.11f,540);
+                Park("StudLow",Step(open,.1f,.25f),new Vector3(-.045f,1.145f,-.6f),.11f,540);
+                Park("StudR",Step(open,.5f,.65f),new Vector3(.045f,1.145f,-.6f),.11f,540);
+                Park("StudL",Step(open,.6f,.75f),new Vector3(.135f,1.145f,-.6f),.11f,540);
+                Park("DriveA",Step(removal,.53f,.63f),new Vector3(-.604f,1.207f,-.362f),.25f,540);
+                Park("DriveB",Step(removal,.63f,.73f),new Vector3(-.604f,1.207f,-.44f),.25f,540);
+            }
             Park("Vest",Progress(Part.Vest,Step(open,.25f,.5f)),new Vector3(-1.278f,1.207f,.321f),.32f);
-            Park("StudR",Progress(Part.StudR,Step(open,.5f,.65f)),new Vector3(.045f,1.145f,-.6f),.11f,540);
-            Park("StudL",Progress(Part.StudL,Step(open,.6f,.75f)),new Vector3(.135f,1.145f,-.6f),.11f,540);
             Park("Skirt",Progress(Part.Skirt,Step(open,.75f,1)),new Vector3(-.821f,1.211f,.35f),.27f);
 
 
@@ -320,8 +333,6 @@ namespace BORis
                 Progress(Part.Tension,Step(removal,.14f,.21f))));
             Park("Belt",Progress(Part.Belt,Step(removal,.21f,.41f)),new Vector3(.517f,1.113f,.048f),.33f);
             Park("Low",Progress(Part.Low,Step(removal,.41f,.53f)),new Vector3(-.482f,1.117f,-.518f),.2f);
-            Park("DriveA",Progress(Part.DriveA,Step(removal,.53f,.63f)),new Vector3(-.604f,1.207f,-.362f),.25f,540);
-            Park("DriveB",Progress(Part.DriveB,Step(removal,.63f,.73f)),new Vector3(-.604f,1.207f,-.44f),.25f,540);
             Park("Drive",Progress(Part.Drive,Step(removal,.73f,1)),new Vector3(-.873f,1.21f,-.235f),.38f);
             Park("DriveLid",Progress(Part.DriveLid,gearbox),new Vector3(-1.311f,1.112f,-.235f),.2f);
         }
@@ -339,6 +350,7 @@ namespace BORis
             Release(cleanHousing);
             if (Root) Release(Root.gameObject);
             foreach (var mat in surfaces.Values) Release(mat);
+            foreach (var mesh in supportMeshes) Release(mesh);
             Release(lead);
             Release(alpha);
         }

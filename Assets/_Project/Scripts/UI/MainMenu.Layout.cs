@@ -47,6 +47,9 @@ namespace BORis
             status.rectTransform.sizeDelta = new Vector2(1020, 66);
             status.rectTransform.anchoredPosition = new Vector2(170, 64);
             Mark(home);
+#if BORIS_DEMO
+            Label(home, "Demo", "ПЕРВАЯ СМЕНА     /     ДЕМО", 1070, 85, 410, 34, 19, Gold, true, TextAnchor.MiddleRight);
+#endif
             Label(home, "Title", "B<color=#ffbc52>.</color>O<color=#ffbc52>.</color>R<color=#ffbc52>.</color>i<color=#ffbc52>.</color>S<color=#ffbc52>.</color>", 108, 106, 580, 148, 105, Cream, true);
             divider = Box(home, "Rule", 114, 654, 336, 1, new Color(1, .87f, .57f, .38f));
             summary = Label(home, "Day", "", 114, 661, 510, 38, 22, Gold, true);
@@ -126,7 +129,7 @@ namespace BORis
         {
             Begin(Page.Credits);
             Heading("Авторы", showWorkshop: false);
-            Label(sheet, "Team", "Бакалдин Кирилл\nМадреимов Алан\nПетько Егор\nТрепов Михаил",
+            Label(sheet, "Team", string.Join("\n", Authors),
                 114, 248, 800, 374, 40, Cream).lineSpacing = 1.6f;
             actions.Add(BackButton());
             Navigate(actions[0]);

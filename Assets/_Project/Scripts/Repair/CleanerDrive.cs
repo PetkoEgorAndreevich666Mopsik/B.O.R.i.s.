@@ -12,6 +12,14 @@ namespace BORis
         public bool Parked { get; private set; }
         public bool Tensioned { get; private set; }
         public float Angle { get; private set; }
+        float released;
+
+        public void Unwind(float fraction)
+        {
+            if (Condition != Fault.Snag) return;
+            released = Mathf.Clamp01(fraction);
+            if (released == 1) Condition = Fault.None;
+        }
         public float Speed { get; private set; }
         public float PulleyAngle { get; private set; }
         public float MotorSpeed { get; private set; }
@@ -19,6 +27,7 @@ namespace BORis
         public void Reset(Fault fault)
         {
             Condition = fault;
+            released = 0;
             Parked = Tensioned = false;
             Angle = Speed = PulleyAngle = MotorSpeed = 0;
         }
@@ -44,7 +53,8 @@ namespace BORis
         {
             if (Condition == Fault.Snag)
             {
-                Angle = Mathf.Clamp(Angle + degrees * .16f, -17f, 17f);
+                float limit = 17 + released * 105;
+                Angle = Mathf.Clamp(Angle + degrees * (.16f + .71f * released), -limit, limit);
                 Speed = 0;
                 return;
             }
@@ -62,7 +72,7 @@ namespace BORis
             if (snag)
             {
                 float tug = motor ? Mathf.Sin(PulleyAngle * Mathf.Deg2Rad * 10) * 7f : 0;
-                Angle = Mathf.Lerp(Angle, tug, 1 - Mathf.Exp(-16 * dt));
+                Angle = Mathf.Lerp(Angle, tug, 1 - Mathf.Exp(-(16 - released * 12) * dt));
                 return;
             }
 

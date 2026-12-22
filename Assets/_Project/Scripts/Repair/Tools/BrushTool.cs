@@ -35,6 +35,8 @@ namespace BORis
         float lastDustEmissionTime = float.NegativeInfinity;
         int queryMask;
         float scrubUntil;
+        float loosePartReach;
+        bool sweepingSand;
         readonly BrushDust brushDust = new();
 
         public DirtPatch Target { get; private set; }
@@ -76,12 +78,19 @@ namespace BORis
             }
         }
 
-        public bool Begin(RobotRepair robot, Camera camera, Vector2 pointer)
+        public bool Begin(RobotRepair robot, Camera camera, Vector2 pointer) =>
+            Begin(robot, camera, pointer, 0f, false);
+
+        // A detached part can be on the far side of a tray. Limit the
+        // extension to its far edge for this stroke, preserving occlusion.
+        internal bool Begin(RobotRepair robot, Camera camera, Vector2 pointer, float reach, bool sand)
         {
             End();
             if (robot == null || camera == null || !robot.isActiveAndEnabled || robot.IsTesting || robot.IsOnDriveStand) return false;
             repair = robot;
-            SetDustStyle(robot.IsMira);
+            loosePartReach = reach;
+            sweepingSand = sand;
+            SetDustStyle(robot.IsMira || sweepingSand);
             brushDust.Reset();
             view = camera;
             var player = view.GetComponentInParent<PlayerController>();
@@ -99,7 +108,8 @@ namespace BORis
             Target = null;
             Ray ray = view.ScreenPointToRay(pointer);
             float headLift = 0f;
-            HasContact = Physics.Raycast(ray, out RaycastHit hit, Reach,
+            float reach = Mathf.Max(Reach, loosePartReach);
+            HasContact = Physics.Raycast(ray, out RaycastHit hit, reach,
                 queryMask, QueryTriggerInteraction.Ignore)
                 && hit.collider.GetComponentInParent<RobotRepair>() == repair;
             if (HasContact)
@@ -108,7 +118,7 @@ namespace BORis
                 // The generous picking sphere of a screw is for the screwdriver.
                 // Bristles glide over its flat cap and continue the same panel stroke.
                 if (!Target && hit.collider.GetComponentInParent<ScrewFastener>() is { BrushSurface: { } panel } screw
-                    && panel.TryGetComponent(out Collider face) && face.Raycast(ray, out var onPanel, Reach)
+                    && panel.TryGetComponent(out Collider face) && face.Raycast(ray, out var onPanel, reach)
                     && panel.AcceptsContact(onPanel.normal))
                 {
                     Target = panel;
@@ -121,7 +131,7 @@ namespace BORis
                 if (Target == null)
                     foreach (var patch in repair.DirtPatches)
                         if (patch.MatchesSurfaceHit(hit) && repair.CanClean(patch, out _)
-                            && patch.TryGetComponent(out Collider surface) && surface.Raycast(ray, out var projected, Reach))
+                            && patch.TryGetComponent(out Collider surface) && surface.Raycast(ray, out var projected, reach))
                         { Target = patch; hit = projected; break; }
                 if (Target != null && (!Target.AcceptsContact(hit.normal) || !repair.CanClean(Target, out _))) Target = null;
             }
@@ -169,7 +179,7 @@ namespace BORis
             {
                 scrubUntil = Time.unscaledTime + .1f;
                 if (!wasClean && Target.IsClean) WorkshopAudio.Play(WorkshopSound.CleanComplete, .16f);
-                AudioClip contact = Target == repair.ShelfDirt ? sandSound
+                AudioClip contact = sweepingSand || Target == repair.ShelfDirt ? sandSound
                     : Target == repair.FilterDirt ? foldsSound : scrubSound;
                 if (contact == null) contact = scrubSound;
                 if (audioSource.clip != contact) { audioSource.Stop(); audioSource.clip = contact; }
@@ -215,6 +225,8 @@ namespace BORis
         {
             Target = null;
             repair = null;
+            loosePartReach = 0;
+            sweepingSand = false;
             scrubUntil = 0f;
             airDepth = 0;
             HasContact = hasSurfaceAnchor = false;
@@ -247,10 +259,11 @@ namespace BORis
         {
             if (dustParticles == null) return;
             normal.Normalize();
-            if (repair.IsMira)
+            if (repair.IsMira || sweepingSand)
             {
                 if (removedDirt)
-                    brushDust.Sweep(dustParticles, surfaceAnchorPoint, point, normal, transform.right, Target.Deposit);
+                    brushDust.Sweep(dustParticles, surfaceAnchorPoint, point, normal, transform.right,
+                        sweepingSand ? WarehouseDust.Surface.Shelf : Target.Deposit);
                 return;
             }
             dustCleaning.SetPositionAndRotation(

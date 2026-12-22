@@ -22,6 +22,9 @@ namespace BORis
             group = GetComponent<CanvasGroup>();
             group.alpha = 0f;
             group.blocksRaycasts = group.interactable = false;
+            // A fractional HUD scale can round down the last line of an auto-sized hint.
+            // Width still controls wrapping, and the panel follows preferredHeight.
+            label.verticalOverflow = VerticalWrapMode.Overflow;
         }
 
         public void Present(string message, Transform nextTarget = null,
@@ -46,9 +49,10 @@ namespace BORis
                 lastWidth = maxWidth;
                 label.text = message;
                 // Fractional canvas scales can round a short final word or percentage onto a second line.
-                float width = Mathf.Clamp(Mathf.Ceil(label.preferredWidth) + 36f + (atBench ? label.fontSize : 0), 112f, maxWidth);
+                float padding = atBench ? label.fontSize : Mathf.Ceil(label.preferredWidth * .08f) + 10f;
+                float width = Mathf.Clamp(Mathf.Ceil(label.preferredWidth) + 36f + padding, 112f, maxWidth);
                 label.rectTransform.sizeDelta = new Vector2(width - 32f, 120f);
-                float height = Mathf.Ceil(label.preferredHeight) + 3f;
+                float height = Mathf.Max(label.fontSize + 4f, Mathf.Ceil(label.preferredHeight) + 3f);
                 label.rectTransform.sizeDelta = new Vector2(width - 32f, height);
                 panel.sizeDelta = new Vector2(width, height + (meter ? 38f : 24f));
             }
@@ -77,8 +81,9 @@ namespace BORis
             dialogue.Present(message);
         }
 
-        public void Hide()
+        public void Hide(bool immediate = false)
         {
+            if (immediate && group) group.alpha = 0;
             if (dialogue != null) dialogue.gameObject.SetActive(false);
             visible = false;
             target = null;

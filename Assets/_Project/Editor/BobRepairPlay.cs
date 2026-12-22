@@ -13,6 +13,8 @@ public static class BobRepairPlay
 {
     const string Command = "BORis/Боб/Ремонт в мастерской";
     const string Trial = "BORis/Боб/Пробный заказ B-001";
+    const string ZhuzhaTrial = "BORis/Жужа/Пробный заказ Z-001";
+    const string EndingTrial = "BORis/Демо/После третьего заказа";
     const string Workshop = "Assets/_Project/Scenes/CoastalWorkshop.unity";
     const string Pending = "BORis.BobRepair.PreviousScene";
 
@@ -28,33 +30,46 @@ public static class BobRepairPlay
         };
     }
 
+    [MenuItem(ZhuzhaTrial, true)]
+    [MenuItem(EndingTrial, true)]
     [MenuItem(Trial, true)]
     [MenuItem(Command, true)]
     static bool CanPlay() => !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling;
 
     [MenuItem(Trial)]
-    static void PlayOrder() => Launch(true);
+    static void PlayOrder() => Launch("B-001");
+
+    [MenuItem(ZhuzhaTrial)]
+    static void PlayZhuzha() => Launch(OrderDefinition.ZhuzhaId);
+
+    [MenuItem(EndingTrial)]
+    static void PlayEnding() => Launch("D-001", true);
 
     [MenuItem(Command)]
-    public static void Play() => Launch(false);
+    public static void Play() => Launch(null);
 
-    static void Launch(bool order)
+    static void Launch(string order, bool ending = false)
     {
         if (!CanPlay()) return;
         var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(Workshop);
         if (!scene) throw new System.InvalidOperationException("Не найдена мастерская");
         SessionState.EraseString(WorkshopProgressStore.TrialPathKey);
-        if (order)
+        if (order != null)
         {
             // A separate profile per launch. Never overwrite a player's workshop.
             string path = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments),
-                "Codex","BORis","temp","BobRepair","Trials",System.Guid.NewGuid().ToString("N")+".json");
+                "Codex","BORis","temp",ending ? "FirstShiftFinal" : order == OrderDefinition.ZhuzhaId ? "ZhuzhaRepair" : "BobRepair","Trials",System.Guid.NewGuid().ToString("N")+".json");
             string slot = Path.ChangeExtension(path, "coastal.slot1.json");
             var store = new WorkshopProgressStore(slot,2);
+            bool afterBob = order == OrderDefinition.ZhuzhaId;
             if (!store.TryReset(new WorkshopProgress
             {
-                version = 2, nextOrder = "B-001", visitorCalled = true,
-                balance = 100, hasSolderingStation = true
+                version = 2, nextOrder = order, visitorCalled = !afterBob && !ending,
+                firstShiftDemo = ending || afterBob, ending = ending ? ShiftEnding.Close : ShiftEnding.None,
+                balance = ending ? 360 : afterBob ? 220 : 100, hasSolderingStation = true,
+                completedOrders = ending ? 3 : afterBob ? 2 : 0, miraServiced = afterBob || ending,
+                completedOrderIds = ending ? new[] { "A-001", "B-001", OrderDefinition.ZhuzhaId }
+                    : afterBob ? new[] { "A-001", "B-001" } : null
             },out string reason))
             {
                 Debug.LogError(reason);
@@ -108,7 +123,6 @@ public static class BobRepairPlay
         var cases = new[] { BobBenchState.Restore(SessionState.GetString(key+"0",""),false),
                             BobBenchState.Restore(SessionState.GetString(key+"1",""),true) };
         bench.gameObject.AddComponent<BobBench>().Bind(rig, camera, driver.transform, cases,
-            state => SessionState.SetString(key + (state.Slip ? "1" : "0"), state.Save()),
-            AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/ScrewGhost.mat"));
+            state => SessionState.SetString(key + (state.Slip ? "1" : "0"), state.Save()));
     }
 }

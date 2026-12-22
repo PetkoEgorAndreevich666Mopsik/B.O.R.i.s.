@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -12,14 +13,16 @@ namespace BORis
         Workbench bench;
         RobotRepair owner;
         RepairPart spare;
-        Collider pull, well;
-        GameObject stock;
+        Collider pull, well, gearPocket;
+        GameObject stock, wheel;
+        Mesh wheelMesh, caseMesh;
+        readonly Dictionary<string, Material> finishes = new();
         Vector3 closed;
-        bool open, movingPart;
+        bool open, movingPart, movingGear;
         float slide;
 
         internal string MissingDriveHint => !session.RequiresSpareDrive || session.SpareDriveOnBench ? null
-            : session.SpareDriveDelivered ? "Привод ПР-2 в ящике А-02 · справа под верстаком"
+            : session.SpareDriveDelivered ? "ПР-2 в левом отсеке А-02 под верстаком"
             : session.SpareDriveOrdered ? "Заберите коробку с ПР-2 у окна"
             : "Проверьте запас ПР-2 на терминале у окна";
 
@@ -67,17 +70,25 @@ namespace BORis
             Panel(new(-.36f, 0, .29f), new(.02f, .16f, .56f), enamel);
             Panel(new(.36f, 0, .29f), new(.02f, .16f, .56f), enamel);
             Panel(new(0, 0, .56f), new(.73f, .16f, .02f), enamel);
-            Panel(new(-.218f, -.042f, .26f), new(.035f, .055f, .36f), enamel);
-            Panel(new(.218f, -.042f, .26f), new(.035f, .055f, .36f), enamel);
+            // A 380 mm drive and a 180 mm gear must fit side by side. Each
+            // empty recess stays selectable for returning its own part.
+            Panel(new(.078f, -.008f, .28f), new(.014f, .117f, .52f), enamel);
+            Panel(new(.216f, -.062f, .26f), new(.223f, .009f, .27f), enamel);
             var front = gameObject.AddComponent<BoxCollider>();
             front.center = new(0, 0, -.03f);
             front.size = new(.78f, .195f, .1f);
             pull = front;
             var inside = gameObject.AddComponent<BoxCollider>();
-            inside.center = new(0, 0, .274f);
-            inside.size = new(.69f, .155f, .49f);
+            inside.center = new(-.138f, 0, .274f);
+            inside.size = new(.418f, .155f, .49f);
             inside.enabled = false;
             well = inside;
+            var pocket = new GameObject("Gear pocket").AddComponent<BoxCollider>();
+            pocket.transform.SetParent(transform, false);
+            pocket.transform.localPosition = new(.216f, 0, .274f);
+            pocket.size = new(.258f, .155f, .49f);
+            pocket.enabled = false;
+            gearPocket = pocket;
 
             var canvas = new GameObject("Index", typeof(Canvas)).GetComponent<Canvas>();
             label.GetComponent<Renderer>().sharedMaterial = steel;
@@ -95,21 +106,51 @@ namespace BORis
             text.color = new(1f, .87f, .56f);
             text.raycastTarget = false;
             text.text = "А-02";
+
+            void Stencil(float x, string title)
+            {
+                var stamp = Instantiate(canvas, transform, false);
+                stamp.name = title + " · маркировка";
+                stamp.transform.SetLocalPositionAndRotation(new(x, -.065f, .483f), Quaternion.Euler(90, 0, 0));
+                var print = stamp.GetComponentInChildren<Text>();
+                print.rectTransform.sizeDelta = new(460, 104);
+                print.fontSize = 66;
+                print.text = title;
+            }
+            Stencil(-.138f, "ПР-2");
+            Stencil(.216f, "ШЕСТЕРНЯ");
         }
 
         internal bool InTransit => movingPart;
+        internal bool GearInTransit => movingGear;
         bool Fitted => session.BobState?.Replacement ?? (spare != null && spare.IsInstalled);
+        bool GearFitted => session.BobState?.GearUsed == true;
 
-        internal bool CanInteract(Collider target) => !movingPart && (target == pull ||
-            target == well && well.enabled && open && bench.HasRobot && !bench.IsOccupied
-            && session.RequiresSpareDrive && session.SpareDriveDelivered && spare != null
-            && !Fitted && !spare.IsDragging && !spare.IsStowing && !owner.IsOnDriveStand);
+        internal bool CanInteract(Collider target)
+        {
+            if (movingPart || movingGear) return false;
+            if (target == pull) return true;
+            if (!open || !well.enabled || !bench.HasRobot || bench.IsOccupied || !session.RequiresSpareDrive) return false;
+            if (target == gearPocket) return session.SpareGearDelivered && !GearFitted;
+            return target == well && session.SpareDriveDelivered && spare != null &&
+                !Fitted && !spare.IsDragging && !spare.IsStowing && !owner.IsOnDriveStand;
+        }
 
         internal string ActionFor(Collider target)
         {
             if (movingPart) return session.SpareDriveOnBench ? "ПР-2 · на верстак" : "ПР-2 · в ящик";
+            if (movingGear) return session.SpareGearOnBench ? "Шестерня · на верстак" : "Шестерня · в ящик";
             if (target == pull) return open ? "Закрыть ящик А-02" : "Открыть ящик А-02";
-            if (!session.SpareDriveDelivered) return session.SpareDriveOrdered ? "ПР-2 в пути" : "Ящик А-02 пуст";
+            if (target == gearPocket)
+            {
+                if (GearFitted) return "Шестерня уже использована";
+                if (session.SpareGearOrdered) return "Шестерня в пути";
+                if (!session.SpareGearDelivered) return "Шестерни нет · закажите в терминале";
+                if (!session.RequiresSpareDrive) return "Шестерня ПР-2 · 1 шт.";
+                if (!bench.HasRobot) return "Поставьте Боба на верстак";
+                return session.SpareGearOnBench ? "Убрать шестерню в ящик А-02" : "Выложить шестерню на верстак";
+            }
+            if (!session.SpareDriveDelivered) return session.SpareDriveOrdered ? "ПР-2 в пути" : "Привода нет · закажите в терминале";
             if (!session.RequiresSpareDrive) return "Привод ПР-2 · 1 шт.";
             if (!bench.HasRobot) return "Поставьте Боба на верстак";
             if (Fitted) return "ПР-2 установлен";
@@ -126,26 +167,47 @@ namespace BORis
                 WorkshopAudio.Play(WorkshopSound.HingeMotion, .24f, transform.position);
                 return true;
             }
+            if (target == gearPocket)
+            {
+                bool toBench = !session.SpareGearOnBench;
+                var gear = GearModel();
+                if (!gear) { message = "Шестерня недоступна"; return false; }
+                var place = OnTable(BobServiceRig.SpareGearPlace);
+                if (!toBench && bench.Robot.TryGetComponent<BobCustomer>(out var bob))
+                {
+                    var loose = bob.Rig.Wheel(BobBenchState.GearKind.New);
+                    if (loose.gameObject.activeInHierarchy) place = new Pose(loose.position, loose.rotation);
+                }
+                if (!session.TryMoveSpareGear(toBench, out message)) return false;
+                movingGear = true;
+                StartCoroutine(Transfer(gear, toBench, place));
+                return true;
+            }
             bool take = !session.SpareDriveOnBench;
             if (!session.TryMoveSpareDrive(take, out message)) return false;
-            if (stock == null) MakeStockModel();
-            if (stock != null) StartCoroutine(Transfer(take));
+            if (stock == null) DriveModel();
+            if (take) SyncDrive();
+            if (stock != null)
+            {
+                var place = session.BobState != null ? OnTable(BobServiceRig.StockPlace)
+                    : new Pose(spare.transform.position, spare.transform.rotation);
+                movingPart = true;
+                spare.gameObject.SetActive(false);
+                StartCoroutine(Transfer(stock, take, place));
+            }
             else SyncDrive();
             return true;
         }
 
+        Pose OnTable(Vector3 point) => new(bench.transform.TransformPoint(point),
+            bench.transform.rotation * Quaternion.Euler(90, 0, 0));
+
         // The move is committed first. Only a display mesh crosses the lip of the
         // workbench, so an interrupted gesture reloads directly at its destination.
-        IEnumerator Transfer(bool take)
+        IEnumerator Transfer(GameObject model, bool take, Pose onTable)
         {
-            if (take) SyncDrive();
-            var onTable = session.BobState != null
-                ? new Pose(bench.transform.TransformPoint(BobServiceRig.StockPlace), bench.transform.rotation * Quaternion.Euler(90,0,0))
-                : new Pose(spare.transform.position, spare.transform.rotation);
-            var inDrawer = new Pose(stock.transform.position, stock.transform.rotation);
-            movingPart = true;
-            spare.gameObject.SetActive(false);
-            stock.SetActive(true);
+            var inDrawer = new Pose(model.transform.position, model.transform.rotation);
+            model.SetActive(true);
             WorkshopAudio.Play(WorkshopSound.PartPickUp, .28f, take ? inDrawer.position : onTable.position);
             for (float elapsed = 0; elapsed < .46f && !bench.IsOccupied && bench.HasRobot; elapsed += Time.deltaTime)
             {
@@ -154,12 +216,12 @@ namespace BORis
                 var position = Vector3.Lerp(inDrawer.position, onTable.position, Mathf.SmoothStep(0, 1, (t - .29f) / .71f));
                 position.y = Mathf.Lerp(inDrawer.position.y, onTable.position.y, lift)
                     + .19f * Mathf.Sin(Mathf.PI * t);
-                stock.transform.SetPositionAndRotation(position, Quaternion.Slerp(inDrawer.rotation, onTable.rotation, t));
+                model.transform.SetPositionAndRotation(position, Quaternion.Slerp(inDrawer.rotation, onTable.rotation, t));
                 yield return null;
             }
-            stock.transform.SetPositionAndRotation(inDrawer.position, inDrawer.rotation);
-            stock.SetActive(!take);
-            movingPart = false;
+            model.transform.SetPositionAndRotation(inDrawer.position, inDrawer.rotation);
+            model.SetActive(!take);
+            movingPart = movingGear = false;
             SyncDrive();
             WorkshopAudio.Play(WorkshopSound.PartInstall, .21f, take ? onTable.position : inDrawer.position);
         }
@@ -181,7 +243,7 @@ namespace BORis
 
         void LateUpdate()
         {
-            if (movingPart) return;
+            if (movingPart || movingGear) return;
             SyncDrive();
             if (bench.IsOccupied) open = false;
             float goal = open ? 1f : 0f;
@@ -189,46 +251,93 @@ namespace BORis
             {
                 slide = Mathf.MoveTowards(slide, goal, Time.deltaTime / .32f);
                 transform.localPosition = closed + Vector3.back * (.54f * Mathf.SmoothStep(0, 1, slide));
-                well.enabled = open && slide > .85f;
+                well.enabled = gearPocket.enabled = open && slide > .85f;
                 if (slide == goal) WorkshopAudio.Play(WorkshopSound.FrameCatch, .2f, transform.position);
             }
             bool visible = slide > 0 && session.SpareDriveDelivered && !session.SpareDriveOnBench;
-            if (visible && stock == null) MakeStockModel();
+            if (visible && stock == null) DriveModel();
             if (stock != null && stock.activeSelf != visible) stock.SetActive(visible);
+            bool showGear = slide > 0 && session.SpareGearDelivered && !session.SpareGearOnBench && !GearFitted;
+            if (showGear && !wheel) GearModel();
+            if (wheel && wheel.activeSelf != showGear) wheel.SetActive(showGear);
         }
 
-        void MakeStockModel()
+        // The drawer outlives the customer. Its display meshes and the parcel
+        // must not reference materials destroyed when Bob leaves the workshop.
+        Material Finish(string name, Color color)
         {
-            stock = MakeStockModel(session, transform);
-            if (stock != null) stock.transform.localPosition = new(0, 0, .26f);
+            if (!finishes.TryGetValue(name, out var material))
+                finishes.Add(name, material = BobServiceRig.MakeSurface(name, color));
+            return material;
         }
 
-        internal static GameObject MakeStockModel(WorkshopSession session, Transform parent)
+        MeshFilter[] Parts()
         {
             foreach (var order in session.Orders)
+                if (order && order.OrderId == "B-001" && order.ServiceModel)
+                    return order.ServiceModel.GetComponentsInChildren<MeshFilter>(true);
+            return System.Array.Empty<MeshFilter>();
+        }
+
+        Transform Display(MeshFilter part, Transform parent)
+        {
+            var item = new GameObject(part.name, typeof(MeshFilter), typeof(MeshRenderer));
+            item.transform.SetParent(parent, false);
+            var mesh = part.sharedMesh;
+            if (part.name == "Gear") mesh = wheelMesh ??= BobGearMesh.Replacement(mesh);
+            if (part.name == "Drive") mesh = caseMesh ??= BobGearMesh.WithoutChip(mesh);
+            item.GetComponent<MeshFilter>().sharedMesh = mesh;
+            item.GetComponent<MeshRenderer>().sharedMaterials = System.Array.ConvertAll(
+                part.GetComponent<MeshRenderer>().sharedMaterials, paint => Finish(paint.name, paint.color));
+            return item.transform;
+        }
+
+        GameObject DriveModel()
+        {
+            if (stock) return stock;
+            var parts = Parts();
+            var drive = System.Array.Find(parts, part => part.name == "Drive");
+            if (!drive) return null;
+            var body = Display(drive, transform);
+            body.name = "ПР-2";
+            body.SetLocalPositionAndRotation(new(-.138f, -.005f, .245f), Quaternion.Euler(90, 0, 0));
+            foreach (var source in parts)
             {
-                if (order == null || order.OrderId != "B-001") continue;
-                var drive = System.Array.Find(order.RobotPrefab.GetComponentsInChildren<RepairPart>(true),
-                    p => p.Kind == RepairPartKind.Drive && !p.IsInstalled);
-                if (drive == null) return null;
-                var stock = new GameObject("ПР-2");
-                stock.transform.SetParent(parent, false);
-                stock.transform.localRotation = Quaternion.Euler(90, 0, 0);
-                foreach (var source in drive.GetComponentsInChildren<MeshRenderer>(true))
-                {
-                    if (!source.enabled || source.GetComponentInParent<ScrewFastener>(true) != null
-                        || !source.TryGetComponent<MeshFilter>(out var filter)) continue;
-                    var item = new GameObject(source.name, typeof(MeshFilter), typeof(MeshRenderer));
-                    item.transform.SetParent(stock.transform, false);
-                    item.transform.localPosition = drive.transform.InverseTransformPoint(source.transform.position);
-                    item.transform.localRotation = Quaternion.Inverse(drive.transform.rotation) * source.transform.rotation;
-                    item.transform.localScale = source.transform.lossyScale;
-                    item.GetComponent<MeshFilter>().sharedMesh = filter.sharedMesh;
-                    item.GetComponent<MeshRenderer>().sharedMaterials = source.sharedMaterials;
-                }
-                return stock;
+                if (source.name is not ("Gear" or "Pinion" or "DriveLid")) continue;
+                var child = Display(source, body);
+                child.SetLocalPositionAndRotation(drive.transform.InverseTransformPoint(source.transform.position),
+                    Quaternion.Inverse(drive.transform.rotation) * source.transform.rotation);
+                if (source.name == "DriveLid")
+                    BobServiceRig.AttachSeal(child, Finish("Seal", BobServiceRig.SealColor));
             }
-            return null;
+            stock = body.gameObject;
+            stock.SetActive(false);
+            return stock;
+        }
+
+        GameObject GearModel()
+        {
+            if (wheel) return wheel;
+            var source = System.Array.Find(Parts(), part => part.name == "Gear");
+            if (!source) return null;
+            wheel = Display(source, transform).gameObject;
+            wheel.name = "Шестерня";
+            wheel.transform.SetLocalPositionAndRotation(new(.216f, -.033f, .26f), Quaternion.Euler(90, 0, 0));
+            wheel.SetActive(false);
+            return wheel;
+        }
+
+        internal GameObject MakeParcelPart(Transform parent, bool gear)
+        {
+            var model = gear ? GearModel() : DriveModel();
+            return model ? Instantiate(model, parent, false) : null;
+        }
+
+        void OnDestroy()
+        {
+            if (wheelMesh) Destroy(wheelMesh);
+            if (caseMesh) Destroy(caseMesh);
+            foreach (var paint in finishes.Values) Destroy(paint);
         }
     }
 }

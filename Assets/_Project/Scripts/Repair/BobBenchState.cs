@@ -14,6 +14,46 @@ namespace BORis
         public enum Load { Empty, Cup, Meal }
         public enum GearKind { Worn, New, Empty }
 
+        // Positions are local to this bench, so profiles also work in a rotated workshop.
+        [System.Serializable]
+        public sealed class Table
+        {
+            public bool raised, tray, cup, meal, onStand, greeted, closeUp;
+            public float angle;
+            public List<Placement> loose = new();
+
+            public bool Parked(Part part, GearKind wheel = GearKind.Empty) =>
+                loose.Exists(x => x.part == part && x.wheel == wheel);
+            public void Forget(Part part, GearKind wheel = GearKind.Empty) =>
+                loose.RemoveAll(x => x.part == part && x.wheel == wheel);
+            public void Place(Part part, Transform bench, Pose pose, GearKind wheel = GearKind.Empty)
+            {
+                Forget(part,wheel);
+                loose.Add(new Placement {part = part, wheel = wheel, point = bench.InverseTransformPoint(pose.position),
+                    rotation = Quaternion.Inverse(bench.rotation) * pose.rotation});
+            }
+        }
+
+        [System.Serializable]
+        public struct Placement
+        {
+            public Part part;
+            public GearKind wheel;
+            public Vector3 point;
+            public Quaternion rotation;
+        }
+
+        public Table table = new();
+        public readonly float[] threads = new float[32];
+
+        public void SetThread(Part part, float travel)
+        {
+            threads[(int)part] = travel;
+            Finished = false;
+        }
+
+        bool Loose(Part part) => Off(part) || threads[(int)part] != 0;
+
         readonly HashSet<Part> removed = new HashSet<Part>();
         GearKind original;
         bool originalTested, replacementTested;
@@ -26,7 +66,7 @@ namespace BORis
         }
 
         public bool Slip { get; }
-        public bool Complete => removed.Count == 0 && Installed != GearKind.Empty;
+        public bool Complete => removed.Count == 0 && Installed != GearKind.Empty && System.Array.TrueForAll(threads, value => value == 0);
         public bool Fixed => Aligned && Installed == GearKind.New;
         public bool Finished { get; private set; }
         public bool Aligned { get; private set; }
@@ -34,6 +74,7 @@ namespace BORis
         public bool Replacement { get; private set; }
         public bool GearUsed { get; private set; }
         public bool TestedDrive => Replacement ? replacementTested : originalTested;
+        internal bool NewGearInOriginal => original == GearKind.New;
         public GearKind Installed => Replacement ? GearKind.New : original;
 
         public bool Off(Part part) => part == Part.Gear ? Installed == GearKind.Empty : removed.Contains(part);
@@ -48,7 +89,7 @@ namespace BORis
                     return Off(Part.Vest) ? "Сначала верните жилет" : null;
                 case Part.Vest:
                     if (!Off(Part.StudTop) || !Off(Part.StudLow)) return "Освободите обе пуговицы жилета";
-                    return Off(Part.StudR) || Off(Part.StudL) ? "Закрепите нижнюю крышку" : null;
+                    return Loose(Part.StudR) || Loose(Part.StudL) ? "Закрепите нижнюю крышку" : null;
                 case Part.StudR:
                 case Part.StudL:
                     if (!Off(Part.Vest)) return "Сначала снимите жилет";
@@ -67,7 +108,7 @@ namespace BORis
                     return Off(Part.Low) ? "Верните малый шкив на вал" : null;
                 case Part.Low:
                     if (!Off(Part.Belt)) return "Сначала снимите ремень";
-                    return Off(Part.DriveA) || Off(Part.DriveB) ? "Закрепите привод обоими винтами" : null;
+                    return Loose(Part.DriveA) || Loose(Part.DriveB) ? "Закрепите привод обоими винтами" : null;
                 case Part.DriveA:
                 case Part.DriveB:
                     if (!Off(Part.Low)) return "Снимите малый шкив";
@@ -76,7 +117,7 @@ namespace BORis
                     if (!Off(Part.DriveA) || !Off(Part.DriveB)) return "Освободите оба винта привода";
                     return Off(Part.DriveLid) ? "Закройте редуктор" : null;
                 case Part.DriveLid:
-                    if (!Off(Part.Drive)) return "Перенесите привод на стенд";
+                    if (!Off(Part.Drive) || !table.onStand) return "Перенесите привод на стенд";
                     if (Replacement) return "На новом ПР-2 заводская пломба";
                     return Off(Part.Gear) ? "Установите шестерню на ось" : null;
                 case Part.Gear:
@@ -94,6 +135,12 @@ namespace BORis
 
             if (!removed.Remove(part)) removed.Add(part);
             else if (part == Part.Tension) Aligned = true;
+            table.Forget(part);
+            if (part == Part.Drive)
+            {
+                table.onStand = Off(part);
+                table.closeUp = false;
+            }
             Finished = false;
             return null;
         }
@@ -112,6 +159,7 @@ namespace BORis
                 if (kind != GearKind.New && (kind != GearKind.Worn || Slip)) return "Выберите шестерню из лотка";
             }
 
+            table.Forget(Part.Gear,kind);
             original = kind;
             if (!Slip && kind == GearKind.New) GearUsed = true;
             originalTested = false;
@@ -122,7 +170,7 @@ namespace BORis
         public string ExchangeDrive()
         {
             if (Slip) return "На стенде нет запасного ПР-2";
-            if (!Off(Part.Drive)) return "Перенесите привод на стенд";
+            if (!Off(Part.Drive) || !table.onStand) return "Перенесите привод на стенд";
             if (Off(Part.DriveLid)) return "Сначала закройте редуктор";
             Replacement = !Replacement;
             Finished = false;
@@ -131,18 +179,11 @@ namespace BORis
 
         public string Spin()
         {
-            if (!Off(Part.Drive)) return "Перенесите привод на стенд";
+            if (!Off(Part.Drive) || !table.onStand) return "Перенесите привод на стенд";
             if (Off(Part.DriveLid)) return "Закройте редуктор перед пуском";
             if (Replacement) replacementTested = true;
             else originalTested = true;
             return null;
-        }
-
-        internal void TestInstalledDrive()
-        {
-            if (Off(Part.Drive) || Off(Part.DriveLid) || Installed == GearKind.Empty) return;
-            if (Replacement) replacementTested = true;
-            else originalTested = true;
         }
 
         public bool Fails(Load load) => load == Load.Meal && !Fixed;
@@ -203,6 +244,9 @@ namespace BORis
             public bool replacement, originalTested, replacementTested;
             public GearKind original;
             public Part[] removed;
+            public int layoutVersion;
+            public Table table;
+            public float[] threads;
         }
 
         public string Save()
@@ -216,7 +260,7 @@ namespace BORis
                 version = 1, slip = Slip, aligned = Aligned, sawFault = SawFault,
                 finished = Finished, gearUsed = GearUsed, replacement = Replacement,
                 originalTested = originalTested, replacementTested = replacementTested,
-                original = original, removed = parts
+                original = original, removed = parts, layoutVersion = 1, table = table, threads = threads
             });
         }
 
@@ -256,6 +300,46 @@ namespace BORis
             bench.SawFault = data.sawFault;
             bench.originalTested = data.originalTested;
             bench.replacementTested = data.replacementTested;
+            if (data.layoutVersion is < 0 or > 1) return false;
+            if (data.layoutVersion == 1)
+            {
+                if (data.threads == null || data.threads.Length != bench.threads.Length) return false;
+                for (int i = 0; i < data.threads.Length; i++)
+                {
+                    float depth = data.threads[i];
+                    if (depth == 0) continue;
+                    Part part = (Part)i;
+                    if (!float.IsFinite(depth) || Mathf.Abs(depth) > 1 || bench.Off(part)
+                        || part is not (Part.StudTop or Part.StudLow or Part.StudL or Part.StudR or Part.DriveA or Part.DriveB)
+                        || bench.Blocked(part) != null) return false;
+                    bench.SetThread(part, depth);
+                }
+            }
+            // JsonUtility materializes empty nested objects even for a missing
+            // field. Old profiles always parked a detached drive on the stand.
+            var table = data.table;
+            if (data.layoutVersion == 1)
+            {
+                if (table == null || table.raised && !bench.Complete || table.tray && !table.raised || (table.cup || table.meal) && !table.tray
+                    || table.onStand && !bench.Off(Part.Drive) || !table.onStand && (bench.Off(Part.DriveLid) || table.closeUp)
+                    || !float.IsFinite(table.angle)) return false;
+                table.loose ??= new();
+                var used = new HashSet<(Part,GearKind)>();
+                foreach (var spot in table.loose)
+                {
+                    bool valid = spot.part == Part.Gear
+                        ? spot.wheel is GearKind.Worn or GearKind.New && spot.wheel != bench.original &&
+                            (!bench.Slip || spot.wheel == GearKind.New)
+                        : spot.wheel == GearKind.Empty && bench.Off(spot.part) &&
+                            spot.part is Part.Vest or Part.Skirt or Part.Low or Part.Belt or Part.Drive or Part.DriveLid;
+                    if (!valid || !used.Add((spot.part,spot.wheel)) || spot.part == Part.Drive && table.onStand ||
+                        !(Mathf.Abs(spot.point.x) < 1.8f)
+                        || !(Mathf.Abs(spot.point.z) < 1.2f) || !(spot.point.y is > .95f and < 1.8f)
+                        || !(Mathf.Abs(Quaternion.Dot(spot.rotation,spot.rotation)-1) < .01f)) return false;
+                }
+                if (bench.Off(Part.Drive) && !table.onStand && !table.Parked(Part.Drive)) return false;
+                bench.table = table;
+            }
             if (data.finished && (!bench.Complete || !bench.Fixed)) return false;
             bench.Finished = data.finished;
             state = bench;

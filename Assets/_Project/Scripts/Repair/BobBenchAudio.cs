@@ -11,8 +11,10 @@ namespace BORis
         const int Rate = 24000;
         readonly GameObject root;
         readonly AudioClip[] contacts = new AudioClip[(int)Cue.Tick + 1];
-        readonly AudioClip windings, threads;
-        readonly AudioSource motor, driver, taps;
+        readonly AudioClip windings;
+        AudioClip threads;
+        readonly AudioSource motor, taps;
+        AudioSource driver;
 
         public BobBenchAudio(Transform parent)
         {
@@ -23,7 +25,6 @@ namespace BORis
             for (int i = 0; i < contacts.Length; i++)
                 contacts[i] = Make(((Cue)i).ToString(), Contact((Cue)i));
             motor = Voice(windings = Make("Windings", Rotation(false)));
-            driver = Voice(threads = Make("Threads", Rotation(true)));
         }
 
         AudioSource Voice(AudioClip loop)
@@ -48,7 +49,13 @@ namespace BORis
         }
 
         public void Motor(float speed) => Follow(motor, speed, .14f);
-        public void Driver(float speed) => Follow(driver, speed, .18f);
+        // The brush-cleaner preview still uses this motor. Bob uses the
+        // ordinary workshop driver, including its own stop and release clips.
+        public void Driver(float speed)
+        {
+            if (!driver && speed > 0) driver = Voice(threads = Make("Threads", Rotation(true)));
+            Follow(driver, speed, .18f);
+        }
 
         static void Follow(AudioSource voice, float speed, float gain)
         {

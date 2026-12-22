@@ -27,6 +27,9 @@ namespace BORis
         public bool TabletConnected => Arrival == null || Arrival.Connected;
         public string[] CompletedOrderIds { get; private set; } = System.Array.Empty<string>();
         bool visitorCalled;
+        internal bool FirstShiftDemo { get; private set; }
+        internal ShiftEnding Ending { get; private set; }
+        internal ShiftEpilogue Epilogue { get; private set; }
 
         public string RoomGoal
         {
@@ -34,6 +37,7 @@ namespace BORis
             {
                 if (!IsProgressReady) return "";
                 if (serviceWindow == null) return "";
+                if (Epilogue != null) return Epilogue.Goal;
                 if (IsBorisWalking) return "";
                 if (serviceWindow.IsBusy) return serviceWindow.Phase == ServiceWindowPhase.Departing
                     ? "Идёт выдача заказа" : "Лента движется";
@@ -43,8 +47,10 @@ namespace BORis
                 {
                     if (transport != null && transport.IsAtDelivery) return IsRepairComplete
                         ? "Лента готова к отправке" : "Обслуживание ещё не закончено";
+                    if (workbench.HasRobot && BobState?.table.raised == true) return BobGoal();
                     if (IsRepairComplete) return "Заказ готов к выдаче";
                     if (workbench.HasRobot && BobState != null) return BobGoal();
+                    if (workbench.HasRobot && ZhuzhaState != null) return ZhuzhaState.Goal;
                     if (workbench.HasRobot) return RepairChecklistView.GoalFor(ActiveRobot, ActiveOrder,
                         !ActiveOrder.RequiresCleaning || ActiveRobot.CheckCleaning(out _));
                     return "Заказ принят · верстак свободен";
@@ -74,7 +80,13 @@ namespace BORis
         internal void UpdateWeather(CoastalWeather.State state, bool checkpoint, bool newDay)
         {
             coast = state;
-            if (newDay && Day < int.MaxValue) Day++;
+            if (newDay && Day < int.MaxValue)
+            {
+                Day++;
+                // Preserve anyone already called to the belt, even before acceptance.
+                if (Day == 2 && ActiveOrder == null && !visitorCalled && VisitorRobot == null && MiraReturnPending)
+                    nextOrder = MiraReturnIndex(nextOrder);
+            }
             if (checkpoint) nextAutosave = PlaySeconds;
         }
 
@@ -103,7 +115,8 @@ namespace BORis
 
         string announcedRepair;
         public bool IsRepairComplete => !IsIntroductionPending && ActiveRobot != null && (BobState != null
-            ? BobState.Finished && (!BobState.Replacement || SpareDriveOnBench) && !ParcelPending
+            ? BobState.Finished && BobPartsAvailable(BobState) && !ParcelPending
+            : ZhuzhaState != null ? ZhuzhaState.Ready && TweezersOnBench && !ParcelPending
             : ActiveRobot.TestResult == RobotTestResult.Passed
                 && (!ActiveOrder.RequiresCleaning || ActiveRobot.CheckCleaning(out _)));
 
@@ -139,11 +152,41 @@ namespace BORis
             {
                 if (VisitorRobot != null && workbench != null && workbench.Robot == visitorRobot) return visitorOrder;
                 if (IsIntroductionPending) return introductionOrder;
+                if (Ending != ShiftEnding.None) return null;
                 return AvailableOrder(nextOrder);
             }
         }
-        public OrderDefinition WaitingOrder => ActiveOrder == null ? OfferedOrder :
-            AvailableOrder(System.Array.IndexOf(orders, ActiveOrder) + 1);
+        public OrderDefinition WaitingOrder => ActiveOrder == null ? OfferedOrder
+            : FirstShiftDemo && ZhuzhaState != null ? null : AvailableOrder(FollowingOrderIndex());
+
+        // Only a completed Z-001 defers Mira. Old saves can still have C at the
+        // front of the queue or on the bench on day one.
+        bool MiraReturnPending => standaloneIntroduction &&
+            System.Array.LastIndexOf(CompletedOrderIds, OrderDefinition.ZhuzhaId) > System.Array.LastIndexOf(CompletedOrderIds, "C");
+
+        int MiraReturnIndex(int fallback)
+        {
+            if (!CanOfferSolderingOrders) return fallback;
+            int index = System.Array.FindIndex(orders, order => order != null && order.OrderId == "C");
+            return index >= 0 ? index : fallback;
+        }
+
+        int FollowingOrderIndex()
+        {
+            if (orders == null || orders.Length == 0) return 0;
+            int index = (System.Array.IndexOf(orders, ActiveOrder) + 1) % orders.Length;
+            if (ActiveOrder.OrderId == "C" || ZhuzhaState == null && !MiraReturnPending) return index;
+            if (Day > 1) return MiraReturnIndex(index);
+            // Keep the rest of the queue open while the player finishes the shift.
+            for (int i = 0; i < orders.Length; i++)
+            {
+                var order = orders[index];
+                if (order != null && order.OrderId != "C" && order.OrderId != "A-001"
+                    && (!order.RequiresSolderingStation || CanOfferSolderingOrders)) break;
+                index = (index + 1) % orders.Length;
+            }
+            return index;
+        }
 
         OrderDefinition AvailableOrder(int start)
         {
@@ -212,6 +255,7 @@ namespace BORis
             PreparePlayer(player, false, data);
             leavingWorkshop = false;
             enabled = true;
+            StartEpilogue();
         }
 
         void PreparePlayer(PlayerController player, bool firstArrival, WorkshopProgress data)
@@ -256,14 +300,15 @@ namespace BORis
             bool introduction = UsesIntroductionProfile && introductionOrder != null
                 && (data == null || data.nextOrder == introductionOrder.OrderId);
             int restoredNext = introduction ? -1 : data != null && orders != null
-                ? System.Array.FindIndex(orders, o => o != null && o.OrderId == data.nextOrder) : 0;
+                ? System.Array.FindIndex(orders, o => o != null && o.OrderId == data.QueuedOrder) : 0;
             OrderDefinition restoredOrder = data != null && !string.IsNullOrEmpty(data.activeOrder) && orders != null
                 ? System.Array.Find(orders, o => o != null && o.OrderId == data.activeOrder) : null;
             if (introduction && data?.activeOrder == introductionOrder.OrderId) restoredOrder = introductionOrder;
             if (data != null && (!introduction && (restoredNext < 0 || data.introductionAtWorkbench)
                 || introduction && restoredOrder != null && restoredOrder != introductionOrder
                 || !string.IsNullOrEmpty(data.activeOrder)
-                && (restoredOrder == null || !restoredOrder.IsValid || restoredOrder.RequiresSolderingStation && !data.hasSolderingStation)))
+                && (restoredOrder == null || !restoredOrder.IsValid || restoredOrder.RequiresSolderingStation && !data.hasSolderingStation
+                    || restoredOrder.OrderId == OrderDefinition.ZhuzhaId && (!standaloneIntroduction || data.activeReward != restoredOrder.Reward))))
                 reason = "Сохранение не подходит текущим заказам. Файл не изменён. Повторите загрузку у окна.";
             else if (UsesIntroductionProfile && (introductionOrder == null || !introductionOrder.IsValid || introductionKit == null))
                 reason = "Не удалось найти Бориса и комплект у верстака. Проверьте настройки мастерской.";
@@ -274,6 +319,11 @@ namespace BORis
             {
                 Balance = data != null ? data.balance : 0;
                 Day = Mathf.Max(1, data?.day ?? 1);
+                FirstShiftDemo = data?.firstShiftDemo == true;
+#if BORIS_DEMO
+                FirstShiftDemo = standaloneIntroduction;
+#endif
+                Ending = data?.ending ?? ShiftEnding.None;
                 PlaySeconds = data?.playSeconds ?? 0;
                 LastSavedUtcTicks = data?.savedUtcTicks ?? 0;
                 nextAutosave = PlaySeconds + AutosaveInterval;
@@ -288,7 +338,8 @@ namespace BORis
                 ActiveOrderId = data?.activeInstance;
                 ActiveOrderReward = data != null ? data.activeReward : 0;
                 RestoreSupply(data);
-                RestoreBob();
+                RestoreBenchStates();
+                if (data != null) spareGear = data.GearLocation(BobState);
                 if (introductionKit != null) introductionKit.SetActive(UsesIntroductionProfile);
                 if (UsesIntroductionProfile) BorisRamp.Prepare(introductionKit.transform);
                 if (restoredOrder != null)
@@ -340,6 +391,7 @@ namespace BORis
                     serviceWindow.RestoreVisitor();
                 else if (Companion != null && ActiveOrder == null && serviceWindow != null)
                     serviceWindow.OpenReception(false);
+                if (enabled) StartEpilogue();
                 SaveStatus = reason.Length > 0 ? reason : savedAtWorkbench ? "Борис на верстаке. Этапы ремонта восстановлены."
                     : introduction ? restoredOrder != null ? "Борис ждёт на ленте." : "Завершённые этапы ремонта Бориса сохраняются."
                     : standaloneIntroduction ? "Состояние мастерской восстановлено."
@@ -358,6 +410,7 @@ namespace BORis
             return new WorkshopProgress
             {
                 version = UsesIntroductionProfile ? 2 : 1, balance = Balance, hasSolderingStation = HasSolderingStation, completedOrders = CompletedOrders,
+                firstShiftDemo = FirstShiftDemo, ending = Ending,
                 solderingStationOrdered = SolderingStationOrdered, equipmentOfferPending = EquipmentOfferPending,
                 nextOrder = IsIntroductionPending ? introductionOrder.OrderId
                     : orders != null && orders.Length > 0 && orders[nextOrder] != null ? orders[nextOrder].OrderId : "",
@@ -368,6 +421,9 @@ namespace BORis
                 coast = coast, arrival = arrivalState, room = room, day = Day, playSeconds = PlaySeconds,
                 visitorCalled = visitorCalled, completedOrderIds = CompletedOrderIds,
                 customer = savedCustomer, spareDrive = spareDrive, paymentDue = DrivePaymentDue, parcelAtWindow = ParcelAtWindow,
+                spareGear = spareGear, gearSupplyVersion = standaloneIntroduction ? 1 : 0,
+                tweezersSupplyVersion = standaloneIntroduction ? 1 : 0, hasTweezers = TweezersOnBench,
+                tweezersOrdered = TweezersOrdered, tweezersPaymentDue = TweezersPaymentDue,
                 miraServiced = MiraServiced, miraStickerKept = MiraStickerKept, partsCost = PartsCost, equipmentCost = EquipmentCost
             };
         }
@@ -587,7 +643,7 @@ namespace BORis
                 return false;
             }
             ActiveOrder = offeredOrder;
-            RestoreBob();
+            RestoreBenchStates();
             if (!prepared) PrepareCustomer(ActiveRobot, ActiveOrder);
             visitorCalled = false;
             EquipmentOfferPending = false;
@@ -608,6 +664,8 @@ namespace BORis
             else if (HasSolderingStation) reason = "Паяльная станция уже установлена";
             else if (SolderingStationOrdered) reason = "Станция уже оплачена";
             else if (SpareDriveOrdered) reason = "Сначала заберите привод";
+            else if (SpareGearOrdered) reason = "Сначала заберите шестерню";
+            else if (TweezersOrdered) reason = "Сначала заберите пинцет";
             else if (Balance < SolderingStationPrice) reason = $"Не хватает {SolderingStationPrice - Balance} ед. Выполняйте заказы у окна";
             if (reason.Length > 0) return false;
             var snapshot = Snapshot();
@@ -710,12 +768,13 @@ namespace BORis
             else if (IsIntroductionPending) reason = "Верните Борису связь и ход, чтобы открыть приём";
             else if (!IsProgressReady) reason = SaveStatus;
             else if (serviceWindow != null && serviceWindow.HasParcel) reason = serviceWindow.ParcelStatus;
-            else if (BobState != null && ParcelPending) reason = "Сначала заберите коробку с ленты";
+            else if ((BobState != null || ZhuzhaState != null) && ParcelPending) reason = "Сначала заберите коробку с ленты";
             else if (BobState != null && !IsRepairComplete) reason = BobGoal();
+            else if (ZhuzhaState != null && !IsRepairComplete) reason = ZhuzhaState.Goal;
             else if (!isActiveAndEnabled || workbench == null || !workbench.isActiveAndEnabled || robot == null || !robot.isActiveAndEnabled)
                 reason = "Робот недоступен для выдачи";
             else if (workbench.IsOccupied) reason = "Сначала выйдите из режима верстака и вернитесь к окну";
-            else if (BobState == null)
+            else if (BobState == null && ZhuzhaState == null)
             {
                 if (!robot.CanRunTest(out reason)) return false;
                 if (!robot.IsFunctional) reason = "Неисправность не устранена: проверьте привод и контакты";
@@ -741,15 +800,19 @@ namespace BORis
                 reason = "Невозможно начислить награду: достигнут предел баланса";
                 return false;
             }
-            int completedIndex = orders != null ? System.Array.IndexOf(orders, ActiveOrder) : -1;
-            int followingOrder = orders != null && orders.Length > 0 ? (completedIndex + 1) % orders.Length : 0;
+            int followingOrder = FollowingOrderIndex();
             var snapshot = Snapshot();
             snapshot.balance += NetReward;
-            snapshot.partsCost += PaymentDue;
+            snapshot.partsCost += DrivePaymentDue + GearPaymentDue;
+            snapshot.equipmentCost += TweezersPaymentDue;
+            snapshot.tweezersPaymentDue = 0;
             snapshot.paymentDue = 0;
             snapshot.customer = default;
             if (BobState != null && SpareDriveOnBench)
                 snapshot.spareDrive = BobState.Replacement ? SpareDriveLocation.None : SpareDriveLocation.Drawer;
+            // The wheel is supplied on approval for B-001. Unused stock goes
+            // back to the supplier. Only a first fitting incurs GearPaymentDue.
+            if (BobState != null) snapshot.spareGear = SpareDriveLocation.None;
             if (ActiveRobot.IsMira)
             {
                 snapshot.miraServiced = true;
@@ -766,6 +829,8 @@ namespace BORis
             snapshot.activeReward = 0;
             snapshot.lastDeliveredInstance = ActiveOrderId;
             snapshot.nextOrder = orders != null && orders.Length > 0 ? orders[followingOrder].OrderId : "";
+            if (FirstShiftDemo && ActiveOrder.OrderId == OrderDefinition.ZhuzhaId)
+                snapshot.ending = ShiftEnding.Close;
             if (!Save(snapshot, "Оплата и прогресс сохранены.", out reason)) return false;
             // CanDeliverOrder checked occupancy; no frame or callback runs between validation and this commit.
             workbench.ClearRobot();
@@ -779,9 +844,32 @@ namespace BORis
             ActiveOrder = null;
             ActiveOrderId = null;
             ActiveOrderReward = 0;
-            RestoreBob();
+            RestoreBenchStates();
             nextOrder = followingOrder;
+            Ending = snapshot.ending;
+            StartEpilogue();
             WorkshopAudio.Play(WorkshopSound.Payment, .55f);
+            return true;
+        }
+
+        void StartEpilogue()
+        {
+            if (Ending == ShiftEnding.None || Epilogue != null) return;
+            Epilogue = gameObject.AddComponent<ShiftEpilogue>();
+            Epilogue.Begin(this);
+        }
+
+        internal bool AdvanceEnding(ShiftEnding target, out string reason)
+        {
+            if (!FirstShiftDemo || !ShiftEpilogue.CanAdvance(Ending, target))
+            {
+                reason = "Этот этап смены уже завершён.";
+                return false;
+            }
+            var snapshot = Snapshot();
+            snapshot.ending = target;
+            if (!Save(snapshot, "Первая смена сохранена.", out reason)) return false;
+            Ending = target;
             return true;
         }
     }

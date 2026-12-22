@@ -148,10 +148,17 @@ public sealed class CoastalWorkshopTests
         Assert.That(placement.x, Is.InRange(-1.45f, -.7f));
         var hanger = GameObject.Find("Suspended bench luminaire").transform;
         var fixture = hanger.Find("TaskPendant");
-        var cord = hanger.Find("Task light pull");
+        var roof = GameObject.Find("Roof").GetComponent<Renderer>();
+        var cord = roof.transform.parent.Find("Task light pull");
         Assert.That(lamp.transform.IsChildOf(cord), Is.True);
         Assert.That(fixture.position.y, Is.InRange(2.8f, 3f));
-        Assert.That(cord.position.y, Is.EqualTo(fixture.position.y).Within(.06f));
+        Assert.That(cord.IsChildOf(hanger), Is.False);
+        Assert.That(cord.position.y, Is.EqualTo(roof.bounds.min.y).Within(.001f));
+        var socket = cord.Find("Ceiling cord socket").GetComponent<Renderer>();
+        var cable = cord.Find("Cord pivot/Lamp cord").GetComponent<Renderer>();
+        Assert.That(socket.bounds.Intersects(roof.bounds) && socket.bounds.Intersects(cable.bounds), Is.True);
+        Assert.That(Vector3.Angle(cable.transform.up, Vector3.up), Is.LessThan(.1f));
+        Assert.That(cable.bounds.Intersects(fixture.GetComponentInChildren<Renderer>().bounds), Is.False);
         var benchEye = table.TransformPoint(0, 1.65f, -2.05f);
         Toggle("Workbench lamp switch", benchEye);
         var diffuser = GameObject.Find("Work light").transform;
@@ -246,20 +253,33 @@ public sealed class CoastalWorkshopTests
         Assert.That(RenderSettings.ambientLight.maxColorComponent,Is.GreaterThan(.3f));
         CaptureReferences(detail:"28-daylight");
         var door=GameObject.Find("Sliding balcony door").GetComponent<WorkshopDoor>();
-        Vector3 inside=new(4.55f,1.65f,1.57f);
+        Vector3 inside=new(4.15f,1.65f,1.57f);
+        var pieces=door.GetComponentsInChildren<MeshRenderer>();
+        var front=System.Array.Find(pieces,p=>p.name=="Grab" && p.transform.localPosition.z<0);
+        var back=System.Array.Find(pieces,p=>p.name=="Grab" && p.transform.localPosition.z>0);
+        var closed=System.Array.ConvertAll(pieces,p=>p.bounds.center);
         for(int i=0;i<2;i++)
         {
-            Vector3 handle=door.transform.TransformPoint(.553f,1.31f,-.09f);
+            Vector3 handle=front.bounds.center;
             Assert.That(Physics.Raycast(inside,handle-inside,out var hit,2.2f,~(1<<body.gameObject.layer)), Is.True);
             Assert.That(hit.collider.GetComponentInParent<WorkshopDoor>(), Is.EqualTo(door), hit.collider.name);
             Assert.That(door.TryToggle(body),Is.True);
-            yield return new WaitForSeconds(.64f);
+            yield return new WaitForSeconds(1);
+            Physics.SyncTransforms();
+            for (int j=0;j<pieces.Length;++j)
+            {
+                var piece=pieces[j];
+                Assert.That(piece.enabled, Is.True, piece.name + " must not be batched with the fixed glazing");
+                Assert.That(piece.bounds.center.x-closed[j].x, Is.EqualTo(i==0 ? -2.18f : 0f).Within(.002f),piece.name);
+            }
             if(i==0)
             {
                 CaptureReferences(detail:"29-door");
-                var outside=new Vector3(4.58f,1.65f,4.21f);
-                Assert.That(Physics.Raycast(outside,door.transform.TransformPoint(.553f,1.31f,.09f)-outside,out hit,2.2f),Is.True);
+                var outside=new Vector3(4.15f,1.65f,4.21f);
+                Assert.That(Physics.Raycast(outside,back.bounds.center-outside,out hit,2.2f),Is.True);
                 Assert.That(hit.collider.GetComponentInParent<WorkshopDoor>(),Is.EqualTo(door),hit.collider.name);
+                Assert.That(Physics.CheckBox(new Vector3(4.15f,1.2f,2.91f), new Vector3(1.05f,1.1f,.22f),
+                    Quaternion.identity,~(1<<body.gameObject.layer), QueryTriggerInteraction.Ignore), Is.False);
             }
         }
         Assert.That(door.OpenFraction, Is.Zero);
@@ -269,7 +289,9 @@ public sealed class CoastalWorkshopTests
         body.Move(Vector3.forward*2);
         Assert.That(body.transform.position.z, Is.LessThan(3));
         Assert.That(door.TryToggle(body), Is.True);
-        yield return new WaitForSeconds(.65f);
+        yield return new WaitForSeconds(1);
+        body.Move(Vector3.forward*(door.transform.position.z-body.transform.position.z));
+        Assert.That(door.TryToggle(body), Is.False, "Не закрывать дверь на игроке");
         body.Move(Vector3.forward*6);
         Assert.That(body.transform.position.z, Is.InRange(6.05f,6.6f));
         body.Move(Vector3.left*14);

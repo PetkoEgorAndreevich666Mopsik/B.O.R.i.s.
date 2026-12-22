@@ -96,6 +96,8 @@ public sealed class SpareDriveDrawerTests
         var model = drawer.transform.Find("ПР-2");
         Assert.That(model.GetComponentsInChildren<MeshRenderer>(), Is.Not.Empty);
         Assert.That(model.GetComponentInChildren<RepairPart>(), Is.Null);
+        Assert.That(model.Find("DriveLid/Пломба").gameObject.activeInHierarchy, Is.True);
+        Assert.That(model.GetComponentInChildren<Collider>(), Is.Null);
         var part = Spare;
         for (int i = 0; i < 3; i++)
         {

@@ -33,7 +33,8 @@ namespace BORis
             display = model;
             this.limb = limb;
             if (limb) chassis = owner.transform;
-            var bench = owner.GetComponentInParent<Workbench>();
+            // A loose object can be inspected before a customer occupies the bench.
+            var bench = (owner ? owner.transform : root).GetComponentInParent<Workbench>();
             if (bench)
             {
                 towardPlayer = -bench.transform.forward;
@@ -42,7 +43,7 @@ namespace BORis
                 var lamp = bench.transform.Find("TaskLight");
                 if (lamp && !limb) ceiling = lamp.position.y - .16f;
             }
-            if (owner.Cover != null && owner.Cover.Screws is { Length: > 0 })
+            if (owner && owner.Cover != null && owner.Cover.Screws is { Length: > 0 })
                 ghost = owner.Cover.Screws[0].GhostMaterial;
             var inverse = Matrix4x4.TRS(bind?.position ?? root.position, bind?.rotation ?? root.rotation, Vector3.one).inverse;
             Bounds total = default;

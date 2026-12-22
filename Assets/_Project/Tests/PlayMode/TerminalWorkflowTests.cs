@@ -193,6 +193,112 @@ public sealed class TerminalWorkflowTests
     }
 
     [UnityTest]
+    public IEnumerator ZhuzhaLegacyQueueCanPrepayForOnePairOfTweezersFromStock()
+    {
+        // Before Z-001 existed, this save had Mira's return next in line.
+        yield return OpenTerminal(new WorkshopProgress
+        {
+            version = 2, day = 1, nextOrder = "C", balance = 210, partsCost = 10,
+            completedOrders = 2, completedOrderIds = new[] { "A-001", "B-001" }, hasSolderingStation = true
+        });
+        Assert.That(Read("Terminal title"), Does.Contain("Жужа"));
+        Assert.That(Read("EquipmentDescription"), Does.Contain("Пинцет в магазине"));
+        yield return Click("InventoryTab");
+        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
+        Assert.That(Read("EquipmentDescription"), Does.Contain("0 шт."));
+        yield return Click("ViewDriveButton");
+        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
+        yield return Click("DriveProduct");
+        Assert.That(Read("Terminal title"), Does.Contain("ПР-2"));
+        yield return Click("TweezersProduct");
+        Assert.That(ButtonNamed("TweezersProduct").image.color, Is.EqualTo(ButtonNamed("EquipmentTab").image.color));
+        Assert.That(Read("EquipmentDescription"), Does.Contain((210 - WorkshopSession.TweezersPrice).ToString()));
+        Assert.That(GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>().Length, Is.GreaterThanOrEqualTo(2));
+        MainMenuFlowTests.SaveFrame(Object.FindAnyObjectByType<PlayerController>().View,
+            GameObject.Find("Terminal title").GetComponent<Text>(), "zhuzha-tweezers-product", true);
+        yield return null;
+        yield return Click("BuyStationButton");
+        Assert.That(session.TweezersOrdered, Is.True, Read("EquipmentStatus"));
+        Assert.That(session.TweezersOnBench, Is.False);
+        Assert.That(session.Balance, Is.EqualTo(210 - WorkshopSession.TweezersPrice));
+        Assert.That(session.EquipmentCost, Is.EqualTo(WorkshopSession.TweezersPrice));
+        Assert.That(session.PartsCost, Is.EqualTo(10));
+        Assert.That(session.PaymentDue, Is.Zero);
+        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
+        Assert.That(Read("EquipmentStatus"), Is.EqualTo(session.Window.ParcelStatus));
+        yield return Click("OrdersTab");
+        Assert.That(ButtonNamed("CallVisitorButton").interactable, Is.False);
+        Assert.That(Read("Terminal title"), Does.Contain("Жужа"));
+        yield return Click("EquipmentTab");
+        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryLoad(out var saved, out var reason), Is.True, reason);
+        Assert.That(saved.tweezersOrdered && !saved.hasTweezers, Is.True);
+        Assert.That(saved.balance, Is.EqualTo(session.Balance));
+        yield return Click("CloseEquipmentButton");
+        yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
+            () => Assert.Fail("Нет доставки пинцета"));
+        var box = GameObject.Find("TweezersParcel").GetComponent<Collider>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var controller = player.GetComponent<CharacterController>();
+        controller.enabled = false;
+        var from = box.bounds.center + session.Window.transform.forward * 1.45f;
+        player.transform.position = new Vector3(from.x, .05f, from.z);
+        controller.enabled = true;
+        MainMenuFlowTests.LookAt(player, box.bounds.center);
+        Physics.SyncTransforms();
+        yield return new WaitForSeconds(.35f);
+        var hint = System.Array.Find(Object.FindObjectsByType<Text>(FindObjectsInactive.Include), t => t.name == "Hint");
+        MainMenuFlowTests.SaveFrame(player.View, hint, "zhuzha-parcel", true);
+        yield return PlayInput.Click();
+        Assert.That(session.TweezersOnBench && !session.ParcelPending, Is.True, interaction.Feedback);
+        yield return new WaitForSeconds(.45f);
+        MainMenuFlowTests.SaveFrame(player.View, hint, "zhuzha-unpacked", true);
+        yield return new WaitForSeconds(.6f);
+        Assert.That(session.Window.CanCallVisitor, Is.True);
+        Assert.That(session.TryOrderTweezers(out _), Is.False);
+        Assert.That(session.Balance, Is.EqualTo(saved.balance));
+    }
+
+    [UnityTest]
+    public IEnumerator ZhuzhaEmptyBalanceCanDeductTweezersOnlyAfterAcceptingTheOrder()
+    {
+        var saved = new WorkshopProgress
+        {
+            version = 2, day = 1, nextOrder = "Z-001", hasSolderingStation = true,
+            completedOrders = 2, completedOrderIds = new[] { "A-001", "B-001" }
+        };
+        yield return OpenTerminal(saved);
+        yield return Click("EquipmentTab");
+        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
+        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
+        Assert.That(Read("EquipmentStatus"), Does.Contain("Примите заказ"));
+        yield return Click("CloseEquipmentButton");
+
+        saved.activeOrder = saved.nextOrder;
+        saved.activeInstance = System.Guid.NewGuid().ToString("N");
+        saved.activeReward = 140;
+        yield return OpenTerminal(saved);
+        yield return Click("EquipmentTab");
+        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
+        Assert.That(ButtonNamed("BuyStationButton").GetComponentInChildren<Text>().text, Does.Contain("Из оплаты"));
+        Assert.That(GameObject.Find("DeferredDriveButton"), Is.Null);
+        yield return Click("BuyStationButton");
+        Assert.That(session.TweezersOrdered, Is.True, Read("EquipmentStatus"));
+        Assert.That(session.Balance, Is.Zero);
+        Assert.That(session.EquipmentCost, Is.Zero);
+        Assert.That(session.TweezersPaymentDue, Is.EqualTo(WorkshopSession.TweezersPrice));
+        Assert.That(session.NetReward, Is.EqualTo(140 - WorkshopSession.TweezersPrice));
+        yield return Click("AccountsTab");
+        Assert.That(Read("EquipmentDescription"), Does.Contain(session.NetReward.ToString()));
+        yield return Click("InventoryTab");
+        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
+        yield return Click("ViewDriveButton");
+        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
+        Assert.That(session.PaymentDue, Is.EqualTo(WorkshopSession.TweezersPrice));
+    }
+
+    [UnityTest]
     public IEnumerator LegacyCompletionShowsThanksWithoutGuessingStickerCondition()
     {
         yield return OpenTerminal(new WorkshopProgress

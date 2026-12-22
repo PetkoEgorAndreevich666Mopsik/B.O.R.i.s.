@@ -124,7 +124,7 @@ namespace BORis
 
         void Update()
         {
-            if (leaving || closing) return;
+            if (leaving || closing || session.Epilogue != null && session.Epilogue.ShowingCredits) return;
             if (receipt.gameObject.activeSelf) AnimateReceipt();
             var keys = Keyboard.current;
             if (keys == null) return;
@@ -174,6 +174,7 @@ namespace BORis
             int mins = weather == null ? 0 : (int)(weather.Hour * 60);
             summary.text = ready ? $"День {session.Day}     /     {mins / 60:00}:{mins % 60:00}     /     Выполнено  {session.CompletedOrders}" : "Ошибка загрузки";
             order.text = !ready ? "—" : session.ActiveOrder != null ? session.ActiveOrder.ClientName + "    ·    " + (session.IsIntroductionPending ? "C-07" : session.ActiveOrder.OrderId)
+                : session.Ending != ShiftEnding.None ? ShiftEpilogue.Activity(session.Ending)
                 : session.IsIntroductionPending ? "Первая смена" : "Приём открыт";
             RefreshStamp();
             returnTo = resume;
@@ -220,12 +221,23 @@ namespace BORis
                 ("W A S D", "Двигаться"), ("Мышь", "Осмотреться"), ("ЛКМ", "Взаимодействовать"),
                 ("Tab", "Планшет и журнал"), ("F5", "Сохранить"), ("P", "Пауза в любой момент")
             });
-            if (bob) Section(812, "ПОДНОС БОБА", new[]
+            if (session.ZhuzhaState != null) Section(812, "ЩЁТКИ ЖУЖИ", new[]
             {
-                ("ЛКМ", SettingsMenu.ToggleHoldEnabled ? "Нажать для крепежа" : "Удерживать для крепежа"),
-                ("ПКМ", "Повернуть, колесо — приблизить"), ("B  /  E", "Поднос и верстак  /  Стенд"),
-                ("1  2  3", "Пустой поднос, чашка, обед"), ("Пробел", "Поднять поднос или пустить привод"),
-                ("A  /  D", "Вращать передачу вручную")
+                ("ЛКМ", "Взять деталь или прокрутить диск"),
+                ("ПКМ  /  R", "Повернуть  /  Выровнять камеру"),
+                ("Ручка", "Потянуть вбок, обратно — за колесо"),
+                session.TweezersOnBench ? ("1  /  3", "Щётка для чистки  /  Пинцет") : ("1", "Щётка для чистки"),
+                ("Пробел", "Кнопка проверки на верстаке"),
+                ("Esc", "Прервать действие или выйти")
+            });
+            else if (bob) Section(812, "ПОДНОС БОБА", new[]
+            {
+                ("ЛКМ", SettingsMenu.ToggleHoldEnabled ? "Взять и поставить за два нажатия" : "Удерживать для переноса и крепежа"),
+                ("ПКМ", "Повернуть, колесо — приблизить"),
+                ("Рычаг", "Поднять или опустить опору"),
+                ("Пробел", "Проверить поднос или привод"),
+                ("E  /  F", "Стенд с приводом  /  Общий вид"),
+                ("Esc", "Отменить действие или выйти")
             });
             else Section(812, "ЗА ВЕРСТАКОМ", new[]
             {

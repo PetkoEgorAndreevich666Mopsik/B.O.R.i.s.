@@ -17,10 +17,12 @@ public sealed class ScrewdriverFlowTests
     InteractionController interaction;
     ScrewdriverTool tool;
     ScrewFastener screw;
+    System.Action restoreHold;
 
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        restoreHold = PlayInput.UseHoldMode();
         fixture.Setup();
         keyboard = InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
@@ -40,10 +42,10 @@ public sealed class ScrewdriverFlowTests
 
     IEnumerator Press(Key key)
     {
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+        PlayInput.Set(keyboard[key], true);
         yield return null;
         yield return null;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        PlayInput.Set(keyboard[key], false);
         yield return null;
         yield return null;
         if (key == Key.Escape) yield return new WaitForSeconds(.5f);
@@ -183,7 +185,8 @@ public sealed class ScrewdriverFlowTests
 
     IEnumerator Pointer(Vector2 position, bool down)
     {
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = position, buttons = down ? (ushort)1 : (ushort)0 });
+        PlayInput.Move(mouse, position);
+        PlayInput.Set(mouse.leftButton, down);
         yield return null;
         yield return null;
     }
@@ -365,5 +368,6 @@ public sealed class ScrewdriverFlowTests
         yield return SceneManager.UnloadSceneAsync(scene);
         yield return null;
         fixture.TearDown();
+        restoreHold?.Invoke();
     }
 }

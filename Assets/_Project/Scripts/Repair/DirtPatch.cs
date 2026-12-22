@@ -448,6 +448,42 @@ namespace BORis
             mask.Apply(false);
         }
 
+        // A discrete deposit (individual grains or leaves) has exactly two
+        // states per cell. Save its occupancy, not the procedural colours or
+        // the rendered texture. Continuous dust still uses its own opacity.
+        internal string CaptureGrains()
+        {
+            if (remainingDirty == initialDirty) return "";
+            var occupied = new byte[pixels.Length / 8];
+            for (int i = 0; i < pixels.Length; i++)
+                if (pixels[i].a != 0) occupied[i >> 3] |= (byte)(1 << (i & 7));
+            return System.Convert.ToBase64String(occupied);
+        }
+
+        internal void PlaceGrains(Color32[] grains, string saved)
+        {
+            var occupied = new byte[pixels.Length / 8];
+            bool restore = !string.IsNullOrEmpty(saved)
+                && System.Convert.TryFromBase64String(saved, occupied, out int bytes) && bytes == occupied.Length;
+            initialDirty = remainingDirty = 0;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                pixels[i] = grains[i];
+                if (grains[i].a == 0) continue;
+                initialDirty++;
+                if (restore && (occupied[i >> 3] & (1 << (i & 7))) == 0) pixels[i].a = 0;
+                else remainingDirty++;
+            }
+            mask.filterMode = FilterMode.Point;
+            mask.SetPixels32(pixels);
+            mask.Apply(false);
+            if (material != null)
+            {
+                material.SetFloat(NormalThresholdId, .05f);
+                material.SetFloat(MatteDustId, 1f);
+            }
+        }
+
         // Kept for save/progress helpers that intentionally clean a normalized mask in one stroke.
         public int CleanStroke(Vector2 from, Vector2 to, float radius)
         {

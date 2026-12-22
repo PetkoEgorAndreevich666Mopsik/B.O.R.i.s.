@@ -3,18 +3,38 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using Part = BORis.BobBenchState.Part;
 using GearKind = BORis.BobBenchState.GearKind;
-using Load = BORis.BobBenchState.Load;
 using Cue = BORis.BobBenchAudio.Cue;
 
 namespace BORis
 {
     public sealed partial class BobBench
     {
+        enum Fixture { None, Lever, Test, Tool, Lamp, Stand, Tray, Cup, Meal, Spare }
+        Fixture fixture;
         float yaw, pitch, zoom, focus;
         Vector2 pointer;
         Part hover;
         GearKind wheel;
-        static readonly Part[] Parts = (Part[])System.Enum.GetValues(typeof(Part));
+        internal System.Func<bool> HandleJournal;
+        bool journal, turningWheel;
+        Vector2 first, previous;
+        internal bool CanPoint => carry.Active || fixture != Fixture.None ||
+            hover != Part.None && (State.Blocked(hover) == null ||
+            State.Off(hover) && !rig.Fasteners.ContainsKey(hover) && hover is not (Part.Plug or Part.Tension));
+        internal bool HidePointer => TurningDriver || Busy || turningWheel;
+        internal bool Reading => journal;
+
+        internal void InterruptGesture()
+        {
+            if (rig == null || Busy) return;
+            DropDriver();
+            if (carry.Active) CancelCarry();
+            if (turningWheel)
+            {
+                turningWheel = rotated = false;
+                Commit();
+            }
+        }
 
         void Home()
         {
@@ -25,11 +45,11 @@ namespace BORis
 
         IEnumerator Focus(bool near)
         {
+            float from = focus;
             yaw = pitch = 0;
             zoom = 1;
-            float from = focus;
-            stand = near;
-            for (float t=0;t<1;t+=Dt/.45f)
+            Table.closeUp = near;
+            for (float t=0;t<1;t+=Dt/.38f)
             {
                 focus = Mathf.Lerp(from,near ? 1 : 0,Ease(t));
                 PositionCamera();
@@ -37,172 +57,272 @@ namespace BORis
             }
             Home();
             PositionCamera();
+            save(State);
         }
 
         void PositionCamera()
         {
-            Vector3 at;
-            float elevation, distance;
-            if (!service)
-            {
-                at = rig.Root.TransformPoint(-.14f,.775f,-.08f);
-                distance = 2.32f;
-                elevation = 15;
-            }
-            else
-            {
-                at = transform.TransformPoint(Vector3.Lerp(new Vector3(0,1.32f,-.01f),
-                                                           new Vector3(-.867f,1.2f,-.227f),focus));
-                elevation = Mathf.Lerp(60,76,focus);
-                distance = Mathf.Lerp(2.42f,1.02f,focus);
-            }
-            var rotation = transform.rotation * Quaternion.Euler(Mathf.Clamp(elevation+pitch,3,88),
-                yaw + (service ? 0 : -15),0);
-            view.transform.SetPositionAndRotation(at - rotation * Vector3.forward * distance,rotation);
-            view.fieldOfView = 46 * zoom * Mathf.Clamp(1.49f/view.aspect,1,1.4f);
+            Vector3 target = Vector3.Lerp(new Vector3(0,1.43f,.08f),new Vector3(.04f,1.86f,-.24f),support);
+            target = Vector3.Lerp(target,new Vector3(-.88f,1.21f,-.326f),focus);
+            float elevation = Mathf.Lerp(Mathf.Lerp(62,22,support),76,focus);
+            float distance = Mathf.Lerp(Mathf.Lerp(2.72f,2.66f,support),1.16f,focus);
+            var rotation = transform.rotation * Quaternion.Euler(Mathf.Clamp(elevation+pitch,6,88),yaw-8*support,0);
+            var position = transform.TransformPoint(target) - rotation * Vector3.forward * (distance*zoom);
+            view.fieldOfView = 47 * Mathf.Clamp(1.49f/view.aspect,1,1.6f);
+            if (Demo) view.transform.SetPositionAndRotation(position,rotation);
+            else bench.FrameStation(position,rotation);
         }
 
-        Vector2 Project(Vector3 p) => view.WorldToScreenPoint(p);
-        Vector2 GearPoint(GearKind kind) => Project(rig.Wheel(kind).position);
-        public Vector2 SparePoint => GearPoint(GearKind.New);
-        public Vector2 ScreenPoint(Part part)
-        {
-            var n = rig.Node(part.ToString());
-            return part switch
-            {
-                Part.Gear => GearPoint(State.Installed == GearKind.Empty ? GearKind.New : State.Installed),
-                Part.Drive when OnPad => Project(n.TransformPoint(0,-.171f,0)),
-                Part.Drive => Project(n.TransformPoint(-.06f,.028f,-.06f)),
-                Part.Tension => Project(n.TransformPoint(-.0293f,.047f,-.063f)),
-                Part.Belt => Project(n.TransformPoint(-.054f,-.086f,0)),
-                Part.DriveLid => Project(n.TransformPoint(-.029f,.025f,0)),
-                _ => Project(n.position)
-            };
-        }
 
-        bool Accessible(Part p)
+        // Test each visible component in its own coordinate system. An empty
+        // threaded hole stays selectable independently of the loose body.
+        static bool Hit(Ray ray, Transform node, float margin = .006f)
         {
-            if (stand) return p == Part.DriveLid || p == Part.Drive && !OpenLid || p == Part.Gear && OpenLid;
-            if (p is Part.DriveLid or Part.Gear or Part.None) return false;
-            if (p is Part.StudTop or Part.StudLow or Part.Vest) return true;
-            if (p is Part.StudR or Part.StudL or Part.Skirt) return State.Off(Part.Vest);
-            return State.Off(Part.Skirt);
+            if (!node || !node.gameObject.activeInHierarchy) return false;
+            var bounds = node.GetComponent<MeshFilter>().sharedMesh.bounds;
+            bounds.Expand(2*margin);
+            return bounds.IntersectRay(new Ray(node.InverseTransformPoint(ray.origin),
+                                              node.InverseTransformVector(ray.direction)));
         }
 
         void Pick()
         {
             hover = Part.None;
+            fixture = Fixture.None;
             wheel = GearKind.Empty;
-            if (!service || Busy || OverControls) return;
-            float best = float.MaxValue;
-            void Consider(Part p, Vector2 at, float radius, GearKind kind = GearKind.Empty)
+            contextHint = null;
+            var ray = view.ScreenPointToRay(pointer);
+            bool Touch(Collider c) => c && c.enabled && c.Raycast(ray,out _,10f);
+            void At(Fixture f, string text)
             {
-                float d = Vector2.Distance(pointer,at)/Scale;
-                if (d > radius) return;
-                // Prefer the screw head over the panel underneath it.
-                float score = d + (radius > 32 ? 18 : 0);
-                if (score >= best) return;
-                best = score;
+                fixture = f;
+                contextHint = text;
+            }
+            bool PartAt(Part p, float margin = .006f)
+            {
+                if (!Hit(ray,rig.Node(p.ToString()),margin)) return false;
                 hover = p;
-                wheel = kind;
+                return true;
             }
 
-            foreach (var p in Parts)
+            if (session && session.Opening != null && Touch(session.Opening.BenchSwitch))
+            { At(Fixture.Lamp,"Свет"); return; }
+            if (Touch(bench.TestButton))
+            { At(Fixture.Test, OnPad ? "Проверить привод" : "Проверить поднос"); return; }
+            if (Hit(ray,rig.Lever,.012f))
+            { At(Fixture.Lever,service ? "Поднять опору" : "Опустить опору"); return; }
+            if (Hit(ray,rig.Node("Cup"))) { At(Fixture.Cup,"Чашка"); return; }
+            if (Hit(ray,rig.Node("Meal")) || Hit(ray,rig.Node("Meal").Find("Клош"))) { At(Fixture.Meal,"Обед"); return; }
+            if (Hit(ray,rig.Node("Tray"))) { At(Fixture.Tray,"Поднос"); return; }
+            if (!service) return;
+
+            if (!DriverSelected)
+                foreach (var tool in driverTargets)
+                    if (Touch(tool)) { At(Fixture.Tool,"Отвёртка"); return; }
+
+            foreach (var (p,screw) in rig.Fasteners)
+                if (screw.isActiveAndEnabled && PartAt(p,screw.IsRemoved ? .005f : .011f)) return;
+
+            if (StockDriveReady && Hit(ray,rig.StockDrive))
+            { At(Fixture.Spare, State.Replacement ? "Родной ПР-2" : "Новый ПР-2"); return; }
+            foreach (var kind in Wheels)
             {
-                if (!Accessible(p)) continue;
-                if (p == Part.Gear)
-                {
-                    if (!State.Slip) Consider(p,GearPoint(GearKind.Worn),77/zoom,GearKind.Worn);
-                    Consider(p,SparePoint,77/zoom,GearKind.New);
-                    continue;
-                }
-                float r = p switch
-                {
-                    Part.Vest or Part.Skirt => 60,
-                    Part.DriveLid => 126,
-                    Part.Drive => stand ? 42 : 52,
-                    Part.Belt when State.Off(p) => 55,
-                    _ => 23
-                };
-                Consider(p,ScreenPoint(p),Mathf.Max(19,r/zoom));
-                if (State.Off(p) && (Bolt(p) || p == Part.Plug && !OnPad) && State.Blocked(p) == null)
-                    Consider(p,Project(rig.Seat(p)),Mathf.Max(14,19/zoom));
+                bool seated = !State.Replacement && kind == State.Installed;
+                if (seated && !OpenLid || kind == GearKind.New && !seated && !StockGearReady
+                    || !Hit(ray,rig.Wheel(kind))) continue;
+                wheel = kind;
+                hover = Part.Gear;
+                if (seated) contextHint = "Потянуть за зубья или снять с оси";
+                return;
             }
-            if (!stand && State.Off(Part.Skirt) && !State.Off(Part.Belt))
+            if (OnPad)
             {
-                var belt = rig.Node("Belt");
-                for (int side = -1; side <= 1; side += 2)
+                if (PartAt(Part.DriveLid))
                 {
-                    Vector2 a = Project(belt.TransformPoint(side*.05f,-.28f,0));
-                    Vector2 b = Project(belt.TransformPoint(side*.07f,.30f,0));
-                    float t = Vector2.Dot(pointer-a,b-a)/Mathf.Max(1,(b-a).sqrMagnitude);
-                    Consider(Part.Belt,Vector2.Lerp(a,b,t),13);
+                    // The large face of a checked drive doubles as the handle
+                    // for taking it back to the robot in the overview.
+                    if (!OpenLid && !stand)
+                    {
+                        if (State.Fixed || State.Replacement)
+                        {
+                            hover = Part.Drive;
+                            contextHint = RepairHUD.ShowControlHints || guiding ? "Взять ПР-2   ·   E  Осмотреть" : "Взять ПР-2";
+                        }
+                        else contextHint = "Осмотреть редуктор";
+                    }
+                    return;
                 }
             }
+            if (State.Off(Part.Drive) && PartAt(Part.Drive))
+            {
+                if (stand) contextHint = "К общему виду";
+                else if (!OpenLid) contextHint = "Взять ПР-2";
+                return;
+            }
+            if (bench.DriveStand && Touch(bench.DriveStand.StartButton))
+            { At(Fixture.Stand,"Запустить стенд"); return; }
+            if (bench.DriveStand && Physics.Raycast(ray,out var hit,10f) &&
+                hit.collider.GetComponentInParent<DriveTestStand>() == bench.DriveStand)
+            { At(Fixture.Stand,OnPad ? "Проверить привод" : "Стенд приводов"); return; }
+            if (stand) return;
+            if (State.Off(Part.Belt) && PartAt(Part.Belt,.01f)) return;
+            if (PartAt(Part.Vest) || PartAt(Part.Skirt) || !State.Off(Part.Skirt)) return;
+            if (PartAt(Part.Plug,.012f) || PartAt(Part.Tension) || PartAt(Part.Low)) return;
+            if (!State.Off(Part.Belt) && PartAt(Part.Belt,.01f)) return;
+            if (!State.Off(Part.Drive)) PartAt(Part.Drive);
         }
 
-        internal System.Func<bool> HandleJournal;
-        bool journal;
+        static readonly GearKind[] Wheels = { GearKind.Worn,GearKind.New };
+        Collider[] driverTargets;
+
+        void Click()
+        {
+            switch (fixture)
+            {
+                case Fixture.Lamp: session.Opening.Interact(session.Opening.BenchSwitch); return;
+                case Fixture.Lever: Tilt(); return;
+                case Fixture.Test: Test(); return;
+                case Fixture.Stand:
+                    if (OnPad) Test(); else Say("Поставьте снятый привод на стенд");
+                    return;
+                case Fixture.Tray:
+                case Fixture.Cup:
+                case Fixture.Meal:
+                    TakeDish(fixture);
+                    return;
+                case Fixture.Spare:
+                    TakeSpare();
+                    return;
+            }
+            if (hover == Part.None)
+            {
+                if (stand) Run(Focus(false));
+                return;
+            }
+            if (hover == Part.Drive && OnPad && stand) { Run(Focus(false)); return; }
+            if (hover == Part.DriveLid && !stand && !OpenLid) { Run(Focus(true)); return; }
+            string reason = State.Blocked(hover);
+            bool loose = State.Off(hover) && hover is not (Part.Plug or Part.Tension)
+                && !(hover == Part.Drive && OpenLid);
+            if (hover == Part.Gear && (State.Replacement || wheel != State.Installed)) loose = true;
+            if (!loose && reason != null)
+            { Say(reason); return; }
+            if (hover is Part.Plug or Part.Tension) Run(Shift(hover));
+            else if (hover == Part.Gear && !State.Replacement && State.Installed == wheel)
+            {
+                first = previous = pointer;
+                turningWheel = true;
+            }
+            else TakePart(hover,wheel);
+        }
+
+        void TurnWheel(bool held)
+        {
+            var centre = (Vector2)view.WorldToScreenPoint(rig.Wheel(State.Installed).position);
+            if (!held)
+            {
+                turningWheel = false;
+                if ((pointer-first).sqrMagnitude <= 36 && !rotated) TakePart(Part.Gear,State.Installed);
+                else Commit();
+                rotated = false;
+                return;
+            }
+            if ((pointer-first).sqrMagnitude <= 36 && !rotated) return;
+            rotated = true;
+            float delta = Mathf.Clamp(Vector2.SignedAngle(previous-centre,pointer-centre),-32,32);
+            previous = pointer;
+            float gap = Mathf.DeltaAngle(turn,135);
+            bool chipped = State.Installed == GearKind.Worn;
+            if (chipped && Mathf.Abs(gap) < 10) delta *= .45f;
+            if (chipped && gap*delta > 0 && Mathf.Abs(delta) >= Mathf.Abs(gap))
+            {
+                delta += Mathf.Sign(delta)*3;
+                sound.Play(Cue.Jam);
+            }
+            else if (Mathf.Floor((turn+delta)*28/360) != Mathf.Floor(turn*28/360)) sound.Play(Cue.Tick);
+            turn = Mathf.Repeat(turn+delta,360);
+            Pose();
+        }
+        bool rotated;
 
         void Update()
         {
             if (rig == null || Time.timeScale == 0) return;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
-            journal = !Busy && HandleJournal?.Invoke() == true;
-            if (journal) return;
             var mouse = Mouse.current;
             var keys = Keyboard.current;
-            if (!Demo && keys?.f1Key.wasPressedThisFrame == true)
+            if (mouse == null || keys == null || Busy) return;
+            bool pressed = mouse.leftButton.wasPressedThisFrame, held = mouse.leftButton.isPressed;
+            pointer = mouse.position.ReadValue();
+            if (turningWheel) { TurnWheel(held); return; }
+            if (TurningDriver && keys.escapeKey.wasPressedThisFrame) { DropDriver(); return; }
+            if (TurningDriver) { HandleFasteners(hover,pressed,held,false); return; }
+            if (keys.escapeKey.wasPressedThisFrame && carry.Active) { CancelCarry(); return; }
+            journal = HandleJournal?.Invoke() == true;
+            if (journal)
+            {
+                if (carry.Active) CancelCarry();
+                DropDriver();
+                return;
+            }
+            if (keys.f1Key.wasPressedThisFrame)
             {
                 guiding = !guiding;
-                WorkshopAudio.Play(WorkshopSound.Hint, .12f);
+                WorkshopAudio.Play(WorkshopSound.Hint,.12f);
             }
-            if (!Demo && keys?.escapeKey.wasPressedThisFrame == true) { Leave(); return; }
-            if (mouse == null || keys == null || Busy) return;
-            pointer = mouse.position.ReadValue();
+            if (keys.escapeKey.wasPressedThisFrame)
+            {
+                if (stand) Run(Focus(false));
+                else if (!Demo) Leave();
+                return;
+            }
             if (Demo && keys.rKey.isPressed)
             {
                 if (reset < 1 && (reset += Dt) >= 1)
                 {
+                    CancelCarry();
+                    DropDriver();
                     cases[index] = new BobBenchState(index == 1);
-                    save(State);
                     StartCase();
                 }
                 return;
             }
             reset = 0;
-            if (mouse.rightButton.isPressed)
+            bool orbit = mouse.rightButton.isPressed;
+            float scroll = mouse.scroll.ReadValue().y;
+            var delta = mouse.delta.ReadValue();
+            if (carry.Active)
             {
-                var delta = mouse.delta.ReadValue() * GameplaySettings.TurnMultiplier;
-                yaw = Mathf.Clamp(yaw+delta.x*.22f,-65,65);
-                pitch = Mathf.Clamp(pitch-delta.y*.17f,-33,27);
+                if (keys.fKey.wasPressedThisFrame) carry.Align();
+                MovePart(pointer,orbit,delta,scroll,pressed,mouse.leftButton.wasReleasedThisFrame);
+                return;
             }
-            zoom = Mathf.Clamp(zoom - Mathf.Clamp(mouse.scroll.ReadValue().y,-1,1)*.09f,.49f,1.22f);
-            if (keys.fKey.wasPressedThisFrame) Home();
+            if (Demo && keys.tabKey.wasPressedThisFrame)
+            {
+                DropDriver();
+                index = 1-index;
+                StartCase();
+                return;
+            }
+            if (orbit)
+            {
+                var motion = bench.InspectionDelta(delta);
+                yaw = Mathf.Clamp(yaw+motion.x*.22f,-55,55);
+                pitch = Mathf.Clamp(pitch-motion.y*.17f,-25,25);
+            }
+            if (scroll != 0) zoom = bench.InspectionZoom(zoom,scroll,.54f,1.2f);
+            if (keys.fKey.wasPressedThisFrame)
+            {
+                if (stand) { Run(Focus(false)); return; }
+                Home();
+            }
             PositionCamera();
             Pick();
-            if (!Demo && stand && !OpenLid && keys.xKey.wasPressedThisFrame) SwapModule();
-            else if (Demo && keys.tabKey.wasPressedThisFrame) Run(ChangeView(() => { index = 1-index; StartCase(); }));
-            else if (keys.bKey.wasPressedThisFrame) SwapView();
-            else if (keys.spaceKey.wasPressedThisFrame) Test();
+            if (service && HandleFasteners(hover,pressed,held,fixture == Fixture.Tool)) return;
+            if (keys.spaceKey.wasPressedThisFrame) Test();
             else if (keys.eKey.wasPressedThisFrame && OnPad) Run(Focus(!stand));
-            else if (keys.digit1Key.wasPressedThisFrame) Select(Load.Empty);
-            else if (keys.digit2Key.wasPressedThisFrame) Select(Load.Cup);
-            else if (keys.digit3Key.wasPressedThisFrame) Select(Load.Meal);
-            else if (mouse.leftButton.wasPressedThisFrame)
-            {
-                if (!ClickControl()) Act(hover,wheel);
-            }
-            else if (stand && OpenLid && !State.Off(Part.Gear) &&
-                     (keys.aKey.isPressed || keys.dKey.isPressed))
-            {
-                float last = turn;
-                turn = Mathf.Repeat(turn + (keys.aKey.isPressed ? 1 : -1)*Dt*100,360);
-                if ((int)(last*28/360) != (int)(turn*28/360))
-                    sound.Play(State.Installed == GearKind.Worn && Mathf.Abs(turn-135)<9 ? Cue.Jam : Cue.Tick);
-                Pose();
-            }
+            else if (pressed && !orbit) Click();
         }
     }
 }

@@ -50,10 +50,11 @@ namespace BORis
         void LateUpdate()
         {
             if (Time.timeScale == 0) return;
-            if (!interaction.IsAtWorkbench || interaction.AtBobBench || interaction.ReadingJournal || interaction.IsViewMoving
+            var bob = interaction.BobStation;
+            if (!interaction.IsAtWorkbench || interaction.AtSpecialBench && !bob || interaction.ReadingJournal || interaction.IsViewMoving
                 || interaction.Robot != null && interaction.Robot.IsProbing)
             { group.alpha = 0f; Highlight(null); previousScrew = null; previousHeld = null; previousConnector = null; return; }
-            var driver = interaction.Screwdriver;
+            var driver = bob ? bob.ActiveDriver : interaction.Screwdriver;
             ScrewFastener screw = driver != null ? driver.Target : null;
             if (previousScrew != null && screw == null && (previousScrew.IsRemoved || previousScrew.IsTight)) Pulse(previousScrew.transform, true);
             previousScrew = screw;

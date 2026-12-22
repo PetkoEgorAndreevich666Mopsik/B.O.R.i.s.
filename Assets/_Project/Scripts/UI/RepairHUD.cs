@@ -31,7 +31,9 @@ namespace BORis
         Transform feedbackTarget;
         RobotRepair previousRobot;
         UnityEngine.UI.Text diagnosisHelpLabel;
-        Transform brushKey;
+        UnityEngine.UI.Button brushButton, tweezersButton;
+        Transform brushKey, tweezersKey;
+        ZhuzhaBench cleaner;
         RobotRepair.AdviceStage adviceContext;
         string adviceGoal;
         int diagnosisHelpLevel;
@@ -64,7 +66,15 @@ namespace BORis
             if (closeDiagnosisButton != null) closeDiagnosisButton.onClick.AddListener(CloseDiagnosisPanel);
             if (toolsPanel != null) toolsGroup = toolsPanel.GetComponent<CanvasGroup>();
             if (toolSlots != null && toolSlots.Length > 2 && toolSlots[2] != null)
+            {
+                // This prefab predates the physical tools. Only the cleaning brush
+                // still uses one of its original shortcuts.
+                foreach (var slot in toolSlots)
+                    if (slot) slot.gameObject.SetActive(slot == toolSlots[2]);
+                brushButton = toolSlots[2].GetComponent<UnityEngine.UI.Button>();
+                toolSlots[2].rectTransform.anchoredPosition = Vector2.zero;
                 brushKey = toolSlots[2].transform.Find("Key");
+            }
             if (cameraHints != null)
             {
                 cameraHints.rectTransform.anchoredPosition = new Vector2(-18f, 8f);
@@ -122,14 +132,6 @@ namespace BORis
                         || robot.LastProbe != ArmProbe.None || robot.HasSpoken;
                     introducedCamera = taughtBrush || taughtScrew;
                 }
-                if (toolsPanel != null)
-                {
-                    // Keep the entire screw tray visible, including its front row.
-                    var dock = (RectTransform)toolsPanel.transform;
-                    bool atLeft = robot != null && robot.IsIntroduction;
-                    dock.anchorMin = dock.anchorMax = new Vector2(atLeft ? 0f : .5f, 0f);
-                    dock.anchoredPosition = new Vector2(atLeft ? dock.rect.width * .5f : 0f, 24f);
-                }
                 if (cleaningProgress != null) cleaningProgress.fillAmount = CleaningAmount(robot);
             }
 
@@ -149,7 +151,8 @@ namespace BORis
             if (Keyboard.current?.f1Key.wasPressedThisFrame == true)
             { showHelp = !showHelp; showDiagnosis = IsJournalOpen = false; WorkshopAudio.Play(WorkshopSound.Hint, .12f); }
             if (!working && !speaking && Keyboard.current?.hKey.wasPressedThisFrame == true) ToggleDiagnosis();
-            if (toolsPanel != null) toolsPanel.SetActive(!speaking && !IsJournalOpen);
+            ShowTools(!speaking && !IsJournalOpen, robot == null || !robot.IsTesting && !robot.IsOnDriveStand,
+                interaction.BrushSelected);
             if (helpPanel != null) helpPanel.SetActive(false);
             bool introduction = interaction.Session != null && interaction.Session.IsIntroductionPending && robot != null;
             if (collapseButton != null) collapseButton.gameObject.SetActive(false);
@@ -162,11 +165,9 @@ namespace BORis
                 cameraHintUntil = Time.time + 7f;
             }
             bool ready = robot != null && robot.TestResult == RobotTestResult.Passed && clean;
-            if (toolsGroup != null) toolsGroup.alpha = robot != null && (robot.IsTesting || robot.IsOnDriveStand) ? .4f : 1f;
 
             if (symptom != null) symptom.gameObject.SetActive(false);
             float cleanliness = CleaningAmount(robot);
-            if (brushKey != null) brushKey.gameObject.SetActive(ShowControlHints);
             if (introduction && cleanliness > .01f) taughtBrush = true;
             CurrentGoal = robot != null ? RepairChecklistView.GoalFor(robot, order, clean) : "";
             UpdateDiagnosis(interaction.Session, robot);
@@ -378,17 +379,6 @@ namespace BORis
                 }
                 else hint.text = speaking ? robot.VisibleSubtitle : contextText;
             }
-            if (toolSlots != null)
-                for (int i = 0; i < toolSlots.Length; i++)
-                    if (toolSlots[i] != null)
-                    {
-                        toolSlots[i].gameObject.SetActive(i == 2);
-                        if (i == 2) toolSlots[i].rectTransform.anchoredPosition = Vector2.zero;
-                        var button = toolSlots[i].GetComponent<UnityEngine.UI.Button>();
-                        if (button != null) button.interactable = robot == null || !robot.IsTesting && !robot.IsOnDriveStand;
-                        bool selected = i == 2 ? interaction.BrushSelected : interaction.SolderingSelected;
-                        toolSlots[i].color = selected ? new Color(.24f, .49f, .44f, .96f) : new Color(.055f, .105f, .13f, .94f);
-                    }
             if (cameraHints != null)
             {
                 cameraHints.gameObject.SetActive(!mira && ShowControlHints && robot != null && !IsJournalOpen && !showDiagnosis && !working && !speaking
@@ -404,7 +394,6 @@ namespace BORis
         static readonly string[] miraTasks = { "Очистка", "Сборка корпуса", "Осмотр плеча" };
         static readonly string[] serviceTasks = { "Ремонт узла", "Сборка корпуса", "Проверка руки" };
         static readonly string[] cleaningTasks = { "Очистка", "Сборка корпуса", "Проверка руки" };
-        static readonly string[] bobTasks = { "Проба с обедом", "Ремонт привода", "Сборка корпуса", "Проверка подноса" };
         static readonly string[] luggage = { "Фотография", "Договор", "Ключ C-07" };
         static readonly string[] dust = { "Очистить корпус", "Снять крышку", "Убрать пыль внутри" };
         readonly string[] miraOrder = { "", "Очистить кораблик", "Снять крышку", "Смести песок с полки", "Очистить фильтр", "Закрепить крышку", "Проверить плечо" };
@@ -420,11 +409,101 @@ namespace BORis
             if (patch) patch.GuidePulse(true);
         }
 
-        internal void ShowBobGuide(BobBenchState state, string task, string keys)
+        void ShowTools(bool visible, bool available, bool brushing, ZhuzhaBench station = null)
+        {
+            if (!toolsPanel || !brushButton) return;
+            if (!visible) { toolsPanel.SetActive(false); return; }
+            if (!toolsPanel.activeSelf || cleaner != station)
+            {
+                // Leave the centre clear for dialogue and stack above the brush
+                // so that the adjacent context hint never covers a button.
+                var dock = (RectTransform)toolsPanel.transform;
+                bool atLeft = station || previousRobot && previousRobot.IsIntroduction;
+                dock.anchorMin = dock.anchorMax = new Vector2(atLeft ? 0f : .5f, 0f);
+                dock.anchoredPosition = new Vector2(station ? 50f : atLeft ? dock.rect.width * .5f : 0f, 24f);
+                toolsPanel.SetActive(true);
+            }
+            cleaner = station;
+            if (toolsGroup) toolsGroup.alpha = available ? 1f : .4f;
+            bool hints = ShowControlHints;
+            Apply(brushButton, brushKey, brushing);
+            bool hasTweezers = station && station.TweezersAvailable;
+            if (hasTweezers && !tweezersButton)
+            {
+                tweezersButton = Instantiate(brushButton, toolsPanel.transform, false);
+                tweezersButton.name = "TweezersSlot";
+                var slot = tweezersButton.transform;
+                ((RectTransform)slot).anchoredPosition = Vector2.up * (brushButton.image.rectTransform.rect.height + 8f);
+                slot.Find("Icon").GetComponent<UnityEngine.UI.Image>().sprite = Resources.Load<Sprite>("TweezersIcon");
+                tweezersKey = slot.Find("Key");
+                tweezersKey.GetComponent<UnityEngine.UI.Text>().text = "3";
+                // The cloned Button also inherited the prefab's ToggleBrush event.
+                tweezersButton.onClick = new UnityEngine.UI.Button.ButtonClickedEvent();
+                tweezersButton.onClick.AddListener(() => { if (cleaner) cleaner.ToggleTool(false); });
+            }
+            if (tweezersButton) tweezersButton.gameObject.SetActive(hasTweezers);
+            if (hasTweezers) Apply(tweezersButton, tweezersKey, station.UsingTweezers);
+
+            void Apply(UnityEngine.UI.Button button, Transform key, bool selected)
+            {
+                button.interactable = available;
+                button.image.raycastTarget = !station || available;
+                if (key) key.gameObject.SetActive(hints);
+                button.image.color = selected ? new Color(.24f, .49f, .44f, .96f) : new Color(.055f, .105f, .13f, .94f);
+            }
+        }
+
+        internal bool OverGuide(Vector2 point)
+        {
+            if (checklist != null && checklist.OverGuide(point)) return true;
+            // Passing over a disabled slot must not cancel an ongoing drag or pull.
+            if (!cleaner || cleaner.CarryingPart || cleaner.CarryingSand || cleaner.ToolActive) return false;
+            return Over(brushButton) || Over(tweezersButton);
+
+            bool Over(UnityEngine.UI.Button button) => button && button.gameObject.activeInHierarchy &&
+                RectTransformUtility.RectangleContainsScreenPoint((RectTransform)button.transform, point);
+        }
+
+        internal void ShowZhuzhaGuide(ZhuzhaBench station, string advice, string keys, string notice, string hover)
+        {
+            if (IsJournalOpen) return;
+            ShowTools(true, station.CanSelectTool, station.Brushing, station);
+            if (checklist == null) return;
+            var state = station.State;
+            var items = RepairChecklistView.ZhuzhaTasks(state,out int done);
+            CurrentGoal = state.Goal;
+            checklist.Guide("Жужа",advice ?? "",(float)done/items.Length,keys,items,(1<<done)-1);
+            if (!context) return;
+            if (!string.IsNullOrEmpty(notice) && notice[0]=='«')
+                context.PresentSpeech("Жужа · " + notice.Trim('«','»'));
+            else if (!string.IsNullOrEmpty(notice)) context.Present(notice,immediate:true,bottom:true);
+            else if (!string.IsNullOrEmpty(hover)) context.Present(hover,immediate:true,atBench:true);
+            else context.Hide();
+        }
+
+        internal void HideZhuzhaGuide()
+        {
+            cleaner = null;
+            if (toolsPanel) toolsPanel.SetActive(false);
+            if (checklist != null) checklist.HideGuide();
+            if (context) context.Hide(true);
+        }
+
+        internal void ShowBobGuide(BobBenchState state, string task, string keys, string notice)
         {
             if (checklist == null || IsJournalOpen) return;
-            int done = state.Finished ? 4 : state.Fixed ? state.Complete ? 3 : 2 : state.SawFault || !state.Complete ? 1 : 0;
-            checklist.Guide("Боб",task,done/4f,keys,bobTasks,(1<<done)-1,true);
+            var items = RepairChecklistView.BobTasks(state, out int done);
+            CurrentGoal = state.Finished ? "Боб готов к выдаче" : items[done];
+            checklist.Guide("Боб", task, (float)done/items.Length, keys, items, (1<<done)-1);
+            if (context == null) return;
+            if (string.IsNullOrEmpty(notice)) context.Hide(immediate:true);
+            else context.PresentSpeech("Боб · " + notice.Trim('«', '»'));
+        }
+
+        internal void HideBobGuide()
+        {
+            if (checklist != null) checklist.HideGuide();
+            if (context != null) context.Hide();
         }
 
         void ShowBenchGuide(InteractionController input, RobotRepair unit, bool clean, float amount)
@@ -696,6 +775,7 @@ namespace BORis
             if (!IsJournalOpen)
             {
                 IsJournalOpen = true;
+                if (toolsPanel) toolsPanel.SetActive(false);
                 if (context != null) context.Hide();
                 WorkshopAudio.Play(WorkshopSound.UiClick, .12f);
             }
@@ -733,17 +813,25 @@ namespace BORis
             float progress = 0;
             string[] items = null;
             int maskDone = 0;
-            if (session.ParcelPending) task = window.ParcelStatus;
+            if (session.Epilogue != null)
+            {
+                title = "Первая смена";
+                task = session.RoomGoal;
+                if (session.Epilogue.Carrying) keys = "";
+            }
+            else if (session.ParcelPending) task = window.ParcelStatus;
             else if (window.IsBusy) task = session.RoomGoal;
             else if (session.VisitorRobot != null)
                 task = window.CardAvailable ? "Откройте карточку у окна" : "Поговорите с клиентом у окна";
             else if (session.ActiveOrder != null)
             {
-                bool ready = session.IsRepairComplete;
+                bool bobOnTable = session.OnWorkbench && session.BobState != null;
+                bool ready = session.IsRepairComplete && !(bobOnTable && session.BobState.table.raised);
                 bool sending = ready && session.Transport.IsAtDelivery;
                 progress = ready ? .75f : session.OnWorkbench ? .5f : .25f;
                 title += ready ? "    /    Выдача" : session.OnWorkbench ? "    /    Ремонт" : "    /    Приём";
                 task = sending ? "Нажмите кнопку отправки у окна" : ready ? "Отнесите робота на ленту"
+                    : bobOnTable ? session.RoomGoal
                     : session.OnWorkbench ? "Начните работу за верстаком" : "Поставьте робота на коврик верстака";
                 if (hints && !session.Transport.IsCarrying)
                     keys = sending || session.OnWorkbench && !ready ? "ЛКМ  Взаимодействовать"
@@ -777,7 +865,8 @@ namespace BORis
                 Transform target = null;
                 if (showHelp && !window.IsBusy && !session.ParcelPending)
                 {
-                    if (session.ActiveOrder != null)
+                    if (session.Epilogue != null) target = session.Epilogue.GuideTarget;
+                    else if (session.ActiveOrder != null)
                         target = session.IsRepairComplete ? session.Transport.IsAtDelivery ? window.SendButton.transform
                             : session.Transport.DeliveryZone.transform : session.BenchTarget;
                     else if (window.CardAvailable) target = window.SendButton.transform;

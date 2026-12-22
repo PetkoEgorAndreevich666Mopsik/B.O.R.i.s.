@@ -345,4 +345,35 @@ public sealed class BobBenchStateTests
         }
         Assert.That(bench.Off(Part.StudLow), Is.True);
     }
+
+    [Test]
+    public void OldOpenGearboxReopensOnTheStandWithoutNewLayoutFields()
+    {
+        var state = new BobBenchState();
+        BobOrderTests.PutOnStand(state);
+        Assert.That(state.Toggle(Part.DriveLid),Is.Null);
+        string profile = state.Save();
+        string old = profile.Substring(0,profile.IndexOf(",\"layoutVersion\"",System.StringComparison.Ordinal))+"}";
+        Assert.That(BobBenchState.TryRestore(old,false,out var loaded),Is.True);
+        Assert.That(loaded.table.onStand && loaded.Off(Part.DriveLid),Is.True);
+        Assert.That(loaded.table.raised || loaded.table.tray,Is.False);
+    }
+
+    [Test]
+    public void APartialHeadBlocksReassemblyAndInvalidatesTheMeal()
+    {
+        var state = new BobBenchState();
+        BobOrderTests.PutOnStand(state);
+        Assert.That(state.ExchangeDrive(),Is.Null);
+        BobOrderTests.Reassemble(state);
+        Assert.That(state.Test(Load.Meal),Is.Null);
+        Assert.That(state.Finished,Is.True);
+        state.SetThread(Part.StudTop,.43f);
+        Assert.That(state.Finished || state.Complete,Is.False);
+        Assert.That(state.Test(Load.Meal),Is.Not.Null);
+        Assert.That(BobBenchState.TryRestore(state.Save(),false,out var loaded),Is.True);
+        Assert.That(loaded.threads[(int)Part.StudTop],Is.EqualTo(.43f).Within(.0001f));
+        state.table.raised = true;
+        Assert.That(BobBenchState.TryRestore(state.Save(),false,out _),Is.False);
+    }
 }

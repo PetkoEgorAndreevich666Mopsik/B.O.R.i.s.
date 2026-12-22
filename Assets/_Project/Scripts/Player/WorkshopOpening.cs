@@ -56,7 +56,7 @@ namespace BORis
         internal Collider BenchSwitch => benchLight.control;
         Transform benchRocker;
         Material switchInk;
-        Transform switchCord;
+        BenchLampMount lampMount;
         float flick;
         [SerializeField] Curtain[] curtains;
         [SerializeField] Light daylight;
@@ -70,7 +70,23 @@ namespace BORis
 
         public Transform CorridorStart => corridorStart;
         public WorkshopDoor EntryDoor => entryDoor;
+        internal WorkshopDoor Balcony => balcony;
         public bool HasStartedShift { get; private set; }
+
+        internal void CloseReception()
+        {
+            windowLight.Set(false);
+            benchLight.Set(true);
+            SetRocker();
+        }
+
+        bool holdCurtainsOpen;
+
+        internal void ReserveBalcony(bool reserved)
+        {
+            holdCurtainsOpen = reserved;
+            if (reserved) curtainsOpen = true;
+        }
 
         public void Prepare(bool firstArrival, bool introductionPending = false)
         {
@@ -131,26 +147,11 @@ namespace BORis
 
         void PlaceBenchSwitch()
         {
+            if (lampMount != null) { SetRocker(); return; }
             var housing = benchLight.control.transform.parent;
             var table = FindAnyObjectByType<Workbench>().transform;
-            var hanger = GameObject.Find("Suspended bench luminaire").transform;
-            if (switchCord != null) { SetRocker(); return; }
-            var cable = switchCord = new GameObject("Task light pull").transform;
-            cable.SetParent(hanger, true);
-            // Drop the cord outside the loose parts tray. Tilt the key towards
-            // the work camera so its face is also readable while seated.
-            var drop = table.TransformPoint(-.92f, 1.72f, -.34f);
-            var origin = hanger.Find("TaskPendant").TransformPoint(-.71f, .042f, 0);
-            var top = new Vector3(drop.x, origin.y, drop.z);
-            cable.position = top;
-            var steel = benchLight.control.GetComponent<Renderer>().sharedMaterial;
-            Sleeve(origin, top, .036f);
-            Sleeve(top, drop, .014f);
-            Sleeve(top + Vector3.up * .034f, top - Vector3.up * .061f, .046f);
-            Sleeve(drop + Vector3.up * .157f, drop + Vector3.up * .078f, .041f);
-            housing.SetParent(cable, true);
-            housing.SetPositionAndRotation(drop, Quaternion.Euler(-29, 156, 0));
-            housing.localScale = Vector3.one * 1.08f;
+            var roof = GameObject.Find("Roof").GetComponent<Renderer>();
+            lampMount = new BenchLampMount(table, roof, housing);
             GameObject.Find("Switch legend bench").SetActive(false);
             benchRocker = housing.Find("Rocker");
             benchRocker.localScale = new(.09f, .097f, .027f);
@@ -185,21 +186,11 @@ namespace BORis
             mark.SetPosition(15, new(-.009f, -.024f, .015f));
             mark.SetPosition(16, new(.009f, -.024f, .015f));
             SetRocker();
-
-            void Sleeve(Vector3 a, Vector3 b, float diameter)
-            {
-                var tube = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                tube.name = "Lamp cord";
-                tube.GetComponent<Collider>().enabled = false;
-                tube.GetComponent<Renderer>().sharedMaterial = steel;
-                tube.transform.SetParent(cable, false);
-                tube.transform.SetPositionAndRotation((a + b) * .5f, Quaternion.FromToRotation(Vector3.up, b - a));
-                tube.transform.localScale = new(diameter, Vector3.Distance(a, b) / 2, diameter);
-            }
         }
 
         void OnDestroy()
         {
+            lampMount?.Dispose();
             if (switchInk != null) Destroy(switchInk);
         }
 
@@ -237,6 +228,7 @@ namespace BORis
         public string ActionFor(Collider target)
         {
             if (!isActiveAndEnabled || target == null) return "";
+            if (holdCurtainsOpen && IsCurtain(target)) return "";
             if (Locked(target))
                 return "Шторы откроет Борис, когда снова встанет на ноги";
             if (signs != null)
@@ -268,7 +260,7 @@ namespace BORis
 
         public void Interact(Collider target)
         {
-            if (Locked(target)) return;
+            if (Locked(target) || holdCurtainsOpen && IsCurtain(target)) return;
             if (target == mainLight.control)
             {
                 mainLight.Set(!mainLight.IsOn);
@@ -278,7 +270,7 @@ namespace BORis
             {
                 benchLight.Set(!benchLight.IsOn);
                 SetRocker();
-                if (switchCord != null) flick = .86f;
+                if (lampMount != null) flick = .86f;
             }
             else if (target == windowLight.control) windowLight.Set(!windowLight.IsOn);
             else if (signs != null && target == calibrationLight.control) calibrationLight.Set(!calibrationLight.IsOn);
@@ -293,7 +285,7 @@ namespace BORis
             {
                 flick = Mathf.Max(0, flick - Time.deltaTime);
                 float t = .86f - flick;
-                switchCord.rotation = Quaternion.Euler(-2.1f * Mathf.Sin(t * 13) * flick * flick, 0, 0);
+                lampMount.Swing(-1.05f * Mathf.Sin(t * 9) * flick * flick);
             }
             float target = curtainsOpen ? 1f : 0f;
             if (curtainProgress == target) return;

@@ -70,7 +70,9 @@ namespace BORis
             if (!session.isActiveAndEnabled || !session.IsProgressReady || !session.Opening.HasStartedShift || Time.timeScale==0) return;
             bool checkpoint = !started;
             started = true;
-            hour=Mathf.Min(23.98f,hour+Time.deltaTime/secondsPerHour);
+            // Let dusk settle over the quay during the last delivery, even in a short trial.
+            float rate = session.Ending >= ShiftEnding.Supper && hour < 19.75f ? .045f : 1f / secondsPerHour;
+            hour=Mathf.Min(23.98f,hour+Time.deltaTime*rate);
             elapsed+=Time.deltaTime;
             if(elapsed>=weatherInterval) NextFront();
             Storm=Mathf.MoveTowards(Storm,Fronts[front],Time.deltaTime/(previewFront ? 1.25f : 22f));
@@ -79,7 +81,7 @@ namespace BORis
             bool free=keys!=null && !player.IsAtWorkbench && !player.IsAtEquipmentShop && !player.IsAtOrderDesk
                 && !player.ReadingCard && !player.ReadingJournal && session.Arrival?.BlocksInput != true && !session.IsBorisWalking
                 && !session.Transport.IsCarrying && !session.Window.IsBusy && !session.Window.IsCarryingParcel;
-            hold=free && keys.nKey.isPressed?hold+Time.deltaTime:0;
+            hold=free && !session.FirstShiftDemo && keys.nKey.isPressed?hold+Time.deltaTime:0;
             bool newDay = hold >= 1.2f;
             if(newDay)
             {

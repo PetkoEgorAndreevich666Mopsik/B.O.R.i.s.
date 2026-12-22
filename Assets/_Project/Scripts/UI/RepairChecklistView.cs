@@ -239,11 +239,11 @@ namespace BORis
         }
 
         internal void Guide(string title, string task, float fraction, string shortcuts,
-            string[] items = null, int completed = 0, bool bob = false)
+            string[] items = null, int completed = 0)
         {
             bool resume = guide.gameObject.activeSelf && items != null && items == lastList;
             guide.gameObject.SetActive(true);
-            guide.anchoredPosition = new Vector2(-18,bob ? -78 : -18);
+            guide.anchoredPosition = new Vector2(-18,-18);
             stage.text = title;
             int n = items?.Length ?? 0;
             stage.rectTransform.sizeDelta = new Vector2(n>0 ? 171 : 218,24);
@@ -283,7 +283,7 @@ namespace BORis
             else stage.color = Pencil;
             y+=11;
             action.text = task;
-            float h = Mathf.Ceil(action.preferredHeight)+3;
+            float h = string.IsNullOrEmpty(task) ? 0 : Mathf.Ceil(action.preferredHeight)+3;
             Place(action.rectTransform,15,y,238,h);
             y+=h;
             keys.text = shortcuts.Trim();
@@ -292,6 +292,8 @@ namespace BORis
         }
 
         internal void HideGuide() => guide.gameObject.SetActive(false);
+        internal bool OverGuide(Vector2 pointer) => guide && guide.gameObject.activeInHierarchy &&
+            RectTransformUtility.RectangleContainsScreenPoint(guide,pointer);
 
         RectTransform Line(float x, float y, float w, float h, Color color)
         {
@@ -434,6 +436,15 @@ namespace BORis
                 heading.text = "Без приёма заказов";
                 request.text = factsHeading.text = observations.text = "";
             }
+            else if (page <= 1 && session != null && session.Ending != ShiftEnding.None)
+            {
+                category.text = "МАСТЕРСКАЯ    /    C-07";
+                status.text = "СДАНО";
+                heading.text = "Первая смена";
+                request.text = "Все три заказа выданы.\nМира, Боб и Жужа снова в строю.";
+                factsHeading.text = ShiftEpilogue.Activity(session.Ending);
+                observations.text = session.RoomGoal;
+            }
             else switch (page)
             {
                 case 0: ShowOrder(); break;
@@ -473,7 +484,9 @@ namespace BORis
             request.text = complaint;
             factsHeading.text = "Наблюдения";
             var bob = session != null ? session.BobState : null;
-            observations.text = bob != null ? BobObservation(bob) : RepairHUD.ObservationsFor(robot, order);
+            var zhuzha = session != null ? session.ZhuzhaState : null;
+            observations.text = zhuzha != null ? ZhuzhaObservation(zhuzha)
+                : bob != null ? BobObservation(bob) : RepairHUD.ObservationsFor(robot, order);
             if (robot == null)
             {
                 source.text = "ОКНО ПРИЁМА";
@@ -498,12 +511,15 @@ namespace BORis
                         ? "Все видимые поверхности чистые" : "Осталась пыль";
                 top += intro ? 52 : 41;
             }
-            if (bob != null)
+            if (zhuzha != null)
             {
-                if (bob.Replacement) Task("Сменный ПР-2", !bob.Off(BobBenchState.Part.Drive));
-                else if (bob.GearUsed) Task("Шестерня родного ПР-2", bob.Installed == BobBenchState.GearKind.New);
-                if (!bob.Complete || bob.Fixed) Task("Собрать корпус", bob.Complete);
-                Task("Поднять обед", bob.Finished);
+                var items = ZhuzhaTasks(zhuzha,out int done);
+                for (int i = 0; i < items.Length; i++) Task(items[i], i < done);
+            }
+            else if (bob != null)
+            {
+                var items = BobTasks(bob, out int done);
+                for (int i = 0; i < items.Length; i++) Task(items[i], i < done);
             }
             else if (robot.IsIntroduction && robot.HasSpoken)
             {
@@ -536,6 +552,69 @@ namespace BORis
             }
         }
 
+        static readonly string[] cleanerRequest = { "Найти причину полосы", "Проверить уборку" };
+        static readonly string[] cleanerSnag = { "Заметить заедание", "Осмотреть привод", "Проверить уборку" };
+        static readonly string[] cleanerLine = { "Найти причину полосы", "Освободить вал", "Проверить уборку" };
+        static readonly string[] cleanerTool = { "Найти причину полосы", "Получить пинцет", "Освободить вал" };
+        static readonly string[] cleanerRebuild = { "Освободить вал", "Собрать щётки", "Проверить уборку" };
+        static readonly string[] cleanerTrial = { "Собрать щётки", "Проверить ход", "Проверить уборку" };
+        static readonly string[] cleanerDone = { "Собрать щётки", "Чистый след", "Убрать принадлежности" };
+
+        internal static string[] ZhuzhaTasks(ZhuzhaBenchState state,out int done)
+        {
+            if (state.Finished) { done = state.Ready ? 3 : 2; return cleanerDone; }
+            if (state.Fixed && state.Complete && state.Inverted)
+            { done = state.CheckedFree ? 2 : 1; return cleanerTrial; }
+            if (state.Fixed) { done = state.Complete ? 2 : 1; return cleanerRebuild; }
+            if (state.AwaitingTool) { done = 1; return cleanerTool; }
+            if (state.LineSeen && state.Left == 3) { done = 1; return cleanerLine; }
+            done = state.SawFault ? 1 : 0;
+            return state.SawFault ? cleanerSnag : cleanerRequest;
+        }
+
+        static string ZhuzhaObservation(ZhuzhaBenchState state)
+        {
+            if (state.Finished) return "Все три дорожки чистые. " + state.Goal + ".";
+            if (state.CheckedFree) return "Вал вращается свободно.";
+            if (state.Fixed) return "Последний виток снят с вала.";
+            if (state.LineSeen) return "У сальника намотана рыболовная леска.";
+            if (state.SawFault) return "Одна щётка заедает при вращении.";
+            return state.Right == 3 ? "Правый вал чистый." : "Жужа убирает песок у причалов.";
+        }
+
+        string ZhuzhaAdvice(ZhuzhaBenchState state, int level)
+        {
+            if (state.Finished || state.Fixed && state.Complete) return state.Goal;
+            if (state.Fixed) return "Верните снятый диск, затяните винт и защёлкните колпачок. Детали лежат на верстаке.";
+            if (state.AwaitingTool) return session.TweezersOrdered ? session.Window.ParcelStatus
+                : "Оставьте Жужу на верстаке. Закажите пинцет в магазине терминала и распакуйте коробку у окна.";
+            if (state.Left == 3) return state.LineSeen ? "Подцепите голубой конец пинцетом и потяните от вала. Можно перехватить леску."
+                : "Рассмотрите вал под снятым диском.";
+            return level switch
+            {
+                1 => "Где остаётся песок после прохода? Сравните следы обеих щёток.",
+                2 => "Переверните Жужу. Отключите привод и покрутите каждый диск рукой.",
+                _ => "Слева снимите колпачок, выверните винт и поднимите диск. Осмотрите вал у сальника."
+            };
+        }
+
+        static readonly string[] bobRequest = { "Почему упал обед?", "Устранить неполадку", "Проверить работу Боба" };
+        static readonly string[] bobSymptom = { "Проба с обедом", "Осмотреть привод руки", "Проверить работу Боба" };
+        static readonly string[] bobRepair = { "Найти причину", "Восстановить привод", "Собрать корпус", "Проверка с обедом" };
+
+        // Opening the vest is not a diagnosis. Only report evidence that the
+        // player has seen, including when they went straight to the drive.
+        internal static string[] BobTasks(BobBenchState bob, out int done)
+        {
+            if (bob.Fixed || bob.TestedDrive || bob.Off(BobBenchState.Part.Gear) || bob.GearUsed)
+            {
+                done = bob.Finished ? 4 : !bob.Fixed ? 1 : bob.Complete ? 3 : 2;
+                return bobRepair;
+            }
+            done = bob.SawFault ? 1 : 0;
+            return bob.SawFault ? bobSymptom : bobRequest;
+        }
+
         static string BobObservation(BobBenchState bob)
         {
             if (bob.Finished) return "Поднос поднялся ровно. Обед на месте.";
@@ -547,26 +626,29 @@ namespace BORis
             return bob.SawFault ? "При подъёме обеда поднос дёрнулся." : "Боб принёс поднос, чашку и обед.";
         }
 
-        static string BobAdvice(BobBenchState bob, int level)
+        string BobAdvice(BobBenchState bob, int level)
         {
-            if (bob.Finished) return "Теперь Боба можно отнести к окну выдачи.";
+            if (bob.Finished) return bob.table.raised
+                ? "Верните посуду и поднос на место. Опустите опору рычагом."
+                : "Теперь Боба можно отнести к окну выдачи.";
             if (bob.Fixed) return bob.Complete ? "Поднимите обед. С одной чашкой поднос и раньше держался ровно."
                 : "Соберите привод и закройте корпус. Затем повторите пробу с обедом.";
             if (!bob.SawFault && bob.Complete) return level switch
             {
                 1 => "Когда Боб уронил обед, поднос был тяжёлым.",
                 2 => "Сравните подъём чашки и обеда.",
-                _ => "Выберите чашку клавишей 2 и нажмите пробел. Повторите с обедом на 3."
+                _ => "Поднимите опору рычагом. Положите поднос в руку Боба, поставьте чашку и нажмите треугольник. Повторите с обедом."
             };
             if (!bob.Off(BobBenchState.Part.Drive)) return level switch
             {
-                1 => "Рывок под нагрузкой. Посмотрим, как вращается привод?",
+                1 => "Что мешает руке держать поднос ровно?",
                 2 => "Проверьте ПР-2 без ремня на стенде.",
                 _ => "Отключите вилку и отведите ролик. Снимите ремень, малый шкив и два винта привода."
             };
+            if (!bob.table.onStand) return "Перенесите снятый привод в крепление стенда слева.";
             if (level == 1) return "Проверьте, на каком участке заедает вал.";
-            if (level == 2) return "Под крышкой редуктора поверните шестерни клавишами A и D.";
-            return $"Можно сменить шестерню в родном приводе за {WorkshopSession.BobGearPrice} ед. или взять целый ПР-2 из ящика А-02.";
+            if (level == 2) return "Снимите крышку редуктора и проведите мышью по окружности шестерни.";
+            return session.BobSupplyHint;
         }
 
         void RequestAdvice()
@@ -582,7 +664,8 @@ namespace BORis
             source.text = boris ? "СОВЕТ БОРИСА" : "ТЕХДОКУМЕНТАЦИЯ";
             Place(source.rectTransform, Right, level == 0 ? 465 : 374, Width, 27);
             Place(advice.rectTransform, Right, 402, Width, 100);
-            advice.text = level == 0 ? "" : session != null && session.BobState != null
+            advice.text = level == 0 ? "" : session != null && session.ZhuzhaState != null
+                ? ZhuzhaAdvice(session.ZhuzhaState, level) : session != null && session.BobState != null
                 ? BobAdvice(session.BobState, level) : RepairHUD.AdviceFor(robot, session, level);
             FitText(advice, 21);
             ask.text = level switch
@@ -598,6 +681,14 @@ namespace BORis
         {
             bool waiting = session.IsIntroductionPending;
             var pending = waiting && session.Orders.Count > 0 ? session.Orders[0] : session.WaitingOrder;
+            if (pending == null && session.FirstShiftDemo)
+            {
+                category.text = "ВЕРСТАК ЗАНЯТ";
+                heading.text = "Нет новых заявок";
+                request.text = "Жужа — последняя на сегодня.";
+                factsHeading.text = observations.text = "";
+                return;
+            }
             category.text = waiting ? "ПРИЁМ ЗАКРЫТ" : session.ActiveOrder != null ? "ВЕРСТАК ЗАНЯТ" : "ПРИЁМ ОТКРЫТ";
             heading.text = pending != null ? pending.ClientName : "Нет новых заявок";
             request.text = pending != null ? pending.Symptom + "\n\n" + pending.PersonalRemark : "Новые обращения появятся после выдачи заказа.";
@@ -640,13 +731,26 @@ namespace BORis
             category.text = "РУКОВОДСТВО МАСТЕРА";
             factsHeading.text = "У верстака";
             hintOption.text = "Подсказки клавиш    /    " + (RepairHUD.ShowControlHints ? "Включены" : "Выключены");
+            if (session != null && session.ZhuzhaState != null)
+            {
+                heading.text = "Щётки Жужи";
+                request.text = "Потяните за ручку в сторону, чтобы перевернуть Жужу. Обратно — за колесо. Треугольник запускает проверку. Для пробы на песке разложите настил и возьмите банку справа.";
+                observations.text = (SettingsMenu.ToggleHoldEnabled ? "ЛКМ   ·   Взять и отпустить двумя нажатиями" : "ЛКМ   ·   Взять и перенести")
+                    + "\nПКМ   ·   Вращать деталь или камеру\nКолесо   ·   Масштаб       R   ·   Выровнять\n1   ·   Щётка"
+                    + (session.TweezersOnBench ? "      3   ·   Пинцет" : "")
+                    + "       F1   ·   Совет\nНажмите на гнездо, чтобы вернуть винт.\nEsc   ·   Отменить действие или выйти";
+                return;
+            }
             if (session != null && session.BobState != null)
             {
                 heading.text = "Поднос Боба";
-                request.text = "1   ·   Пустой поднос\n2   ·   Чашка\n3   ·   Обед\nПробел   ·   Поднять поднос\nB   ·   Поднос или верстак\nEsc   ·   Выйти в мастерскую";
-                observations.text = (SettingsMenu.ToggleHoldEnabled ? "Крепёж   ·   Нажмите ЛКМ" : "Крепёж   ·   Удерживайте ЛКМ")
-                    + "\nПКМ   ·   Повернуть\nКолесо   ·   Масштаб\nE   ·   Фокус\nF   ·   Сбросить ракурс"
-                    + "\nПробел   ·   Пуск на стенде\nA и D   ·   Вращать передачу вручную\nX   ·   Сменить привод на стенде";
+                request.text = "Рычаг меняет наклон опоры. Переложите поднос в руку Боба. Посуду можно взять с полки.\n\n"
+                    + "Треугольник запускает пробу. Сравните, как Боб держит поднос под разной нагрузкой.";
+                observations.text = (SettingsMenu.ToggleHoldEnabled
+                    ? "ЛКМ   ·   Взять и поставить двумя нажатиями"
+                    : "ЛКМ   ·   Удерживать для переноса")
+                    + "\nПКМ   ·   Повернуть деталь в руке\nКолесо   ·   Масштаб\nEsc   ·   Отменить действие или выйти"
+                    + "\n\nВинты возвращаются из лотка при нажатии на свободное гнездо. Снятый привод можно закрепить на стенде слева.";
                 return;
             }
             heading.text = SettingsMenu.ToggleHoldEnabled ? "Два нажатия" : "Удержание";

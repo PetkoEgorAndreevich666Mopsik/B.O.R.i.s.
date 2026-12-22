@@ -174,6 +174,7 @@ public sealed class WorkshopProfilesTests
             version = 2, nextOrder = "B-001", activeOrder = "B-001", activeInstance = bob, activeReward = 120,
             hasSolderingStation = true, customer = new CustomerRepair { location = CustomerLocation.Workbench },
             spareDrive = SpareDriveLocation.Ordered, parcelAtWindow = true, paymentDue = WorkshopSession.DeferredDrivePrice,
+            spareGear = SpareDriveLocation.Bench, gearSupplyVersion = 1,
             day = 3, playSeconds = 480, coast = new CoastalWeather.State { started = true, hour = 12 }
         });
 
