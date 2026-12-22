@@ -19,7 +19,6 @@ namespace BORis
         enum Product { Drive, Gear, Tweezers, Station }
         Page page;
         InteractionController visitor;
-        Workbench bench;
         Transform driveModel, tweezersModel;
         TerminalProjection projection;
         Product product;
@@ -33,7 +32,6 @@ namespace BORis
         void Awake()
         {
             panel.SetActive(false);
-            bench = installedStation.GetComponentInParent<Workbench>(true);
             foreach (var order in session.Orders)
                 if (order != null && order.OrderId == "B-001" && order.RobotPrefab != null)
                 {
@@ -120,7 +118,7 @@ namespace BORis
             var window = session.Window;
             shownPhase = window.Phase;
             callAvailable = window.CanCallVisitor;
-            balance.text = $"БАЛАНС     {session.Balance} ед.";
+            balance.text = $"Баланс   {session.Balance} ед.";
             Highlight(tabs, (int)page);
             bool needsTool = ShowTweezersFirst && !session.TweezersOrdered && !session.TweezersOnBench;
             equipmentTabLabel.text = session.EquipmentOfferPending || needsTool ? "Магазин  •" : "Магазин";
@@ -134,12 +132,13 @@ namespace BORis
             buyButton.gameObject.SetActive(shop);
             deferredButton.gameObject.SetActive(shop && product == Product.Drive && session.RequiresSpareDrive);
             callButton.gameObject.SetActive(page == Page.Reception && session.Ending == ShiftEnding.None);
-            inventoryLink.gameObject.SetActive(page == Page.Inventory && session.SupportsSpareDrive);
+            inventoryLink.gameObject.SetActive(page == Page.Inventory && (session.SupportsSpareDrive
+                || !session.HasSolderingStation && !session.SolderingStationOrdered));
             mailLink.gameObject.SetActive(page == Page.Mail && Current?.OrderId == "A-001");
             sideNote.enabled = false;
             status.text = "";
             category.enabled = !items;
-            if (shop && !items) category.text = "Магазин     /     Оборудование";
+            if (shop && !items) category.text = "Оборудование";
             switch (page)
             {
                 case Page.Reception: Reception(); break;
@@ -157,15 +156,20 @@ namespace BORis
                     break;
                 case Page.Accounts: Accounts(); break;
             }
-            if (!string.IsNullOrEmpty(feedback)) status.text = feedback;
+            status.color = Muted;
+            if (!string.IsNullOrEmpty(feedback))
+            {
+                status.text = feedback;
+                status.color = Amber;
+            }
             else if (session.ParcelPending)
             {
                 // Keep the next customer visible while a delivery owns the belt.
                 string queue = page == Page.Reception && session.ActiveOrder != null && session.WaitingOrder != null
-                    ? $"\nВ очереди   /   {session.WaitingOrder.ClientName}" : "";
+                    ? $"\nВ очереди · {session.WaitingOrder.ClientName}" : "";
                 status.text = window.ParcelStatus + queue;
             }
-            else if (!session.IsProgressReady) status.text = session.SaveStatus;
+            else if (!session.IsProgressReady) { status.text = session.SaveStatus; status.color = Amber; }
         }
 
         OrderDefinition Current => session.ActiveOrder ?? session.OfferedOrder;
@@ -182,35 +186,28 @@ namespace BORis
                 return;
             }
             bool active = session.ActiveOrder != null;
-            bool occupied = bench != null && bench.HasRobot;
-            string belt = shownPhase switch
-            {
-                ServiceWindowPhase.Arriving => "прибытие",
-                ServiceWindowPhase.Departing => "выдача",
-                ServiceWindowPhase.ParcelArriving => "доставка",
-                ServiceWindowPhase.ParcelReady => "коробка",
-                _ => session.VisitorRobot != null || active && !occupied ? "занята" : "свободна"
-            };
-            string attendant = session.Companion != null ? "Борис" : "Мастер";
-            category.text = $"Приём открыт  /  {attendant}   •   Лента {belt}   •   Верстак " + (occupied ? "занят" : "свободен");
             var order = Current;
+            category.text = order == null ? "" : session.IsIntroductionPending ? "Внутренний заказ"
+                : active ? $"В работе · {order.OrderId}" : $"Заявка · {order.OrderId}";
             callButton.interactable = callAvailable && order != null;
             if (order == null)
             {
                 heading.text = "Нет обращений";
                 description.text = "";
-                ShowNote("C-07");
+                ShowNote("");
                 return;
             }
             int reward = active ? session.ActiveOrderReward : order.Reward;
-            heading.text = $"{order.ClientName}     /     {reward} ед.";
+            heading.text = $"{order.ClientName}  ·  {reward} ед.";
             bool zhuzha = order.OrderId == OrderDefinition.ZhuzhaId;
             string equipment = zhuzha ? "Отвёртка и пинцет"
                 : order.RequiresCleaning ? "Щётка и отвёртка"
                 : order.RequiresSolderingStation ? "Паяльная станция и отвёртка" : "Стенд и отвёртка";
             if (zhuzha && session.OffersTweezers && !session.TweezersOnBench)
                 equipment += session.TweezersOrdered ? "   /   Пинцет заказан" : "   /   Пинцет в магазине";
-            description.text = order.Symptom + "\n\n" + order.PersonalRemark + "\n\n<b>" + equipment + "</b>\n"
+            string remark = string.IsNullOrWhiteSpace(order.PersonalRemark) ? ""
+                : $"\n<color=#B6C7C4>«{order.PersonalRemark.Trim()}»</color>";
+            description.text = order.Symptom + remark + "\n\n<b>" + equipment + "</b>\n"
                 + order.RequirementsFor(session.SupportsSpareDrive);
             Preview(zhuzha ? order.ServiceModel.transform : order.PrefabFor(session.SupportsSpareDrive).transform);
             if (active)
@@ -218,12 +215,13 @@ namespace BORis
                     : session.FirstShiftDemo ? "Последний заказ смены." : "Заказ принят. Следующий вызов доступен после выдачи.";
             else if (shownPhase == ServiceWindowPhase.Arriving) status.text = "Клиент в пути. Дождитесь остановки ленты.";
             else if (session.VisitorRobot != null) status.text = "Клиент у окна. Откройте карточку на корпусе.";
+            else if (!callAvailable && session.EquipmentOfferPending) status.text = "Откройте магазин оборудования.";
             else if (callAvailable) status.text = "После прибытия можно принять заказ по карточке у окна.";
         }
 
         void Mail()
         {
-            category.text = "Входящие     /     Склад у причала";
+            category.text = "Письмо со склада у причала";
             heading.text = "Мира";
             description.text = FirstArrival.MiraLetter;
             if (Current?.OrderId != "A-001" &&
@@ -231,13 +229,8 @@ namespace BORis
             {
                 ShowNote("<b>Всё работает!</b>\n\nХоть сейчас на смену.\nСпасибо за помощь!"
                     + (session.MiraStickerKept ? "\n\nP. S. Кораблик\nтоже держится!" : ""));
-                status.text = "Обслуживание завершено.";
             }
-            else
-            {
-                Preview(FindMira());
-                status.text = session.ActiveOrder?.OrderId == "A-001" ? "Обращение в работе." : "Заявка на обслуживание.";
-            }
+            else Preview(FindMira());
         }
 
         Transform FindMira()
@@ -249,7 +242,7 @@ namespace BORis
 
         void Inventory()
         {
-            category.text = "Склад     /     Исправные детали";
+            category.text = "Запас мастерской";
             if (!session.SupportsSpareDrive)
             {
                 heading.text = "Паяльная станция";
@@ -328,20 +321,21 @@ namespace BORis
         {
             const int cash = WorkshopSession.SpareDrivePrice, later = WorkshopSession.DeferredDrivePrice;
             heading.text = "Привод ПР-2";
-            description.text = "Сменный модуль для плеча Боба.\nКрепление на два винта.\n\n";
+            description.text = "Сменный привод для Боба.\n\n";
             buyButton.interactable = session.CanOrderSpareDrive(false, out string reason);
             deferredButton.interactable = session.CanOrderSpareDrive(true, out string deferredReason);
-            buyLabel.text = $"Оплатить сейчас  ·  {cash} ед.";
-            if (session.SpareDriveDelivered) description.text += "Деталь получена. Место указано на складе.";
+            buyLabel.text = session.SpareDriveDelivered ? "Получен" : session.SpareDriveOrdered ? "Заказан"
+                : $"Купить сейчас · {cash} ед.";
+            if (session.SpareDriveDelivered) description.text += "Получен. Место хранения — на складе.";
             else if (session.SpareDriveOrdered) description.text += session.DrivePaymentDue > 0
-                ? $"Заказано под ремонт. При выдаче удержим {session.DrivePaymentDue} ед." : "Оплачено. Повторного списания не будет.";
+                ? $"Заказано под ремонт. При выдаче удержим {session.DrivePaymentDue} ед." : "Оплачено.";
             else
             {
                 if (session.RequiresSpareDrive)
-                    description.text += $"С вычетом при выдаче   /   {later} ед.\nК получению   <b>{session.NetReward - later} ед.</b> из {session.ActiveOrderReward} ед.";
+                    description.text += $"При оплате из заказа останется <b>{session.NetReward - later} ед.</b> из {session.ActiveOrderReward} ед.";
                 else description.text += "Можно купить заранее для ящика А-02.";
                 if (!buyButton.interactable) status.text = deferredButton.interactable
-                    ? "На покупку сразу средств не хватает. Можно вычесть стоимость из оплаты заказа." : reason;
+                    ? "Недостаточно средств для оплаты сейчас." : reason;
                 else if (!deferredButton.interactable && session.RequiresSpareDrive) status.text = deferredReason;
             }
             PreviewDrive();
@@ -354,10 +348,9 @@ namespace BORis
             const int price = WorkshopSession.SolderingStationPrice;
             int missing = Mathf.Max(0, price - session.Balance);
             heading.text = "Паяльная станция";
-            description.text = "Для ремонта повреждённых контактов.\nУстанавливается справа на верстаке.\n\n"
-                + (owned ? "Станция уже установлена." : ordered ? "Посылка оплачена."
-                    : $"Стоимость   <b>{price} ед.</b>\n" + (missing > 0 ? $"Не хватает {missing} ед."
-                    : $"После покупки останется   <b>{session.Balance - price} ед.</b>"));
+            description.text = owned ? "Установлена справа на верстаке." : ordered ? "Посылка оплачена."
+                : $"Для пайки повреждённых контактов.\n\nЦена   <b>{price} ед.</b>\n" +
+                    (missing > 0 ? $"Не хватает {missing} ед." : $"После покупки останется {session.Balance - price} ед.");
             buyButton.interactable = session.IsProgressReady && !owned && !session.ParcelPending && missing == 0;
             buyLabel.text = owned ? "Установлена" : ordered ? "Оплачено" : $"Заказать  ·  {price} ед.";
             Preview(installedStation.transform);
@@ -413,15 +406,19 @@ namespace BORis
 
         void Accounts()
         {
-            category.text = "Финансы     /     Мастерская";
-            heading.text = $"Оплачено заказов     {session.CompletedOrders}";
-            description.text = $"Получено за работу     <b>{session.GrossIncome} ед.</b>\n\nЗапчасти     {session.PartsCost} ед.\nОборудование     {session.EquipmentCost} ед.";
+            category.text = "Счёт мастерской";
+            heading.text = $"Заказов оплачено: {session.CompletedOrders}";
+            description.text = $"Получено за работу   <b>{session.GrossIncome} ед.</b>";
+            if (session.PartsCost > 0) description.text += $"\nЗапчасти   {session.PartsCost} ед.";
+            if (session.EquipmentCost > 0) description.text += $"\nОборудование   {session.EquipmentCost} ед.";
             long profit = session.GrossIncome - session.EquipmentCost - session.PartsCost;
-            ShowNote($"ПРИБЫЛЬ\n\n<size=36><b>{profit} ед.</b></size>");
+            ShowNote($"Прибыль\n\n<size=36><b>{profit} ед.</b></size>");
             if (session.ActiveOrder != null)
-                description.text += $"\n\n<b>{session.ActiveOrder.ClientName}</b>   /   {session.ActiveOrderReward} ед.\n"
-                    + $"Удержание   {session.PaymentDue} ед.     •     К получению   {session.NetReward} ед.";
-            else if (session.Companion != null) status.text = "Борис   /   Внутренняя работа без оплаты.";
+            {
+                description.text += $"\n\n{session.ActiveOrder.ClientName} · к получению <b>{session.NetReward} ед.</b>";
+                if (session.PaymentDue > 0)
+                    description.text += $"\nУдержание: {session.PaymentDue} из {session.ActiveOrderReward} ед.";
+            }
             if (session.GearPaymentDue > 0)
                 status.text = $"Шестерня   /   {session.GearPaymentDue} ед."
                     + (session.DrivePaymentDue > 0 ? $"     ПР-2   /   {session.DrivePaymentDue} ед." : "");

@@ -174,7 +174,9 @@ namespace BORis
             if (checklist != null)
             {
                 if (speaking || robot == null || showDiagnosis) checklist.Hide();
-                else if (IsJournalOpen) checklist.Read(interaction.Session, CurrentGoal, robot);
+                else if (IsJournalOpen)
+                    checklist.Read(interaction.Session, CurrentGoal, robot,
+                        ShowBenchGuide(interaction, robot, clean, cleanliness));
                 else
                 {
                     if (checklist.IsOpen) checklist.Hide();
@@ -506,7 +508,7 @@ namespace BORis
             if (context != null) context.Hide();
         }
 
-        void ShowBenchGuide(InteractionController input, RobotRepair unit, bool clean, float amount)
+        string ShowBenchGuide(InteractionController input, RobotRepair unit, bool clean, float amount)
         {
             bool hints = ShowControlHints || showHelp;
             string keys = hints ? (showHelp ? "F1  Скрыть" : "F1  Подсказка")
@@ -649,7 +651,8 @@ namespace BORis
                 else if (assembled && !unit.StickerLifted) task = "Нажмите на кораблик";
                 keys = !hints ? "" : key + (passed || unit.IsTesting ? "" : showHelp ? "    F1  Скрыть" : "    F1  Помощь");
             }
-            checklist.Guide(title,task,progress,keys,items,maskDone);
+            if (!IsJournalOpen) checklist.Guide(title,task,progress,keys,items,maskDone);
+            return task;
         }
 
         void UpdateDiagnosis(WorkshopSession session, RobotRepair robot)

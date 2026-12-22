@@ -22,8 +22,6 @@ namespace BORis
         Transform landingPlace;
         bool landingOnTable;
         float lowered, landingTime;
-        Camera carryView;
-        float walkFov, settlingFov;
         public bool Blocked { get; private set; }
         public bool Landing { get; private set; }
         Collider serviceMat;
@@ -142,36 +140,6 @@ namespace BORis
             else target.position += Vector3.up * .085f;
             volume.Follow(target, 15f, 1.1f);
             workbench.SynchronizeRobotPhysics();
-            FrameCarry(view, target);
-        }
-
-        void FrameCarry(Camera view, Pose goal)
-        {
-            if (!Robot.IsMira && !bob && !zhuzha) return;
-            if (carryView != view)
-            {
-                carryView = view;
-                walkFov = view.fieldOfView;
-            }
-            // Frame the top edge at the chosen support, not the instantaneous
-            // bounce of a wheel over the tray. The centre ray stays unchanged.
-            float height = volume.Bounds.max.y;
-            var eye = view.transform;
-            float wanted = walkFov;
-            if (previewing && !Blocked || Robot.transform.position.y > -.12f)
-            {
-                var support = previewing && !Blocked ? goal
-                    : new Pose(Robot.transform.position,Robot.transform.rotation);
-                var top = support.position + support.rotation * new Vector3(volume.Bounds.center.x, height, volume.Bounds.center.z);
-                var local = eye.InverseTransformPoint(top);
-                if (local.z > .5f && Mathf.Abs(local.x) < local.z)
-                {
-                    float angle = Mathf.Atan2(local.y, Mathf.Max(.1f,local.z - .19f)) * Mathf.Rad2Deg;
-                    wanted = Mathf.Clamp(2f * angle + 7, walkFov, 104);
-                }
-            }
-            float target = Mathf.Lerp(view.fieldOfView, wanted, 1 - Mathf.Exp(-9f * Time.deltaTime));
-            view.fieldOfView = Mathf.MoveTowards(view.fieldOfView, target, 125f * Time.deltaTime);
         }
 
         Pose Support(bool onTable) => onTable ? workbench.RobotTablePose : new Pose(
@@ -257,12 +225,7 @@ namespace BORis
                 if (blocked) CancelCarry();
                 return blocked;
             }
-            // Match the return of the lens to the descent. A close approach
-            // needs a little longer to restore the walk angle without a cut.
-            if (lowered == 0) settlingFov = carryView ? carryView.fieldOfView : walkFov;
-            float duration = .13f + .004f * Mathf.Abs(settlingFov - walkFov);
-            lowered = Mathf.Min(1, lowered + Mathf.Min(.05f,Time.deltaTime) / duration);
-            if (carryView) carryView.fieldOfView = Mathf.SmoothStep(settlingFov, walkFov, lowered);
+            lowered = Mathf.Min(1, lowered + Mathf.Min(.05f,Time.deltaTime) / .13f);
             Pose next = new(Vector3.Lerp(above.position, preview.position, Mathf.SmoothStep(0, 1, lowered)), preview.rotation);
             if (!Shape(landingOnTable).Path(new Pose(held.position, held.rotation), next, out _)) { CancelCarry(); return true; }
             held.SetPositionAndRotation(next.position, next.rotation);
@@ -309,8 +272,6 @@ namespace BORis
 
         void ClearPlacementHints()
         {
-            if (carryView) carryView.fieldOfView = walkFov;
-            carryView = null;
             previewing = Blocked = Landing = false;
             landingPlace = null;
             volume = null;

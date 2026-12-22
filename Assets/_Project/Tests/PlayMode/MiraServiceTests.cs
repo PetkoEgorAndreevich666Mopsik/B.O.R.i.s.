@@ -346,7 +346,7 @@ public sealed partial class MiraServiceTests
         var journal = Object.FindAnyObjectByType<RepairChecklistView>();
         Assert.That(journal, Is.Not.Null);
         journal.transform.Find("JournalTab2").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-        var history = journal.transform.Find("JournalObservations").GetComponent<UnityEngine.UI.Text>();
+        var history = journal.transform.Find("JournalScroll/JournalContent/JournalObservations").GetComponent<UnityEngine.UI.Text>();
         Assert.That(history.text, Does.Contain("уголок"));
     }
 

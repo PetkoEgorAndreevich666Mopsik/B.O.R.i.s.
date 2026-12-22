@@ -11,6 +11,7 @@ namespace BORis
         static readonly Color Recess = new Color32(8, 27, 32, 255);
         static readonly Color Key = new Color32(38, 75, 78, 255);
         static readonly Color Ink = new Color32(241, 235, 216, 255);
+        static readonly Color Muted = new Color32(169, 191, 190, 255);
         static readonly Color Mint = new Color32(129, 230, 207, 255);
         static readonly Color Amber = new Color32(255, 184, 94, 255);
         static readonly Vector2 PanelSize = new(1024, 632);
@@ -28,8 +29,9 @@ namespace BORis
             frame.sizeDelta = PanelSize;
             frame.GetComponent<Image>().color = Casing;
             screen.GetComponent<Image>().color = new Color(.012f, .035f, .04f, .74f);
-            Label("Terminal heading", 40, 18, 580, 36, 21, Mint).text = "<b>C-07</b>    /    ТЕРМИНАЛ МАСТЕРСКОЙ";
-            balance = Label("Workshop balance", 628, 18, 356, 36, 22, Amber, TextAnchor.MiddleRight);
+            Pin(Surface("Navigation", 0, 0, 198, 632, Recess), 0, 0, 0, 1);
+            Label("Terminal heading", 20, 20, 166, 42, 19, Mint).text = "Мастерская С-07";
+            balance = Label("Workshop balance", 628, 18, 356, 40, 20, Muted, TextAnchor.MiddleRight);
             tabs = new[]
             {
                 Tab("OrdersTab", "Приёмная", Page.Reception),
@@ -42,42 +44,40 @@ namespace BORis
             mailTabLabel = tabs[(int)Page.Mail].GetComponentInChildren<Text>(true);
             products = new[]
             {
-                MakeButton("DriveProduct", "Привод ПР-2", 40, 146, 182, 42, Key, () => ChooseProduct(Product.Drive)),
-                MakeButton("GearProduct", "Шестерня", 230, 146, 166, 42, Key, () => ChooseProduct(Product.Gear)),
-                MakeButton("TweezersProduct", "Пинцет", 230, 146, 166, 42, Key, () => ChooseProduct(Product.Tweezers)),
-                MakeButton("StationProduct", "Паяльная станция", 404, 146, 220, 42, Key, () => ChooseProduct(Product.Station))
+                MakeButton("DriveProduct", "Привод ПР-2", 230, 77, 185, 42, Key, () => ChooseProduct(Product.Drive)),
+                MakeButton("GearProduct", "Шестерня", 230, 77, 185, 42, Key, () => ChooseProduct(Product.Gear)),
+                MakeButton("TweezersProduct", "Пинцет", 230, 77, 185, 42, Key, () => ChooseProduct(Product.Tweezers)),
+                MakeButton("StationProduct", "Паяльная станция", 230, 77, 185, 42, Key, () => ChooseProduct(Product.Station))
             };
-            category = Label("Terminal category", 40, 146, 600, 42, 20, Mint);
-            heading = Label("Terminal title", 40, 198, 584, 48, 32, Ink);
+            category = Label("Terminal category", 230, 76, 460, 40, 18, Mint);
+            heading = Label("Terminal title", 230, 127, 475, 76, 34, Ink);
             heading.fontStyle = FontStyle.Bold;
-            Position(description.rectTransform, 40, 258, 584, 226);
+            Position(description.rectTransform, 230, 219, 471, 237);
             Style(description, 21, Ink, TextAnchor.UpperLeft);
-            Position(status.rectTransform, 40, 492, 944, 54);
-            Style(status, 19, Amber, TextAnchor.MiddleLeft);
+            description.lineSpacing = 1.12f;
+            Position(status.rectTransform, 230, 472, 754, 64);
+            Style(status, 19, Muted, TextAnchor.MiddleLeft);
 
-            var backing = new GameObject("Projection inset", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
-            backing.transform.SetParent(frame, false);
-            Position(backing.rectTransform, 656, 146, 328, 340);
-            backing.color = Recess;
-            backing.raycastTarget = false;
+            var backing = Surface("Projection inset", 732, 127, 254, 302, Recess);
             var image = new GameObject("Terminal model projection", typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
             image.transform.SetParent(frame, false);
-            Position(image.rectTransform, 668, 146, 304, 304);
+            Position(image.rectTransform, 740, 137, 238, 238);
             projection = new TerminalProjection(transform, image);
-            previewHint = Label("Projection label", 664, 448, 312, 36, 17, Mint, TextAnchor.MiddleCenter);
-            sideNote = Label("Account summary", 672, 164, 296, 304, 21, Mint, TextAnchor.MiddleCenter);
-            callButton = MakeButton("CallVisitorButton", "Вызвать клиента", 40, 552, 306, 52, Amber, CallVisitor);
-            mailLink = MakeButton("OpenRequestButton", "Открыть заявку", 40, 552, 306, 52, Amber, () => OpenPage(Page.Reception));
-            inventoryLink = MakeButton("ViewDriveButton", "Посмотреть в магазине", 40, 552, 306, 52, Amber, () => OpenPage(Page.Shop));
-            deferredButton = MakeButton("DeferredDriveButton", $"Из оплаты  ·  {WorkshopSession.DeferredDrivePrice} ед.",
-                362, 552, 306, 52, Mint, () => Purchase(true));
-            buyLabel = ConfigureButton(buyButton, 40, 552, 306, 52, Amber, () => Purchase(false));
-            ConfigureButton(closeButton, 742, 552, 242, 52, Key, Close).text = "Закрыть";
+            previewHint = Label("Projection label", 737, 378, 244, 44, 16, Muted, TextAnchor.MiddleCenter);
+            sideNote = Label("Account summary", 748, 143, 222, 270, 21, Mint, TextAnchor.MiddleCenter);
+            callButton = MakeButton("CallVisitorButton", "Вызвать клиента", 230, 550, 316, 54, Amber, CallVisitor);
+            mailLink = MakeButton("OpenRequestButton", "Открыть заявку", 230, 550, 316, 54, Amber, () => OpenPage(Page.Reception));
+            inventoryLink = MakeButton("ViewDriveButton", "Открыть в магазине", 230, 550, 316, 54, Amber, () => OpenPage(Page.Shop));
+            deferredButton = MakeButton("DeferredDriveButton", $"Из выплаты за заказ  ·  {WorkshopSession.DeferredDrivePrice} ед.",
+                560, 550, 354, 54, Mint, () => Purchase(true));
+            buyLabel = ConfigureButton(buyButton, 230, 550, 316, 54, Amber, () => Purchase(false));
+            ConfigureButton(closeButton, 16, 550, 166, 54, Key, Close).text = "Закрыть";
 
             // Pin controls around the description. On wide displays it gains
             // columns, on narrow ones more lines. The projection stays square.
             Pin(balance, 1, 1);
-            Pin(closeButton, 1, 1, 0, 0);
+            Pin(closeButton, 0, 0, 0, 0);
+            Pin(Surface("Action divider", 230, 540, 754, 1, Key), 0, 1, 0, 0);
             foreach (var action in new[] { callButton, mailLink, inventoryLink, deferredButton, buyButton })
                 Pin(action, 0, 0, 0, 0);
             Pin(status, 0, 1, 0, 0);
@@ -88,8 +88,17 @@ namespace BORis
             Pin(image, 1, 1, .5f, .5f);
             Pin(previewHint, 1, 1, .5f, .5f);
             Pin(sideNote, 1, 1, .5f, .5f);
-            for (int i = 0; i < tabs.Length; ++i)
-                Pin(tabs[i], (float)i / tabs.Length, (i + 1f) / tabs.Length);
+        }
+
+        Image Surface(string name, float x, float y, float width, float height, Color color)
+        {
+            var surface = new GameObject(name, typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            surface.transform.SetParent(frame, false);
+            surface.transform.SetAsFirstSibling();
+            Position(surface.rectTransform, x, y, width, height);
+            surface.color = color;
+            surface.raycastTarget = false;
+            return surface;
         }
 
         static void Pin(Component element, float left, float right, float bottom = 1, float top = 1)
@@ -105,16 +114,20 @@ namespace BORis
             rect.offsetMax = end;
         }
 
+        bool modelVisible;
+
         void Preview(Transform model)
         {
+            modelVisible = model != null;
             projection.Show(model);
             previewHint.text = model == null ? "" : PreviewHint;
         }
 
-        static string PreviewHint => RepairHUD.ShowControlHints ? "ЛКМ  ·  Вращать модель" : "Объёмная модель";
+        static string PreviewHint => RepairHUD.ShowControlHints ? "Вращать · удерживайте ЛКМ" : "";
 
         void ShowNote(string note)
         {
+            modelVisible = false;
             projection.Hide();
             previewHint.text = "";
             sideNote.enabled = true;
@@ -125,7 +138,7 @@ namespace BORis
         {
             if (screen == null || frame == null) return;
             var size = screen.rect.size;
-            if (previewHint.text.Length != 0) previewHint.text = PreviewHint;
+            if (modelVisible) previewHint.text = PreviewHint;
             GameplaySettings.FitDocumentText(frame, ref textScale);
             float zoom = GameplaySettings.DocumentZoom;
             float margin = Mathf.Lerp(48, 16, zoom) * 100f / GameplaySettings.UiScale;
@@ -141,19 +154,19 @@ namespace BORis
         }
 
         Button Tab(string name, string caption, Page target) =>
-            MakeButton(name, caption, 40 + 190 * (int)target, 72, 184, 50, Key, () => OpenPage(target));
+            MakeButton(name, caption, 16, 84 + 64 * (int)target, 166, 50, Key, () => OpenPage(target));
 
         void ShowProducts(bool visible, bool shop, bool gear, bool tweezers)
         {
             // A later visit by Bob can put both the gear and the owned tool in the same row.
             int count = 1 + (shop ? 1 : 0) + (gear ? 1 : 0) + (tweezers ? 1 : 0);
-            float x = 40;
+            float x = 230;
             void Place(Product key, bool offered, int width)
             {
                 var button = products[(int)key];
                 button.gameObject.SetActive(visible && offered);
                 if (!visible || !offered) return;
-                Position((RectTransform)button.transform, x, 146, width, 42);
+                Position((RectTransform)button.transform, x, 77, width, 42);
                 x += width + 8;
             }
             Place(Product.Drive, true, count == 4 ? 142 : count == 3 ? 182 : 288);
@@ -167,8 +180,10 @@ namespace BORis
         {
             for (int i = 0; i < buttons.Length; i++)
             {
-                buttons[i].image.color = i == selection ? Mint : Key;
-                buttons[i].GetComponentInChildren<Text>(true).color = i == selection ? Recess : Ink;
+                buttons[i].image.color = i == selection ? Mint : Recess;
+                var label = buttons[i].GetComponentInChildren<Text>(true);
+                label.color = i == selection ? Recess : Muted;
+                label.fontStyle = i == selection ? FontStyle.Bold : FontStyle.Normal;
             }
         }
 
@@ -217,6 +232,7 @@ namespace BORis
         void Style(Text text, int size, Color color, TextAnchor alignment)
         {
             text.font = description.font;
+            text.fontStyle = FontStyle.Normal;
             text.fontSize = text.resizeTextMaxSize = size;
             text.resizeTextMinSize = Mathf.Min(16, size);
             text.resizeTextForBestFit = true;

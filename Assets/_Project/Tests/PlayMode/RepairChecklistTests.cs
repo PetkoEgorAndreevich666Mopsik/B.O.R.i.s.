@@ -96,9 +96,10 @@ public sealed class RepairChecklistTests
         Assert.That(canvas.GetComponentsInChildren<Button>().Any(b => b.name == "DiagnosisButton"), Is.False);
     }
 
-    IEnumerator ToggleJournal(bool open)
+    IEnumerator ToggleJournal(bool open, string expectedAction = null)
     {
         string goal = hud.CurrentGoal;
+        string action = canvas.transform.Find("RepairGuide/Action").GetComponent<Text>().text;
         Assert.That(goal, Is.Not.Null.And.Not.Empty);
         keyboard.MakeCurrent();
         // Interaction is disabled here. Sample this simulated key and Show in
@@ -113,8 +114,8 @@ public sealed class RepairChecklistTests
         CheckVisibility(open);
         Assert.That(hud.CurrentGoal, Is.EqualTo(goal));
         if (!open) yield break;
-        if (robot.IsIntroduction) Assert.That(Label("Instruction").gameObject.activeInHierarchy, Is.False);
-        else Assert.That(Label("Instruction").text, Does.Contain(goal));
+        Assert.That(Label("Instruction").gameObject.activeInHierarchy, Is.True);
+        Assert.That(Label("Instruction").text, Is.EqualTo(expectedAction ?? (string.IsNullOrEmpty(action) ? goal : action)));
         CheckLayout();
     }
 
@@ -323,7 +324,8 @@ public sealed class RepairChecklistTests
         Assert.That(robot.CheckCleaning(out _), Is.True);
         yield return ToggleJournal(true);
         Assert.That(Label("Percentage").text, Is.EqualTo("100%"));
-        Assert.That(Label("Surface").text, Is.Empty, "A full gauge already reports that cleaning is complete.");
+        Assert.That(Label("Surface").text, Does.Contain("Очистка завершена"));
+        Assert.That(Label("Percentage").gameObject.activeInHierarchy, Is.False);
         CheckNoSolution();
         var old = (GameObject)typeof(RepairHUD).GetField("questPanel", Fields).GetValue(hud);
         Assert.That(old.activeSelf, Is.False);
@@ -505,7 +507,7 @@ public sealed class RepairChecklistTests
         Assert.That(hud.CurrentGoal, Is.EqualTo("Корпус открыт"));
         Assert.That(panel.text, Does.Contain("кораблик").And.Not.Contain("Борис 3/3"),
             "Cleaning reveals the boat, but a new goal needs a new advice request.");
-        yield return ToggleJournal(true);
+        yield return ToggleJournal(true, "Верните крышку из лотка");
         Assert.That(Label("Percentage").text, Is.EqualTo("100%"));
         yield return ToggleJournal(false);
 
@@ -560,7 +562,8 @@ public sealed class RepairChecklistTests
     void CheckLayout()
     {
         Assert.That(checklist.GetComponentsInChildren<Graphic>(true)
-            .All(g => g.raycastTarget == (g.GetComponent<Button>() != null)), Is.True,
+            .All(g => !g.raycastTarget || g.GetComponent<Button>() != null || g.GetComponent<ScrollRect>() != null
+                || g.GetComponentInParent<Scrollbar>(true) != null || g.transform == checklist.transform), Is.True,
             "Only journal controls can receive clicks.");
         var panel = (RectTransform)checklist.transform;
         var area = (RectTransform)canvas.transform;
