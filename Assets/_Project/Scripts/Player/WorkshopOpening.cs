@@ -228,9 +228,7 @@ namespace BORis
         public string ActionFor(Collider target)
         {
             if (!isActiveAndEnabled || target == null) return "";
-            if (holdCurtainsOpen && IsCurtain(target)) return "";
-            if (Locked(target))
-                return "Шторы откроет Борис, когда снова встанет на ноги";
+            if (Locked(target) || holdCurtainsOpen && IsCurtain(target)) return "";
             if (signs != null)
             {
                 if (target == mainLight.control) return signs.Read(mainLight.IsOn ? "main.off" : "main.on");

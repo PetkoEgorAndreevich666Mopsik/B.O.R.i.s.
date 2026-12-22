@@ -537,7 +537,7 @@ namespace BORis
                 details = Phase switch
                 {
                     ServiceWindowPhase.Loading => CanStartIntroduction
-                        ? "Борис · нет связи\nЖдёт ответа · Мира со склада" : "Включите основной свет у двери.",
+                        ? "Борис · нет связи" : "Включите основной свет у двери.",
                     ServiceWindowPhase.Arriving => "Дождитесь остановки ленты.",
                     ServiceWindowPhase.AwaitingConversation or ServiceWindowPhase.AwaitingPickup
                         => "Борис прибыл · откройте карточку",

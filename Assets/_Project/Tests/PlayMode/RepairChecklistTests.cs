@@ -176,8 +176,11 @@ public sealed class RepairChecklistTests
             yield return Load(saved);
             yield return ToggleJournal(true);
             yield return PressJournalButton("JournalTab1");
-            Assert.That(Label("Heading").text, Does.Contain("Мира"));
-            Assert.That(Label("JournalRequest").text, Does.Contain("наклейку"));
+            Assert.That(Label("Heading").text, Is.EqualTo("Нет новых заявок"));
+            foreach (var field in new[] { "JournalRequest", "JournalObservations", "JournalSource", "JournalAdvice" })
+                Assert.That(Label(field).text, Is.Empty, field);
+            Assert.That(string.Join("\n", checklist.GetComponentsInChildren<Text>().Select(t => t.text)),
+                Does.Not.Contain("Мира").And.Not.Contain("A-001").And.Not.Contain("Борис"));
             Assert.That(interaction.Session.ActiveOrder.OrderId, Is.EqualTo("boris-introduction"));
             Capture("08-queue");
             yield return PressJournalButton("JournalTab3");

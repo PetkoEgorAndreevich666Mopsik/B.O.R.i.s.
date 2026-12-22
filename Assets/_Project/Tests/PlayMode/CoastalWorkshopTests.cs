@@ -175,9 +175,11 @@ public sealed class CoastalWorkshopTests
         Assert.That(signs.Read("tools"), Is.EqualTo("КАЛИБРОВКА"));
         signs.SetLanguage("en");
         Assert.That(signs.Read("tools"), Is.EqualTo("CALIBRATION"));
-        Assert.That(GameObject.Find("stock").GetComponent<UnityEngine.UI.Text>().text, Does.Contain("STOCK"));
+        var stockLabel = GameObject.Find("Stencil stock").transform.Find("stock").GetComponent<UnityEngine.UI.Text>();
+        Assert.That(stockLabel.gameObject.activeSelf, Is.False);
+        Assert.That(stockLabel.text, Does.Contain("STOCK"));
         signs.SetLanguage("fr");
-        Assert.That(GameObject.Find("stock").GetComponent<UnityEngine.UI.Text>().text, Does.Contain("СКЛАД"));
+        Assert.That(stockLabel.text, Does.Contain("СКЛАД"));
         signs.SetLanguage("ru");
         foreach (var side in new[]{"West return","East return"})
         {
@@ -353,7 +355,9 @@ public sealed class CoastalWorkshopTests
         Assert.That(Physics.Raycast(eye, aim, out var hit, 3f, ~(1 << body.gameObject.layer),
             QueryTriggerInteraction.Ignore), Is.True, name);
         Assert.That(hit.collider, Is.EqualTo(control), name+" blocked by "+hit.collider.name);
-        Assert.That(session.Opening.ActionFor(control), Is.Not.Empty);
+        if (name == "Curtain pull" && session.Opening.AwaitingBoris)
+            Assert.That(session.Opening.ActionFor(control), Is.Empty);
+        else Assert.That(session.Opening.ActionFor(control), Is.Not.Empty);
         session.Opening.Interact(control);
     }
 
@@ -371,7 +375,7 @@ public sealed class CoastalWorkshopTests
         Assert.That(body.transform.position.z, Is.GreaterThan(-5.4f));
         Assert.That(session.Opening.HasStartedShift, Is.False);
         Assert.That(session.Opening.ActionFor(GameObject.Find("North pleated curtain").GetComponent<Collider>()),
-            Does.Contain("Борис"));
+            Is.Empty);
         CaptureReferences(arrival:true);
         Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
         session.Arrival.Interact(GameObject.Find("Suitcase stand").GetComponent<Collider>());

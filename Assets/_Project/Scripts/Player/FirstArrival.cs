@@ -374,7 +374,7 @@ namespace BORis
             bool letter = page == Page.Letter;
             heading.text = mail ? "Письмо от Миры" : letter ? "Мира   /   склад" : "Сеть C-07";
             details.text = mail ? "Борис не отвечает.\nВыдача вручную."
-                : letter ? MiraLetter
+                : letter ? session.IsIntroductionPending ? "«Вы вернулись!\nБорису привет!»" : MiraLetter
                 : online ? "Знакомая сеть\nПоследний вход   ·   14 июня"
                 : "Нет питания в мастерской";
             bool choice = mail || !letter && online;

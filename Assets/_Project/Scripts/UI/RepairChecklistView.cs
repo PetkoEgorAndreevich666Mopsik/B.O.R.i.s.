@@ -697,7 +697,7 @@ namespace BORis
             if (robot == null)
             {
                 source.text = "ОКНО ПРИЁМА";
-                advice.text = intro ? "Приём закрыт. Мира ждёт на складе." : "Карточка у окна приёма.";
+                advice.text = intro ? "Приём закрыт." : "Карточка у окна приёма.";
                 return;
             }
             DrawAdvice();
@@ -891,8 +891,14 @@ namespace BORis
 
         void ShowQueue()
         {
-            bool waiting = session.IsIntroductionPending;
-            var pending = waiting && session.Orders.Count > 0 ? session.Orders[0] : session.WaitingOrder;
+            if (session.IsIntroductionPending)
+            {
+                category.text = "ПРИЁМ ЗАКРЫТ";
+                heading.text = "Нет новых заявок";
+                request.text = factsHeading.text = observations.text = "";
+                return;
+            }
+            var pending = session.WaitingOrder;
             if (pending == null && session.FirstShiftDemo)
             {
                 category.text = "ВЕРСТАК ЗАНЯТ";
@@ -907,9 +913,8 @@ namespace BORis
             factsHeading.text = pending != null ? "Что нужно сделать" : "";
             observations.text = pending != null ? pending.RequirementsFor(session.SupportsSpareDrive) : "";
             if (pending == null) return;
-            source.text = waiting || session.ActiveOrder != null ? "В ОЧЕРЕДИ" : session.VisitorRobot != null ? "ВЫЗОВ ПРИНЯТ" : "ДОСТУПНА";
-            advice.text = waiting ? "Борис откроет приём, когда сможет вернуться к стойке."
-                : session.ActiveOrder != null ? "Посетитель ждёт выдачи текущего заказа."
+            source.text = session.ActiveOrder != null ? "В ОЧЕРЕДИ" : session.VisitorRobot != null ? "ВЫЗОВ ПРИНЯТ" : "ДОСТУПНА";
+            advice.text = session.ActiveOrder != null ? "Посетитель ждёт выдачи текущего заказа."
                 : session.VisitorRobot != null ? "Карточка доступна у окна после остановки ленты."
                 : "Вызвать клиента можно у окна приёма.";
         }
