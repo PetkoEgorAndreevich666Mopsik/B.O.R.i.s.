@@ -45,6 +45,21 @@ public sealed class WorkshopTabletTests
         var casing = journal.GetComponentsInChildren<WorkshopTablet>().Single(t => t.name == "Leather folio");
         Assert.That(casing.mainTexture, Is.Not.Null);
         yield return CheckPanel(player.View, (RectTransform)journal.transform, "tablet", casing);
+        var content = (RectTransform)journal.transform.Find("JournalScroll/JournalContent");
+        Assert.That(content, Is.Not.Null);
+        for (int page = 0; page < 4; page++)
+        {
+            journal.GetComponentsInChildren<Button>(true).Single(b => b.name == "JournalTab" + page).onClick.Invoke();
+            Canvas.ForceUpdateCanvases();
+            foreach (var name in new[] { "JournalRequest", "JournalObservations", "JournalAdvice" })
+            {
+                var label = content.GetComponentsInChildren<Text>(true).Single(t => t.name == name);
+                if (string.IsNullOrEmpty(label.text)) continue;
+                Assert.That(label.rectTransform.rect.height, Is.GreaterThanOrEqualTo(label.preferredHeight - 1), name);
+                float bottom = -label.rectTransform.anchoredPosition.y + label.rectTransform.rect.height;
+                Assert.That(content.rect.height, Is.GreaterThanOrEqualTo(bottom - 1), name);
+            }
+        }
         Assert.That(player.GetComponent<RepairHUD>().IsJournalOpen, Is.True);
     }
 

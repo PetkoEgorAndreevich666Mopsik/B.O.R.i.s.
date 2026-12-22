@@ -18,15 +18,16 @@ namespace BORis
 
         RectTransform screen;
         Canvas display;
-        bool border, printed;
+        bool border, printed, reinforceText;
         float trim = 1f;
         public override Texture mainTexture => border ? base.mainTexture : Atlas;
 
-        public static WorkshopTablet Mount(RectTransform screen)
+        public static WorkshopTablet Mount(RectTransform screen, bool reinforceText = true)
         {
             var face = screen.GetComponent<Image>();
             if (face != null) face.color = Color.clear;
             var casing = Layer(screen, "Leather folio");
+            casing.reinforceText = reinforceText;
             casing.screen = screen;
             casing.display = screen.GetComponentInParent<Canvas>(true).rootCanvas;
             casing.Fit();
@@ -58,7 +59,7 @@ namespace BORis
             // The scaler can change even if the fixed inner screen doesn't resize.
             Canvas.preWillRenderCanvases += Fit;
             Fit();
-            if (printed) return;
+            if (printed || !reinforceText) return;
             printed = true;
             // A second ink pass keeps the small strokes visible over light stock
             // when the dynamic font is rasterized at the Game view scale.

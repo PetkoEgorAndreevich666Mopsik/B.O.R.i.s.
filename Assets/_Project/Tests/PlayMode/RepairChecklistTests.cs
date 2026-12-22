@@ -560,7 +560,8 @@ public sealed class RepairChecklistTests
     void CheckLayout()
     {
         Assert.That(checklist.GetComponentsInChildren<Graphic>(true)
-            .All(g => g.raycastTarget == (g.GetComponent<Button>() != null)), Is.True,
+            .All(g => !g.raycastTarget || g.GetComponent<Button>() != null || g.GetComponent<ScrollRect>() != null
+                || g.GetComponentInParent<Scrollbar>(true) != null || g.transform == checklist.transform), Is.True,
             "Only journal controls can receive clicks.");
         var panel = (RectTransform)checklist.transform;
         var area = (RectTransform)canvas.transform;
