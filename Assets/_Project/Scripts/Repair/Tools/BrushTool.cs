@@ -14,10 +14,11 @@ namespace BORis
         [SerializeField, Min(0f)] float dustSurfacePadding = .003f;
         [SerializeField, Range(0f, 90f)] float handleSurfaceAngle = 49f;
         [SerializeField, Min(.001f), Tooltip("Путь кисти до поворота кромки на 63% к новому направлению, в метрах.")] float turnDistance = .014f;
+        [SerializeField, Range(0f, 35f), Tooltip("Свободный доворот относительно первого взмаха.")] float wristArc = 15f;
         [SerializeField, Range(0f, 90f)] float normalTransitionAngle = 25f;
         [SerializeField, Min(.001f)] float maxNormalTransitionDistance = .1f;
         [SerializeField, Range(90f, 180f)] float maxNormalTransitionAngle = 100f;
-        AudioSource audioSource;
+        AudioSource audioSource, bristleSound;
         ParticleSystem dustParticles;
         ParticleSystemRenderer dustRenderer;
         Material originalDust, warehouseDust;
@@ -26,7 +27,7 @@ namespace BORis
         Camera view;
         RobotRepair repair;
         BrushBristles bristles;
-        Vector3 brushUp;
+        Vector3 brushUp, strokeAxis, firstTravel;
         float wrist;
         Vector3 surfaceAnchorPoint;
         Vector3 surfaceAnchorNormal;
@@ -34,7 +35,6 @@ namespace BORis
         float airDepth;
         float lastDustEmissionTime = float.NegativeInfinity;
         int queryMask;
-        float scrubUntil;
         float loosePartReach;
         bool sweepingSand;
         readonly BrushDust brushDust = new();
@@ -50,11 +50,16 @@ namespace BORis
             base.Awake();
             bristles = new BrushBristles(transform, sweepWidth, sweepDepth);
             brushDust.HalfWidth = sweepWidth * .5f;
+            brushDust.HalfDepth = sweepDepth * .5f;
             audioSource = GetComponent<AudioSource>();
             audioSource.playOnAwake = false;
             audioSource.loop = true;
             audioSource.spatialBlend = 0f;
             audioSource.clip = scrubSound;
+            bristleSound = gameObject.AddComponent<AudioSource>();
+            bristleSound.playOnAwake = false;
+            bristleSound.loop = true;
+            bristleSound.clip = scrubSound;
             if (dustCleaning == null) dustCleaning = transform.Find("DustCleaning");
             if (dustCleaning != null)
             {
@@ -91,7 +96,6 @@ namespace BORis
             loosePartReach = reach;
             sweepingSand = sand;
             SetDustStyle(robot.IsMira || sweepingSand);
-            brushDust.Reset();
             view = camera;
             var player = view.GetComponentInParent<PlayerController>();
             queryMask = player != null ? ~(1 << player.gameObject.layer) : ~0;
@@ -159,7 +163,7 @@ namespace BORis
             if (changesSurface)
             {
                 hasSurfaceAnchor = false;
-                audioSource.Stop();
+                StopContactSound();
                 StopDust();
             }
 
@@ -167,36 +171,17 @@ namespace BORis
             Vector3 movement = hasSurfaceAnchor ? Vector3.ProjectOnPlane(hit.point - surfaceAnchorPoint, hitNormal) : Vector3.zero;
             var previousAxis = brushUp;
             transform.rotation = SurfaceRotation(movement, hitNormal);
-            bristles.Sweep(movement / Mathf.Max(Time.deltaTime, .0001f), hitNormal);
-            // Keep the flexed tips under the pointer. The FBX pivot sits
-            // several centimetres behind the contact line on the panel.
-            transform.position = hit.point + hitNormal * headLift - transform.TransformVector(bristles.Contact);
-            bool wasClean = Target == null || Target.IsClean;
-            int cleaned = Target != null && Target == previousTarget && hasSurfaceAnchor
+            var velocity = movement / Mathf.Max(Time.deltaTime, .0001f);
+            Vector3 contactPoint = hit.point + hitNormal * headLift;
+            bristles.Sweep(velocity, hitNormal, contactPoint);
+            transform.position = contactPoint - transform.TransformVector(bristles.Contact);
+            bool samePatch = Target != null && Target == previousTarget && hasSurfaceAnchor;
+            float cleaned = samePatch
                 ? Target.Sweep(surfaceAnchorPoint, hit.point, previousAxis, brushUp, turnDistance,
                     sweepWidth * .5f, sweepDepth * .5f) : 0;
-            if (cleaned > 0)
-            {
-                scrubUntil = Time.unscaledTime + .1f;
-                if (!wasClean && Target.IsClean) WorkshopAudio.Play(WorkshopSound.CleanComplete, .16f);
-                AudioClip contact = sweepingSand || Target == repair.ShelfDirt ? sandSound
-                    : Target == repair.FilterDirt ? foldsSound : scrubSound;
-                if (contact == null) contact = scrubSound;
-                if (audioSource.clip != contact) { audioSource.Stop(); audioSource.clip = contact; }
-                if (contact != null && !audioSource.isPlaying)
-                {
-                    audioSource.pitch = repair.IsMira && Target == repair.ShoulderDirt ? .84f : 1f;
-                    WorkshopMix.Set(audioSource, 0f);
-                    audioSource.Play();
-                }
-                UpdateDust(true, hit.point, hitNormal);
-            }
-            else
-            {
-                UpdateDust(false, hit.point, hitNormal);
-            }
-            float level = WorkshopMix.Fade(audioSource, Time.unscaledTime < scrubUntil ? .18f : 0f, Time.unscaledDeltaTime * 1.5f);
-            if (level <= 0f) audioSource.Stop();
+            if (cleaned > 0 && Target.IsClean) WorkshopAudio.Play(WorkshopSound.CleanComplete, .16f);
+            UpdateContactSound(velocity.magnitude, cleaned > 0);
+            UpdateDust(samePatch, cleaned, hit.point, hitNormal);
             surfaceAnchorPoint = hit.point;
             surfaceAnchorNormal = hitNormal;
             hasSurfaceAnchor = true;
@@ -216,8 +201,8 @@ namespace BORis
             }
             Target = null;
             HasContact = hasSurfaceAnchor = false;
-            scrubUntil = 0;
-            audioSource.Stop();
+            brushDust.Reset();
+            StopContactSound();
             StopDust();
         }
 
@@ -227,10 +212,10 @@ namespace BORis
             repair = null;
             loosePartReach = 0;
             sweepingSand = false;
-            scrubUntil = 0f;
             airDepth = 0;
             HasContact = hasSurfaceAnchor = false;
-            if (audioSource != null) audioSource.Stop();
+            brushDust.Reset();
+            StopContactSound();
             StopDust();
             RestorePose();
         }
@@ -255,22 +240,66 @@ namespace BORis
             brushDust.Configure(dustParticles, warehouse);
         }
 
-        void UpdateDust(bool removedDirt, Vector3 point, Vector3 normal)
+        void UpdateContactSound(float speed, bool removedDirt)
+        {
+            // Friction follows the hand even on clean enamel. Only loose deposits
+            // drive the louder layer, so returning over a track sounds different.
+            float motion = Mathf.InverseLerp(.003f, .45f, speed);
+            bool paper = Target && Target == repair.ShoulderDirt;
+            bool folds = Target && Target == repair.FilterDirt;
+            var texture = sweepingSand || (Target && Target == repair.ShelfDirt) ? sandSound
+                : folds ? foldsSound : scrubSound;
+            if (!texture) texture = scrubSound;
+            float pitch = (paper ? .82f : folds ? .90f : 1f) * Mathf.Lerp(.9f, 1.08f, motion);
+            float contact = .065f * Mathf.Sqrt(motion);
+            if (texture == scrubSound)
+            {
+                // Avoid doubling the same recording on a plain panel.
+                PlayLayer(audioSource, scrubSound, pitch, contact + (removedDirt ? .115f : 0));
+                PlayLayer(bristleSound, scrubSound, pitch, 0);
+            }
+            else
+            {
+                PlayLayer(bristleSound, scrubSound, pitch, contact);
+                PlayLayer(audioSource, texture, pitch, removedDirt ? .15f : 0);
+            }
+        }
+
+        static void PlayLayer(AudioSource source, AudioClip clip, float pitch, float volume)
+        {
+            if (source.clip != clip) { source.Stop(); source.clip = clip; }
+            if (!clip || (volume <= 0 && !source.isPlaying)) return;
+            source.pitch = pitch;
+            if (!source.isPlaying)
+            {
+                WorkshopMix.Set(source, 0);
+                source.Play();
+            }
+            if (WorkshopMix.Fade(source, volume, 2.5f * Time.unscaledDeltaTime) <= 0) source.Stop();
+        }
+
+        void StopContactSound()
+        {
+            if (audioSource) audioSource.Stop();
+            if (bristleSound) bristleSound.Stop();
+        }
+
+        void UpdateDust(bool samePatch, float cleaned, Vector3 point, Vector3 normal)
         {
             if (dustParticles == null) return;
             normal.Normalize();
             if (repair.IsMira || sweepingSand)
             {
-                if (removedDirt)
+                if (samePatch)
                     brushDust.Sweep(dustParticles, surfaceAnchorPoint, point, normal, transform.right,
-                        sweepingSand ? WarehouseDust.Surface.Shelf : Target.Deposit);
+                        sweepingSand ? WarehouseDust.Surface.Shelf : Target.Deposit, Target, cleaned);
                 return;
             }
             dustCleaning.SetPositionAndRotation(
                 point + normal * GetDustSurfaceOffset(normal),
                 Quaternion.LookRotation(normal, view.transform.up));
 
-            if (removedDirt)
+            if (cleaned > 0)
             {
                 lastDustEmissionTime = Time.time;
                 if (!dustParticles.isEmitting)
@@ -294,6 +323,7 @@ namespace BORis
                 if (axis.sqrMagnitude < .000001f)
                     axis = Vector3.ProjectOnPlane(view.transform.up, normal);
                 wrist = 0;
+                strokeAxis = firstTravel = Vector3.zero;
             }
             brushUp = axis.normalized;
             // Both sides of the brush work. On the return pass only the
@@ -302,13 +332,33 @@ namespace BORis
             if (distance > .00001f)
             {
                 var tangent = movement / distance;
-                if (Vector3.Dot(brushUp, tangent) < 0) tangent = -tangent;
-                brushUp = Vector3.Slerp(brushUp, tangent, 1 - Mathf.Exp(-distance / turnDistance));
+                // The first pass sets the grip. A sideways nudge uses the end
+                // of the block, without turning a return stroke into a fan.
+                // Use the first few millimetres, so one pixel of hand jitter
+                // at touchdown cannot lock the wrist for an entire pass.
+                if (firstTravel.sqrMagnitude < .004f * .004f)
+                {
+                    firstTravel += movement;
+                    strokeAxis = Vector3.Dot(brushUp, firstTravel) < 0 ? -firstTravel : firstTravel;
+                }
+                strokeAxis = Vector3.ProjectOnPlane(strokeAxis, normal).normalized;
+                if (strokeAxis == Vector3.zero) strokeAxis = brushUp;
+                float alignment = Vector3.Dot(strokeAxis, tangent);
+                if (alignment < 0) tangent = -tangent;
+                float angle = Mathf.Clamp(Vector3.SignedAngle(strokeAxis, tangent, normal), -wristArc, wristArc);
+                angle *= Mathf.InverseLerp(.05f, .4f, Mathf.Abs(alignment));
+                var desired = Quaternion.AngleAxis(angle, normal) * strokeAxis;
+                brushUp = Vector3.Slerp(brushUp, desired, 1 - Mathf.Exp(-distance / turnDistance));
             }
             float lean = Mathf.Clamp(Vector3.Dot(brushUp, movement) / Mathf.Max(.0001f, Time.deltaTime * .42f), -1, 1);
             wrist = Mathf.Lerp(wrist, lean, 1 - Mathf.Exp(-22f * Time.deltaTime));
             return Quaternion.LookRotation(normal, brushUp) * Quaternion.Euler(handleSurfaceAngle + 6f * wrist, 0, 0);
         }
+
+        // A leading end tuft sweeps roughly one tuft depth along a groove.
+        // Blend to the entire edge on oblique and broad passes.
+        internal static float WorkingHalfWidth(float halfWidth, float halfDepth, float lateral) =>
+            Mathf.Lerp(halfWidth, Mathf.Min(halfWidth, halfDepth), Mathf.InverseLerp(.88f, .99f, Mathf.Abs(lateral)));
 
         float GetDustSurfaceOffset(Vector3 surfaceNormal)
         {
@@ -340,6 +390,7 @@ namespace BORis
         void LateUpdate()
         {
             if (!HasContact) bristles.Release();
+            brushDust.Tick(Time.deltaTime);
         }
 
         void OnDisable()
@@ -348,6 +399,10 @@ namespace BORis
             bristles?.Reset();
         }
 
-        void OnDestroy() => bristles?.Dispose();
+        void OnDestroy()
+        {
+            brushDust.Dispose();
+            bristles?.Dispose();
+        }
     }
 }

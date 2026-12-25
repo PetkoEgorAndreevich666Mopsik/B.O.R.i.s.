@@ -16,6 +16,64 @@ public sealed partial class MiraServiceTests
     public IEnumerator CleanMiraWithBrushFromWorkbenchTwoClicks() => CleanMiraWithBrush(true);
 
     [UnityTest]
+    public IEnumerator SweepCollectsGrainsAndLeavesThemOnTheBenchAfterLifting()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        PlayerPrefs.SetInt(HoldModeKey, 0);
+        var interaction = player.GetComponent<InteractionController>();
+        var panel = mira.DirtPatches[0].transform;
+        var view = player.View;
+        var hint = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        Vector2 At(float x) => view.WorldToScreenPoint(panel.position + panel.right * x - panel.up * .067f);
+        for (int i = 0; i < 3; i++) bench.UpdateView(Vector2.zero, 1);
+        yield return new WaitForSeconds(.6f);
+        interaction.ToggleBrush();
+        yield return PlayInput.Gesture(true, At(-.185f));
+        var grains = bench.transform.Find("Swept grains").GetComponent<ParticleSystem>();
+        Assert.That(grains.particleCount, Is.Zero);
+        for (int step = 1; step <= 61; step++)
+        {
+            PlayInput.Move(Mouse.current, At(-.185f + step * .006f));
+            yield return null;
+            if (step == 48) MainMenuFlowTests.SaveFrame(view, hint, "sweep-contact");
+        }
+        Assert.That(grains.particleCount, Is.Positive);
+        var edge = interaction.Brush.transform.right;
+        for (int step = 1; step <= 12; step++)
+        {
+            PlayInput.Move(Mouse.current, At(.181f - step * .006f));
+            yield return null;
+            Assert.That(Vector3.Angle(edge, interaction.Brush.transform.right), Is.LessThan(16));
+        }
+        MainMenuFlowTests.SaveFrame(view, hint, "sweep-return");
+        yield return PlayInput.Gesture(false);
+        PlayInput.Move(Mouse.current, At(-.17f));
+        yield return new WaitForSeconds(.9f);
+        Assert.That(interaction.Brush.IsActive, Is.False);
+        Assert.That(grains.particleCount, Is.Positive, "The heavier grains outlast the airborne cloud.");
+        var particles = new ParticleSystem.Particle[grains.main.maxParticles];
+        int count = grains.GetParticles(particles);
+        Assert.That(particles.Take(count).Any(p => mira.DirtPatches[0].ContainsSurfacePoint(p.position)),
+            Is.True, "Lifting mid-panel must not drop the whole pile through the cover.");
+        MainMenuFlowTests.SaveFrame(view, hint, "sweep-lift");
+
+        // A second pass takes the pile over the edge and down to the mat.
+        yield return PlayInput.Gesture(true, At(.04f));
+        for (int step = 1; step <= 46; step++)
+        {
+            PlayInput.Move(Mouse.current, At(.04f + step * .005f));
+            yield return null;
+        }
+        yield return PlayInput.Gesture(false);
+        yield return new WaitForSeconds(.9f);
+        count = grains.GetParticles(particles);
+        float top = bench.transform.Find("ServiceMat").GetComponent<Collider>().bounds.max.y;
+        Assert.That(particles.Take(count).Any(p => Mathf.Abs(p.position.y - top) < .03f), Is.True);
+        MainMenuFlowTests.SaveFrame(view, hint, "sweep-settled");
+    }
+
+    [UnityTest]
     public IEnumerator CoverScrewsShareDustAndBrushGlidesOverTheDriverHitAreas()
     {
         var player = Object.FindAnyObjectByType<PlayerController>();

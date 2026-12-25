@@ -323,6 +323,14 @@ namespace BORis
             material.SetFloat(ProjectionId, (float)projection);
             material.SetFloat(NormalThresholdId, normalThreshold);
             material.SetFloat(MatteDustId, deposit == WarehouseDust.Surface.None ? 0 : 1);
+            if (patternMode == DirtPatternMode.Warehouse && deposit == WarehouseDust.Surface.Panel)
+            {
+                // The panel is the first square in the vertically stacked atlas.
+                var atlas = Resources.Load<Texture2D>("MiraDust");
+                material.SetTexture("_EnamelFilm", atlas);
+                material.SetTextureScale("_EnamelFilm", new Vector2(1, (float)WarehouseDust.Size / atlas.height));
+                material.SetFloat("_FilmStrength", .12f);
+            }
         }
 
         void BuildSurfaceOverlays()
@@ -412,7 +420,7 @@ namespace BORis
             return cleaned;
         }
 
-        internal int Sweep(Vector3 worldFrom, Vector3 worldTo, Vector3 previousAxis, Vector3 axis,
+        internal float Sweep(Vector3 worldFrom, Vector3 worldTo, Vector3 previousAxis, Vector3 axis,
             float turnDistance, float halfWidth, float halfDepth)
         {
             if (IsClean || worldFrom == worldTo || !ContainsSurfacePoint(worldFrom) || !ContainsSurfacePoint(worldTo)) return 0;
@@ -424,6 +432,7 @@ namespace BORis
             int steps = Mathf.Max(1, Mathf.CeilToInt(Vector3.Angle(previousAxis, axis) / 3f));
             float travel = Vector3.Distance(worldFrom, worldTo) / turnDistance;
             float turn = 1 - Mathf.Exp(-travel);
+            int before = remainingDirty;
             int cleaned = 0;
             Vector2 a = from;
             for (int i = 1; i <= steps; ++i)
@@ -435,9 +444,13 @@ namespace BORis
                 cleaned += RasterStroke(a, b, halfWidth, halfDepth, facing);
                 a = b;
             }
+            // Measure the displaced layer before the final cleanliness threshold
+            // clears the last traces. A partial tuft pass only lifts its share.
+            float removed = (before - remainingDirty) * (surfaceWorldSize.x * surfaceWorldSize.y / pixels.Length);
+            if (deposit != WarehouseDust.Surface.None) removed /= 255f;
             FinishStroke(cleaned);
             if (cleaned > 0) Brushed?.Invoke(worldFrom, worldTo);
-            return cleaned;
+            return removed;
         }
 
         internal void RestoreClean()
@@ -518,6 +531,14 @@ namespace BORis
             int maxX = Mathf.Min(runtimeResolution - 1, Mathf.CeilToInt((Mathf.Max(from.x, to.x) + margin.x / surfaceWorldSize.x) * runtimeResolution));
             int minY = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(from.y, to.y) - margin.y / surfaceWorldSize.y) * runtimeResolution));
             int maxY = Mathf.Min(runtimeResolution - 1, Mathf.CeilToInt((Mathf.Max(from.y, to.y) + margin.y / surfaceWorldSize.y) * runtimeResolution));
+            if (halfDepth > 0)
+            {
+                // Keep the full footprint as the broad phase, but move the
+                // active tufts to the leading end on a lengthwise stroke.
+                float working = BrushTool.WorkingHalfWidth(radius, halfDepth, sidewaysTravel / length);
+                start += side * (Mathf.Sign(sidewaysTravel) * (radius - working));
+                radius = working;
+            }
             int cleaned = 0;
             for (int y = minY; y <= maxY; y++)
                 for (int x = minX; x <= maxX; x++)

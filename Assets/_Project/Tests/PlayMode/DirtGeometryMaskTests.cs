@@ -75,6 +75,17 @@ public sealed class DirtGeometryMaskTests
             float fine = Crosswise(81, 30);
             Assert.That(fine, Is.Positive);
             Assert.That(batched / fine, Is.InRange(.96f, 1.04f));
+
+            // Set a horizontal grip, then move along the edge without lifting.
+            // Only the leading tufts reach beyond the original 44 mm strip.
+            Assert.That(brush.Begin(robot, camera, At(30)), Is.True);
+            brush.Drag(At(70));
+            var wideEdge = brush.transform.right;
+            brush.Drag(camera.WorldToScreenPoint(panel.transform.position
+                + new Vector3(.07f, .025f, -.005f)));
+            Assert.That(Vector3.Angle(wideEdge, brush.transform.right), Is.LessThan(16f));
+            Assert.That(Clear(70, 60), Is.True, "The leading tufts must pick up dust in a groove.");
+            Assert.That(Clear(92, 60) || Clear(48, 60), Is.False, "A sideways nudge cannot wipe a broad fan.");
         }
         finally
         {

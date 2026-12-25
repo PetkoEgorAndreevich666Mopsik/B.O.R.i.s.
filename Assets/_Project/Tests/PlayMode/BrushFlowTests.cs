@@ -284,6 +284,25 @@ public sealed class BrushFlowTests
     }
 
     [UnityTest]
+    public IEnumerator CleanPanelStillSoundsUnderMovingBristlesAndLiftStopsContact()
+    {
+        for (int y = 0; y < 10; y++)
+            patch.CleanStroke(new Vector2(.01f, .025f + y * .1f), new Vector2(.99f, .025f + y * .1f), .035f);
+        Assert.That(patch.IsClean, Is.True);
+        yield return Press(Key.Digit1);
+        var sources = brush.GetComponents<AudioSource>();
+        Assert.That(brush.Begin(robot, player.View, ScreenUV(patch, new Vector2(.2f, .5f))), Is.True);
+        Assert.That(sources.Any(source => source.isPlaying), Is.False);
+        brush.Drag(ScreenUV(patch, new Vector2(.4f, .5f)));
+        Assert.That(sources.Any(source => source.isPlaying), Is.True);
+        Assert.That(brush.IsDustEmitting, Is.False);
+        brush.Drag(new Vector2(-1000f, -1000f));
+        Assert.That(brush.HasContact, Is.False);
+        Assert.That(sources.Any(source => source.isPlaying), Is.False);
+        brush.End();
+    }
+
+    [UnityTest]
     public IEnumerator LeavingSurfaceBreaksStrokeAndOccluderPreventsCleaning()
     {
         yield return Press(Key.Digit1);

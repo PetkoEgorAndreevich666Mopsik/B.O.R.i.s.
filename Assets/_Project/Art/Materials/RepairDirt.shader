@@ -3,6 +3,8 @@ Shader "BORis/RepairDirt"
     Properties
     {
         _DirtMask ("Dirt Mask", 2D) = "white" {}
+        [HideInInspector] _EnamelFilm ("Enamel wear", 2D) = "black" {}
+        [HideInInspector] _FilmStrength ("Dry finish", Float) = 0
         [HideInInspector] _DirtBoundsMin ("Bounds Min", Vector) = (0,0,0,0)
         [HideInInspector] _DirtBoundsSize ("Bounds Size", Vector) = (1,1,1,0)
         [HideInInspector] _DirtProjection ("Projection", Float) = 0
@@ -45,6 +47,10 @@ Shader "BORis/RepairDirt"
             };
             TEXTURE2D(_DirtMask);
             SAMPLER(sampler_DirtMask);
+            TEXTURE2D(_EnamelFilm);
+            SAMPLER(sampler_EnamelFilm);
+            float4 _EnamelFilm_ST;
+            half _FilmStrength;
             float4 _DirtBoundsMin;
             float4 _DirtBoundsSize;
             float _DirtProjection;
@@ -85,7 +91,16 @@ Shader "BORis/RepairDirt"
                 {
                     // Diffuse powder obscures the underlying enamel's specular
                     // highlight only where grains remain in the brush mask.
-                    clip(dirt.a - .001h);
+                    // Keep the enamel finish independent of the powder mask
+                    // so wear cannot count towards progress or pulse as a hint.
+                    half film = 0;
+                    if (_FilmStrength > 0)
+                    {
+                        half wear = SAMPLE_TEXTURE2D(_EnamelFilm, sampler_EnamelFilm,
+                            TRANSFORM_TEX(uv, _EnamelFilm)).a;
+                        film = _FilmStrength * wear * saturate(facing);
+                    }
+                    clip(dirt.a + film - .001h);
                     InputData lighting = (InputData)0;
                     lighting.positionWS = input.positionWS;
                     lighting.normalWS = normalize(input.normalWS);
@@ -103,6 +118,9 @@ Shader "BORis/RepairDirt"
                     half pulse = _GuidePulse * (.62h + .32h * sin(_Time.y * 4));
                     dirt.rgb = lerp(dirt.rgb, half3(.15h, .96h, .69h), pulse);
                     dirt.a = lerp(dirt.a, saturate(dirt.a * 4), pulse);
+                    half undercoat = (1 - dirt.a) * film;
+                    dirt.a += undercoat;
+                    dirt.rgb = lerp(dirt.rgb, half3(.28h, .19h, .1h), undercoat / max(.001h, dirt.a));
                 }
                 return dirt;
             }
