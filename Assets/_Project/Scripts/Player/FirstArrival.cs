@@ -11,6 +11,7 @@ namespace BORis
         {
             public bool visited, caseOpen, tabletTaken, connected, messageSeen, messageRead;
             public bool packedByHand, photoTaken, leaseTaken, keyTaken, caseCarried, unlocked, casePlaced, buzzPending;
+            public bool photoHanging;
         }
 
         internal const string MiraLetter = "«Вы вернулись! Когда можно заехать?\nПод крышкой песок. Только бы не задеть\nнаклейку на плече…\n\nБорису привет!»";
@@ -97,9 +98,12 @@ namespace BORis
         {
             if (BlocksInput || target == null || session.IsBorisWalking || interaction.ReadingCard ||
                 interaction.ReadingJournal || interaction.IsAtEquipmentShop || interaction.IsAtOrderDesk) return "";
+            if (CarryingPhoto) return target == photoMount ? "Повесить фотографию"
+                : target == caseHandle ? "Вернуть снимок в чемодан" : "";
             if (target == screen && session.IsIntroductionPending) return "Терминал неисправен";
             if (target == mailbox && ShowMail) return "Архив · Письмо Миры";
-            if (target == photoHit) return "Рассмотреть снимок";
+            if (target == photoHit) return inRoom ? "Взять фотографию парома" : "Рассмотреть снимок";
+            if (target == photoMount && state.photoHanging) return "Снять фотографию";
             if (target == leaseHit) return "Прочитать договор";
             if (target == keyHit) return "Осмотреть ключ";
             if (target == placement && state.caseCarried) return "Поставить чемодан";
@@ -123,6 +127,16 @@ namespace BORis
                 return;
             }
             if (target == mailbox) { Show(Page.Letter); return; }
+            if (CarryingPhoto)
+            {
+                StartCoroutine(PlacePhoto(target == photoMount));
+                return;
+            }
+            if (target == photoMount || target == photoHit && inRoom)
+            {
+                StartCoroutine(LiftPhoto());
+                return;
+            }
             if (target == photoHit || target == leaseHit || target == keyHit)
             {
                 StartCoroutine(Inspect(target));
@@ -166,7 +180,7 @@ namespace BORis
             if (!BlocksInput && !session.IsBorisWalking)
             {
                 if (state.tabletTaken) Show(Page.Tablet);
-                else Say(inRoom ? "Планшет остался в чемодане у стеллажа." : "Планшет в чемодане.");
+                else Say(inRoom ? "Планшет остался в чемодане справа от входа." : "Планшет в чемодане.");
             }
             return true;
         }
@@ -176,7 +190,7 @@ namespace BORis
             if (!session.SaveArrival()) Notify(session.SaveStatus);
         }
 
-        internal void RemindStand() => Say("Руки заняты. Оставлю чемодан у стеллажа.");
+        internal void RemindStand() => Say("Руки заняты. Оставлю чемодан на тележке справа от входа.");
 
         void Say(string message)
         {
@@ -214,6 +228,7 @@ namespace BORis
             {
                 opening = Mathf.MoveTowards(opening, 1, Time.deltaTime / .48f);
                 PoseCase();
+                if (opening == 1 && state.casePlaced) RestorePhoto();
             }
             mailbox.gameObject.SetActive(ShowMail);
             if (mailbox.gameObject.activeSelf)

@@ -521,10 +521,14 @@ public sealed class MainMenuFlowTests
             Vector2 center = Point(0f, 0f);
             yield return PlayInput.Gesture(true, center);
             Assert.That(interaction.Brush.Target, Is.SameAs(patch), patch.name);
+            // Set the grip along the rows. A diagonal approach to the first corner
+            // turns the following passes into tip strokes on the tall frame.
+            PlayInput.Move(mouse, Point(-.12f, 0f));
+            yield return null;
             for (int row = 0; row <= 8 && !patch.IsClean; row++)
             for (int column = 0; column <= 8; column++)
             {
-                float x = (column - 4) * .11f * (row % 2 == 0 ? 1f : -1f);
+                float x = (column - 4) * .12f * (row % 2 == 0 ? 1f : -1f);
                 PlayInput.Move(mouse, Point(x, (row - 4) * .11f));
                 yield return null;
             }
@@ -639,7 +643,7 @@ public sealed class MainMenuFlowTests
         yield return PressMouse();
 
         Vector3 windowApproach = session.Window.SendButton.bounds.center + session.Window.transform.forward * 1.6f;
-        yield return WalkTo(player, windowApproach);
+        yield return WalkTo(player, new Vector3(-1.32f, 0, -4.93f));
         LookAt(player, GameObject.Find("Suitcase stand").GetComponent<Collider>().bounds.center);
         yield return PressMouse();
         yield return new WaitForSeconds(.66f);
@@ -661,6 +665,7 @@ public sealed class MainMenuFlowTests
             yield return null;
             Assert.That(session.TabletConnected && session.Arrival.Progress.messageRead, Is.True);
         }
+        yield return WalkTo(player, windowApproach);
         LookAt(player, session.Window.SendButton.bounds.center);
         yield return PressMouse();
         Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.Arriving));

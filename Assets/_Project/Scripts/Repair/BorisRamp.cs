@@ -40,7 +40,8 @@ namespace BORis
             ramp.Lower = bottom.position;
             // The finish mark is on the lip of the conveyor. Leave the centre
             // of the belt clear for the next order and stand on the room side.
-            ramp.Counter = finish.position + finish.forward * .57f - finish.right * 1.04f;
+            ramp.Counter = finish.position + finish.forward * .57f - finish.right * 1.04f
+                + C07Workshop.CounterOffset(finish);
             ramp.Build(blank.GetComponent<Renderer>().sharedMaterial, marker.GetComponent<Renderer>().sharedMaterial);
             blank.gameObject.SetActive(false);
             marker.gameObject.SetActive(false);

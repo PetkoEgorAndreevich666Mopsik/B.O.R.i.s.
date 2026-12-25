@@ -64,6 +64,7 @@ namespace BORis
             if (state.casePlaced) PutOnStand();
             else if (state.caseCarried) HoldByHandle();
             else if (!InPrelude) player.FaceObject(lid.position - trolley.forward * .2f);
+            if (state.casePlaced && state.caseOpen) RestorePhoto();
             foreach (var panel in new[] { leftDoor, rightDoor })
                 panel.gameObject.AddComponent<BoxCollider>().size = new(.934f, 2.39f, .092f);
             SetGates(Riding ? 0 : 1);
@@ -86,6 +87,7 @@ namespace BORis
         {
             if (Time.timeScale == 0) return;
             UpdateInterior();
+            if (CarryingPhoto && !handling) FollowPhoto();
             if (!state.caseCarried || handling) return;
             var camera = player.View;
             // Keep a little leather and the handle in the lower right, clear of the reticle.

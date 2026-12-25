@@ -26,7 +26,7 @@ namespace BORis
         ServiceWindowPhase shownPhase;
         bool callAvailable;
 
-        public bool IsOpen => visitor != null && panel != null && panel.activeSelf;
+        public bool IsOpen => visitor != null && (ConsoleRoot != null || panel != null && panel.activeSelf);
         public Transform InstallationPoint => stationPreview.transform;
 
         void Awake()
@@ -40,7 +40,7 @@ namespace BORis
                     if (spare != null) driveModel = spare.transform;
                     break;
                 }
-            BuildPanel();
+            if (gameObject.scene.name != "CoastalWorkshop") BuildPanel();
         }
 
         void Update()
@@ -49,6 +49,11 @@ namespace BORis
                 installedStation.SetActive(session.HasSolderingStation);
             if (stationPreview.activeSelf)
                 stationPreview.SetActive(false);
+            if (ConsoleRoot != null)
+            {
+                UpdateConsole();
+                return;
+            }
             // Only the belt can advance while the terminal owns player input.
             if (IsOpen && (shownPhase != session.Window.Phase || callAvailable != session.Window.CanCallVisitor))
                 Refresh();
@@ -59,6 +64,12 @@ namespace BORis
             if (IsOpen || !isActiveAndEnabled || interaction == null || session == null || !session.isActiveAndEnabled
                 || session.Window == null || !session.Window.TerminalReady) return false;
             visitor = interaction;
+            if (ConsoleRoot != null)
+            {
+                ApproachConsole();
+                return true;
+            }
+            if (tabs == null) BuildPanel();
             panel.SetActive(true);
             Canvas.willRenderCanvases += Fit;
             Fit();
@@ -88,6 +99,7 @@ namespace BORis
             // TrySend is also the physical dispatch command. A stale click may never dispatch a repair.
             if (!IsOpen || page != Page.Reception || !session.Window.CanCallVisitor) return;
             if (session.Window.TrySend(out feedback)) Close();
+            else if (ConsoleRoot != null) DrawConsole();
             else Refresh();
         }
 
@@ -110,7 +122,8 @@ namespace BORis
                 _ => session.TryBuySolderingStation(out feedback)
             };
             if (success) feedback = "";
-            Refresh();
+            if (ConsoleRoot != null) DrawConsole();
+            else Refresh();
         }
 
         void Refresh()
@@ -392,6 +405,11 @@ namespace BORis
             if (session.TweezersPaymentDue > 0)
                 description.text += $"\n\nПри выдаче Жужи удержим <b>{session.TweezersPaymentDue} ед.</b>";
 
+            Preview(TweezersModel());
+        }
+
+        Transform TweezersModel()
+        {
             if (!tweezersModel)
             {
                 // Tilt the jaws towards the projection camera so the two tips read separately.
@@ -401,7 +419,7 @@ namespace BORis
                 tool.localRotation = Quaternion.Euler(-55, -40, 0) * Quaternion.AngleAxis(-26, Vector3.up);
                 tweezersModel.gameObject.SetActive(false);
             }
-            Preview(tweezersModel);
+            return tweezersModel;
         }
 
         void Accounts()
@@ -434,6 +452,12 @@ namespace BORis
 
         public void Hide()
         {
+            if (ConsoleRoot != null && visitor != null)
+            {
+                RetreatFromConsole();
+                visitor = null;
+                return;
+            }
             Canvas.willRenderCanvases -= Fit;
             visitor = null;
             projection?.Hide();
@@ -441,6 +465,10 @@ namespace BORis
         }
 
         void OnDisable() => Close();
-        void OnDestroy() => projection?.Dispose();
+        void OnDestroy()
+        {
+            projection?.Dispose();
+            DisposeConsole();
+        }
     }
 }

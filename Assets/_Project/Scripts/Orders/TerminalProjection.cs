@@ -13,12 +13,14 @@ namespace BORis
         readonly Material material;
         readonly RenderTexture texture;
         readonly RawImage image;
+        readonly bool amber;
         Transform model, source;
         readonly Transform turntable;
 
-        public TerminalProjection(Transform parent, RawImage image)
+        public TerminalProjection(Transform parent, RawImage image, bool amber = false)
         {
             this.image = image;
+            this.amber = amber;
             stage = new GameObject("Terminal projection stage").transform;
             stage.SetParent(parent);
             stage.position = new Vector3(5000f, 1000f, 0f);
@@ -31,13 +33,13 @@ namespace BORis
             image.texture = texture;
             camera = new GameObject("Terminal projection camera").AddComponent<Camera>();
             camera.transform.SetParent(stage, false);
-            camera.transform.localPosition = new Vector3(1.5f, 1.05f, -2.4f);
+            camera.transform.localPosition = amber ? new Vector3(1.16f, .7f, -2.55f) : new Vector3(1.5f, 1.05f, -2.4f);
             camera.transform.LookAt(stage.position, Vector3.up);
             camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(.022f, .065f, .088f);
+            camera.backgroundColor = amber ? new Color(.18f, .078f, .022f, 0) : new Color(.022f, .065f, .088f);
             camera.cullingMask = 1 << PreviewLayer;
             camera.orthographic = true;
-            camera.orthographicSize = .68f;
+            camera.orthographicSize = amber ? .62f : .68f;
             camera.nearClipPlane = .1f;
             camera.farClipPlane = 8f;
             camera.targetTexture = texture;
@@ -45,13 +47,35 @@ namespace BORis
             material = new Material(Resources.Load<Shader>("TerminalProjection"));
         }
 
+        // Keep eyes and dark faceplates distinct when converting the visitor to a monochrome signal.
+        static void TintPreview(MeshRenderer original, MeshRenderer copy, int count)
+        {
+            var slots = original.sharedMaterials;
+            var pixels = new MaterialPropertyBlock();
+            for (int i = 0; i < count && i < slots.Length; i++)
+            {
+                var source = slots[i];
+                if (!source) continue;
+                float value = source.HasProperty("_BaseColor") ? source.GetColor("_BaseColor").linear.grayscale : .5f;
+                bool lit = source.HasProperty("_EmissionColor") && source.GetColor("_EmissionColor").maxColorComponent > .25f;
+                var tint = lit ? new Color(1.8f, 1.2f, .58f) : new Color(1, .43f, .065f) * (.034f + value);
+                pixels.SetVector("_Phosphor", tint);
+                copy.SetPropertyBlock(pixels, i);
+            }
+        }
+
         void Rotate(BaseEventData data)
         {
             if (Time.timeScale == 0 || data is not PointerEventData pointer || pointer.button != PointerEventData.InputButton.Left) return;
             RectTransform rect = image.rectTransform;
             float width = rect.rect.width * rect.lossyScale.x;
-            turntable.Rotate(Vector3.up, -270f * pointer.delta.x * GameplaySettings.TurnMultiplier / Mathf.Max(1f, width), Space.World);
+            Turn(pointer.delta.x / Mathf.Max(1f, width));
         }
+
+        public void Turn(float fraction) =>
+            turntable.Rotate(Vector3.up, -270f * fraction * GameplaySettings.TurnMultiplier, Space.World);
+
+        public void Freeze() => camera.enabled = false;
 
         public void Show(Transform target)
         {
@@ -95,6 +119,7 @@ namespace BORis
                 var materials = new Material[filter.sharedMesh.subMeshCount];
                 System.Array.Fill(materials, material);
                 surface.sharedMaterials = materials;
+                if (amber) TintPreview(renderer, surface, materials.Length);
                 surface.shadowCastingMode = ShadowCastingMode.Off;
                 surface.receiveShadows = false;
                 if (hasMesh) bounds.Encapsulate(surface.bounds);

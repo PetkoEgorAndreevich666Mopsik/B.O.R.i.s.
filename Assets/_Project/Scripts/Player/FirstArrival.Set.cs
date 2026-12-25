@@ -19,6 +19,17 @@ namespace BORis
         {
             Material charcoal = Paint(0x222b2b), leather = Paint(0x824829), trim = Paint(0x542c20);
             Material caseGreen = Paint(0x326059), brass = Paint(0xe3ad57), enamel = Paint(0xf3dcad);
+            var grain = Resources.Load<Texture2D>("C07Console/Enamel");
+            foreach (var cover in new[] { trim, caseGreen, leather })
+            {
+                cover.SetTexture("_BaseMap", grain);
+                cover.SetTextureScale("_BaseMap", new Vector2(2, 1));
+            }
+            brass.SetFloat("_Metallic", .46f);
+            brass.SetFloat("_Smoothness", .55f);
+            var bronze = Paint(0xb9854b);
+            bronze.SetFloat("_Metallic", .42f);
+            bronze.SetFloat("_Smoothness", .47f);
             Material amber = Paint(0xeca73c, .54f);
             signal = Paint(0xce812f, .38f);
             Material ivory = Paint(0xffe6b3, .15f);
@@ -42,8 +53,8 @@ namespace BORis
             }
             stand = Instantiate(trolley, transform);
             stand.name = "Suitcase stand";
-            stand.position = new(-4.06f, 0, -4.19f);
-            stand.rotation = Quaternion.Euler(0, -90, 0);
+            stand.position = new(-.35f, 0, -5.89f);
+            stand.rotation = Quaternion.Euler(0, 180, 0);
             placement = stand.gameObject.AddComponent<BoxCollider>();
             placement.center = new(0, .7f, 0);
             placement.size = new(.82f, .25f, .52f);
@@ -69,9 +80,18 @@ namespace BORis
                 Box(lid, new(x * .287f, .027f, -.208f), new(.048f, .061f, .428f), trim);
                 Box(body, new(x * .287f, .066f, 0), new(.048f, .136f, .425f), trim);
                 Box(body, new(x * .287f, .109f, -.219f), new(.044f, .05f, .015f), brass);
-                Box(body, new(x * .081f, .082f, -.23f), new(.027f, .032f, .047f), brass);
+                Box(body, new(x * .287f, .109f, -.228f), new(.031f, .035f, .005f), bronze);
+                Disc(body, new(x * .287f, .112f, -.232f), .017f, .005f, brass, true);
+                Box(body, new(x * .287f, .11f, -.235f), new(.004f, .009f, .001f), trim);
+                Disc(body, new(x * .287f, .035f, -.214f), .012f, .005f, bronze, true);
+                Disc(body, new(x * .081f, .082f, -.226f), .031f, .045f, bronze, true);
+                Shape(body, new(x * .081f, .082f, -.254f), new(.034f, .034f, .034f), brass, "Sphere");
+                Shape(lid, new(x * .211f, -.003f, -.015f), new(.019f, .096f, .019f), bronze, "Cylinder")
+                    .localRotation = Quaternion.Euler(0, 0, 90);
             }
-            Box(body, new(0, .082f, -.254f), new(.181f, .031f, .031f), trim);
+            Shape(body, new(0, .082f, -.254f), new(.033f, .146f, .033f), trim, "Cylinder")
+                .localRotation = Quaternion.Euler(0, 0, 90);
+            CaseFittings(body, trim, bronze, brass);
             var papers = Group("Lease", lid, new(.104f, .058f, -.2f));
             papers.localRotation = Quaternion.Euler(0, -4, 0);
             Box(papers, Vector3.zero, new(.213f, .005f, .298f), enamel);
@@ -118,6 +138,7 @@ namespace BORis
             Sign(photo, "СТАРЫЙ ПРИЧАЛ", new(0, .003f, -.065f), .121f, Ink, true);
             key.SetParent(lid, true);
             photoHit = Pickup(photo, .213f, .182f);
+            BuildPhotoMount();
             leaseHit = Pickup(papers, .216f, .30f);
             keyHit = Pickup(key, .232f, .078f);
             keyHit.center = new(.052f, .005f, 0);
@@ -135,15 +156,12 @@ namespace BORis
                     tab < 0 ? enamel : tab == 0 ? amber : caseGreen);
             Sign(tablet, "C-07", new(0, .02f, .005f), .101f, Ink, true);
             tablet.gameObject.SetActive(!state.tabletTaken);
-            for (int i = 0; i < 3; i++)
-            {
-                float x = .146f + .057f * i;
-                Box(body, new(x, .153f, 0), new(.012f, .012f, .275f), enamel);
-                Box(body, new(x, .16f, -.067f), new(.036f, .032f, .148f), i == 1 ? brass : leather);
-            }
+            PackDrivers(body, leather, caseGreen, brass, trim);
 
-            var lamp = Group("Incoming mail", session.Window.transform, new(1.4f, 1.453f, .389f));
-            Box(lamp, Vector3.zero, new(.73f, .139f, .011f), caseGreen);
+            // Keep the archive shortcut on the lower cabinet, clear of the independent call button.
+            var lamp = Group("Incoming mail", transform, Vector3.zero);
+            lamp.SetPositionAndRotation(new(-4.878f, .59f, -3.39f), Quaternion.Euler(0, 90, 0));
+            Box(lamp, new(0, 0, -.009f), new(.73f, .139f, .032f), charcoal);
             Box(lamp, new(.313f, 0, .009f), new(.041f, .089f, .009f), signal);
             var label = Sign(lamp, "ПОЧТА    /    01", new(-.023f, 0, .014f), .545f, Gold);
             label.localRotation = Quaternion.Euler(0, 180, 0);
@@ -151,6 +169,58 @@ namespace BORis
             mailbox = lamp.gameObject.AddComponent<BoxCollider>();
             mailbox.size = new(.73f, .16f, .032f);
             mailbox.gameObject.SetActive(false);
+        }
+
+        void CaseFittings(Transform body, Material trim, Material bronze, Material brass)
+        {
+            var piping = Paint(0x987044);
+            foreach (int side in new[] { -1, 1 })
+            {
+                // Piping follows the inner lid. The corner guards turn over the outer edge.
+                Box(lid, new(side * .316f, -.0045f, -.208f), new(.002f, .002f, .36f), piping);
+                Box(lid, new(0, -.0045f, -.208f + side * .18f), new(.632f, .002f, .002f), piping);
+                foreach (int end in new[] { -1, 1 })
+                {
+                    float z = -.208f + end * .19f;
+                    Box(lid, new(side * .326f, -.005f, z), new(.054f, .005f, .039f), bronze);
+                    Box(lid, new(side * .351f, .023f, z), new(.005f, .056f, .039f), bronze);
+                    Disc(lid, new(side * .301f, -.005f, z), .039f, .005f, bronze);
+                    Disc(lid, new(side * .302f, -.009f, z), .011f, .004f, brass);
+                    Box(body, new(side * .333f, .019f, end * .209f), new(.042f, .038f, .006f), bronze);
+                    Box(body, new(side * .351f, .019f, end * .19f), new(.006f, .038f, .042f), bronze);
+                    Disc(body, new(side * .333f, .021f, end * .213f), .011f, .004f, brass, true);
+                }
+            }
+            // A shallow document sleeve on the unoccupied side of the lining.
+            Box(lid, new(-.162f, -.006f, -.122f), new(.26f, .003f, .131f), trim);
+            Box(lid, new(-.162f, -.009f, -.184f), new(.26f, .005f, .01f), piping);
+            foreach (float x in new[] { -.282f, -.042f })
+                Disc(lid, new(x, -.012f, -.184f), .009f, .002f, bronze);
+        }
+
+        void PackDrivers(Transform body, Material leather, Material green, Material brass, Material trim)
+        {
+            var steel = Paint(0xb6b4a8);
+            steel.SetFloat("_Metallic", .64f);
+            steel.SetFloat("_Smoothness", .62f);
+            for (int i = 0; i < 3; i++)
+            {
+                float x = .149f + .058f * i;
+                float width = .031f + i * .002f;
+                var handle = i == 1 ? green : leather;
+                var tool = Group("Driver", body, new(x, .16f, 0));
+                Disc(tool, new(0, 0, .079f), .007f + i * .001f, .145f, steel, true);
+                Box(tool, new(0, 0, .156f), new(.009f + i * .002f, .003f, .018f), steel);
+                Disc(tool, new(0, 0, -.061f), width, .112f, handle, true);
+                Shape(tool, new(0, 0, -.112f), new(width, width, .056f), handle, "Sphere");
+                Disc(tool, new(0, 0, -.005f), width * .84f, .017f, trim, true);
+                Disc(tool, new(0, 0, .008f), .022f, .019f, brass, true);
+                foreach (float z in new[] { -.102f, -.095f, -.026f })
+                    Disc(tool, new(0, 0, z), width + .0015f, .003f, trim, true);
+            }
+            Box(body, new(.207f, .166f, .071f), new(.183f, .006f, .026f), trim);
+            for (int i = 0; i < 4; i++)
+                Disc(body, new(.12f + i * .058f, .17f, .071f), .009f, .004f, brass);
         }
 
         void PoseCase() => lid.localRotation = Quaternion.Euler(Mathf.SmoothStep(0, 97, opening), 0, 0);

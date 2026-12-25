@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Reflection;
 using BORis;
 using NUnit.Framework;
 using UnityEngine;
@@ -8,6 +7,62 @@ using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+using static CoastalConsoleInput;
+
+internal static class CoastalConsoleInput
+{
+    public static IEnumerator ApproachConsole(PlayerController player)
+    {
+        var shop = Object.FindAnyObjectByType<EquipmentShop>();
+        Assert.That(shop.ConsoleRoot, Is.Not.Null);
+        var controller = player.GetComponent<CharacterController>();
+        Vector3 from = shop.ConsoleRoot.TransformPoint(0, 0, -1.55f);
+        controller.enabled = false;
+        player.transform.position = new Vector3(from.x, .035f, from.z);
+        controller.enabled = true;
+        Physics.SyncTransforms();
+        MainMenuFlowTests.LookAt(player, shop.GetComponent<Collider>().bounds.center);
+        yield return null;
+        yield return null;
+        yield return PlayInput.Click();
+        yield return new WaitUntil(() => shop.ConsoleFocused, System.TimeSpan.FromSeconds(3),
+            () => Assert.Fail("The terminal never came into focus"));
+    }
+
+    public static IEnumerator PressConsole(params string[] keys)
+    {
+        var controls = Object.FindAnyObjectByType<EquipmentShop>().ConsoleRoot.GetComponentsInChildren<Transform>();
+        foreach (var name in keys)
+        {
+            var control = System.Array.Find(controls, t => t.name == name);
+            Assert.That(control, Is.Not.Null, name);
+            var point = Camera.main.WorldToScreenPoint(control.position);
+            Assert.That(point.z, Is.Positive, name);
+            Assert.That(Camera.main.pixelRect.Contains(point), Is.True, name);
+            yield return PlayInput.Click(point);
+        }
+    }
+
+    public static IEnumerator LeaveConsole()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        PlayInput.Set(Keyboard.current.escapeKey, true);
+        yield return null;
+        yield return null;
+        PlayInput.Set(Keyboard.current.escapeKey, false);
+        yield return null;
+        yield return new WaitUntil(() => !player.IsReturning, System.TimeSpan.FromSeconds(3),
+            () => Assert.Fail("The camera did not leave the terminal"));
+        Assert.That(player.GetComponent<InteractionController>().IsAtEquipmentShop, Is.False);
+    }
+
+    public static string ReadConsole(string name)
+    {
+        var label = GameObject.Find(name).GetComponent<Text>();
+        Assert.That(label.isActiveAndEnabled, Is.True, name);
+        return label.text;
+    }
+}
 
 public sealed class TerminalWorkflowTests
 {
@@ -41,27 +96,21 @@ public sealed class TerminalWorkflowTests
         session = Object.FindAnyObjectByType<WorkshopSession>();
         var player = Object.FindAnyObjectByType<PlayerController>();
         interaction = player.GetComponent<InteractionController>();
-        var controller = player.GetComponent<CharacterController>();
-        controller.enabled = false;
-        player.transform.position = new Vector3(-2.85f, .03f, -3.51f);
-        controller.enabled = true;
-        var terminal = GameObject.Find("TerminalHousing").GetComponent<Collider>();
-        Vector3 look = terminal.bounds.center - player.View.transform.position;
-        player.transform.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(look, Vector3.up));
-        typeof(PlayerController).GetField("pitch", BindingFlags.Instance | BindingFlags.NonPublic)
-            .SetValue(player, -Mathf.Asin(look.normalized.y) * Mathf.Rad2Deg);
-        Physics.SyncTransforms();
-        yield return null;
-        yield return null;
-        yield return PlayInput.Click();
-        yield return new WaitForSeconds(.1f);
+        yield return ApproachConsole(player);
         Assert.That(interaction.IsAtEquipmentShop, Is.True);
+        if (saved == null) yield return PressConsole("Key0");
+        Assert.That(ReadConsole("CRT heading"), Does.Contain("ПРИЁМНАЯ"));
+        Assert.That(ReadConsole("Row 0"), Does.Contain(">"));
+        yield return PressConsole("Enter");
         Assert.That(GameObject.Find("Terminal model projection").GetComponent<RawImage>().enabled, Is.True);
         Assert.That(GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>(), Is.Not.Empty);
     }
 
     static Button ButtonNamed(string name) => GameObject.Find(name).GetComponent<Button>();
-    static string Read(string name) => GameObject.Find(name).GetComponent<Text>().text;
+    static string Heading => ReadConsole("CRT heading");
+    static string Detail => ReadConsole("CRT detail");
+    static string Status => ReadConsole("CRT status");
+    static string ActionLabel => ReadConsole("CRT action");
 
     IEnumerator Pointer(Vector2 point, bool held)
     {
@@ -73,12 +122,29 @@ public sealed class TerminalWorkflowTests
         yield return null;
     }
 
-    IEnumerator Click(string name)
+    static IEnumerator CheckConsoleFrame(Camera view)
     {
-        var button = ButtonNamed(name);
-        Assert.That(button.interactable, Is.True, name);
-        var point = RectTransformUtility.WorldToScreenPoint(null, button.transform.position);
-        yield return PlayInput.Click(point);
+        var screen = GameObject.Find("C-07 CRT").GetComponent<RectTransform>();
+        var corners = new Vector3[4];
+        var aspect = view.aspect;
+        try
+        {
+            foreach (float ratio in new[] { 4f / 3, 16f / 9, 21f / 9 })
+            {
+                view.aspect = ratio;
+                yield return null;
+                yield return null;
+                screen.GetWorldCorners(corners);
+                foreach (var corner in corners)
+                {
+                    var point = view.WorldToViewportPoint(corner);
+                    Assert.That(point.z, Is.Positive);
+                    Assert.That(point.x, Is.InRange(0f, 1f), $"CRT width at {ratio}");
+                    Assert.That(point.y, Is.InRange(0f, 1f), $"CRT height at {ratio}");
+                }
+            }
+        }
+        finally { view.aspect = aspect; }
     }
 
     [UnityTest]
@@ -89,16 +155,15 @@ public sealed class TerminalWorkflowTests
         yield return OpenTerminal(new WorkshopProgress
             { version = 2, nextOrder = "A-001", visitorCalled = true, hasSolderingStation = true });
         var player = Object.FindAnyObjectByType<PlayerController>();
-        var description = GameObject.Find("EquipmentDescription").GetComponent<Text>();
-        yield return WorkshopTabletTests.CheckPanel(player.View, (RectTransform)description.transform.parent, "terminal");
+        yield return CheckConsoleFrame(player.View);
         yield return null;
         var projection = GameObject.Find("Terminal model projection").GetComponent<RawImage>().rectTransform;
         Assert.That(projection.rect.height, Is.EqualTo(projection.rect.width));
+        var description = GameObject.Find("CRT detail").GetComponent<Text>();
         Assert.That(description.resizeTextMaxSize, Is.GreaterThan(description.fontSize));
-        yield return Click("MailTab");
-        Assert.That(Read("Terminal title"), Is.EqualTo("Мира"));
-        yield return Click("CloseEquipmentButton");
-        Assert.That(interaction.IsAtEquipmentShop, Is.False);
+        yield return PressConsole("Key4", "Enter");
+        Assert.That(Heading, Does.Contain("Мира"));
+        yield return LeaveConsole();
 
         var window = session.Window;
         var from = window.SendButton.bounds.center + window.transform.forward * 1.65f;
@@ -125,25 +190,29 @@ public sealed class TerminalWorkflowTests
     public IEnumerator LetterOpensSameRequestAndCallingDoesNotAcceptIt()
     {
         yield return OpenTerminal(new WorkshopProgress { version = 2, nextOrder = "A-001", hasSolderingStation = true });
-        Assert.That(Read("Terminal title"), Does.Contain("Мира").And.Contain("100"));
-        Assert.That(Read("EquipmentDescription"), Does.Contain("наклейку"));
+        Assert.That(Heading, Does.Contain("Мира"));
+        Assert.That(Status, Does.Contain("100"));
+        Assert.That(Detail, Does.Contain("наклейку"));
         var hull = session.OfferedOrder.PrefabFor(true).InspectionPivot.Find("Mira/Hull").GetComponent<MeshFilter>().sharedMesh;
         bool ShowsMira() => System.Array.Exists(GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>(),
             part => part.sharedMesh == hull);
         Assert.That(ShowsMira(), Is.True);
         MainMenuFlowTests.SaveFrame(Object.FindAnyObjectByType<PlayerController>().View,
-            GameObject.Find("Terminal title").GetComponent<Text>(), "reception-mira", true);
-        yield return Click("MailTab");
+            GameObject.Find("CRT heading").GetComponent<Text>(), "reception-mira");
+        yield return PressConsole("Key4", "Enter");
         Assert.That(ShowsMira(), Is.True);
-        Assert.That(Read("EquipmentDescription"), Does.Contain("Борису привет"));
+        Assert.That(Detail, Does.Contain("Борису привет"));
         Assert.That(session.Arrival.Progress.messageRead, Is.True);
         var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
         Assert.That(store.TryLoad(out var progress, out string reason), Is.True, reason);
         Assert.That(progress.arrival.messageRead, Is.True);
-        yield return Click("OpenRequestButton");
+        Assert.That(ActionLabel, Does.Contain("К заявке"));
+        yield return PressConsole("Enter");
+        Assert.That(Heading, Does.Contain("ПРИЁМНАЯ").And.Contain("Мира"));
         Assert.That(session.Window.CanCallVisitor, Is.True);
         Assert.That(session.VisitorRobot, Is.Null);
-        yield return Click("CallVisitorButton");
+        Assert.That(ActionLabel, Does.Contain("Вызвать клиента"));
+        yield return PressConsole("Enter");
         Assert.That(interaction.IsAtEquipmentShop, Is.False);
         Assert.That(session.ActiveOrder, Is.Null);
         Assert.That(session.Window.CanCallVisitor, Is.False);
@@ -161,33 +230,36 @@ public sealed class TerminalWorkflowTests
             version = 2, nextOrder = "B-001", activeOrder = "B-001", activeReward = 120,
             activeInstance = System.Guid.NewGuid().ToString("N"), hasSolderingStation = true
         });
-        Assert.That(ButtonNamed("CallVisitorButton").interactable, Is.False);
-        yield return Click("InventoryTab");
-        Assert.That(Read("EquipmentDescription"), Does.Contain("0 шт."));
-        yield return Click("ViewDriveButton");
-        Assert.That(Read("Terminal title"), Does.Contain("ПР-2"));
-        Assert.That(ButtonNamed("DriveProduct").image.color, Is.EqualTo(ButtonNamed("EquipmentTab").image.color));
-        Assert.That(Read("EquipmentDescription"), Does.Contain("75"));
-        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
+        Assert.That(ActionLabel, Does.Not.Contain("Вызвать клиента"));
+        yield return PressConsole("Key2");
+        Assert.That(ReadConsole("State 0"), Does.Contain("0 шт."));
+        yield return PressConsole("Enter", "Enter");
+        Assert.That(Heading, Does.Contain("ПР-2"));
+        Assert.That(Heading, Does.Contain("МАГАЗИН"));
+        Assert.That(Detail, Does.Contain("75"));
+        Assert.That(ActionLabel, Does.Contain("К списку"));
         var turntable = GameObject.Find("Projection turntable").transform;
         var before = turntable.localRotation;
         var preview = GameObject.Find("Terminal model projection");
         Assert.That(GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>(), Is.Not.Empty);
-        Vector2 centre = RectTransformUtility.WorldToScreenPoint(null, preview.transform.position);
+        Vector2 centre = Camera.main.WorldToScreenPoint(preview.transform.position);
         yield return Pointer(centre, true);
         yield return Pointer(centre + Vector2.right * 35f, true);
         yield return Pointer(centre + Vector2.right * 45f, false);
         Assert.That(Quaternion.Angle(turntable.localRotation, before), Is.GreaterThan(1f));
-        yield return Click("DeferredDriveButton");
+        yield return PressConsole("Dial");
+        Assert.That(ActionLabel, Does.Contain("Из оплаты").And.Contain("45"));
+        yield return PressConsole("Enter");
         Assert.That(session.PaymentDue, Is.EqualTo(45));
         Assert.That(session.Balance, Is.Zero);
-        Assert.That(ButtonNamed("DeferredDriveButton").interactable, Is.False);
-        Assert.That(Read("EquipmentStatus"), Is.EqualTo(session.Window.ParcelStatus));
-        yield return Click("AccountsTab");
-        Assert.That(Read("EquipmentDescription"), Does.Contain("45").And.Contain("75"));
-        yield return Click("OrdersTab");
-        Assert.That(ButtonNamed("CallVisitorButton").interactable, Is.False);
-        yield return Click("CloseEquipmentButton");
+        Assert.That(ActionLabel, Does.Contain("К списку"));
+        Assert.That(Status, Is.EqualTo(session.Window.ParcelStatus));
+        yield return PressConsole("Key3", "Dial", "Dial", "Dial", "Enter");
+        Assert.That(Heading, Does.Contain("К получению"));
+        Assert.That(Detail, Does.Contain("45").And.Contain("75"));
+        yield return PressConsole("Key0", "Enter");
+        Assert.That(ActionLabel, Does.Not.Contain("Вызвать клиента"));
+        yield return LeaveConsole();
         Assert.That(interaction.IsAtEquipmentShop, Is.False);
         Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("B-001"));
     }
@@ -201,41 +273,41 @@ public sealed class TerminalWorkflowTests
             version = 2, day = 1, nextOrder = "C", balance = 210, partsCost = 10,
             completedOrders = 2, completedOrderIds = new[] { "A-001", "B-001" }, hasSolderingStation = true
         });
-        Assert.That(Read("Terminal title"), Does.Contain("Жужа"));
-        Assert.That(Read("EquipmentDescription"), Does.Contain("Пинцет в магазине"));
-        yield return Click("InventoryTab");
-        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
-        Assert.That(Read("EquipmentDescription"), Does.Contain("0 шт."));
-        yield return Click("ViewDriveButton");
-        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
-        yield return Click("DriveProduct");
-        Assert.That(Read("Terminal title"), Does.Contain("ПР-2"));
-        yield return Click("TweezersProduct");
-        Assert.That(ButtonNamed("TweezersProduct").image.color, Is.EqualTo(ButtonNamed("EquipmentTab").image.color));
-        Assert.That(Read("EquipmentDescription"), Does.Contain((210 - WorkshopSession.TweezersPrice).ToString()));
+        Assert.That(Heading, Does.Contain("Жужа"));
+        Assert.That(Detail, Does.Contain("Пинцет в магазине"));
+        yield return PressConsole("Key2");
+        Assert.That(ReadConsole("Row 0"), Does.Contain("Пинцет"));
+        Assert.That(ReadConsole("State 0"), Does.Contain("0 шт."));
+        yield return PressConsole("Enter", "Enter");
+        Assert.That(Heading, Does.Contain("МАГАЗИН").And.Contain("Пинцет"));
+        yield return PressConsole("Back", "Dial", "Enter");
+        Assert.That(Heading, Does.Contain("ПР-2"));
+        yield return PressConsole("Back", "Dial", "Dial", "Enter");
+        Assert.That(Heading, Does.Contain("МАГАЗИН").And.Contain("Пинцет"));
+        Assert.That(Detail, Does.Contain((210 - WorkshopSession.TweezersPrice).ToString()));
         Assert.That(GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>().Length, Is.GreaterThanOrEqualTo(2));
         MainMenuFlowTests.SaveFrame(Object.FindAnyObjectByType<PlayerController>().View,
-            GameObject.Find("Terminal title").GetComponent<Text>(), "zhuzha-tweezers-product", true);
+            GameObject.Find("CRT heading").GetComponent<Text>(), "zhuzha-tweezers-product");
         yield return null;
-        yield return Click("BuyStationButton");
-        Assert.That(session.TweezersOrdered, Is.True, Read("EquipmentStatus"));
+        yield return PressConsole("Enter");
+        Assert.That(session.TweezersOrdered, Is.True, Status);
         Assert.That(session.TweezersOnBench, Is.False);
         Assert.That(session.Balance, Is.EqualTo(210 - WorkshopSession.TweezersPrice));
         Assert.That(session.EquipmentCost, Is.EqualTo(WorkshopSession.TweezersPrice));
         Assert.That(session.PartsCost, Is.EqualTo(10));
         Assert.That(session.PaymentDue, Is.Zero);
-        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
-        Assert.That(Read("EquipmentStatus"), Is.EqualTo(session.Window.ParcelStatus));
-        yield return Click("OrdersTab");
-        Assert.That(ButtonNamed("CallVisitorButton").interactable, Is.False);
-        Assert.That(Read("Terminal title"), Does.Contain("Жужа"));
-        yield return Click("EquipmentTab");
-        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
+        Assert.That(ActionLabel, Does.Contain("К списку"));
+        Assert.That(Status, Is.EqualTo(session.Window.ParcelStatus));
+        yield return PressConsole("Key0", "Enter");
+        Assert.That(ActionLabel, Does.Not.Contain("Вызвать клиента"));
+        Assert.That(Heading, Does.Contain("Жужа"));
+        yield return PressConsole("Key1", "Enter");
+        Assert.That(ActionLabel, Does.Contain("К списку"));
         var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
         Assert.That(store.TryLoad(out var saved, out var reason), Is.True, reason);
         Assert.That(saved.tweezersOrdered && !saved.hasTweezers, Is.True);
         Assert.That(saved.balance, Is.EqualTo(session.Balance));
-        yield return Click("CloseEquipmentButton");
+        yield return LeaveConsole();
         yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
             () => Assert.Fail("Нет доставки пинцета"));
         var box = GameObject.Find("TweezersParcel").GetComponent<Collider>();
@@ -269,32 +341,33 @@ public sealed class TerminalWorkflowTests
             completedOrders = 2, completedOrderIds = new[] { "A-001", "B-001" }
         };
         yield return OpenTerminal(saved);
-        yield return Click("EquipmentTab");
-        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
-        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
-        Assert.That(Read("EquipmentStatus"), Does.Contain("Примите заказ"));
-        yield return Click("CloseEquipmentButton");
+        yield return PressConsole("Key1", "Enter");
+        Assert.That(Heading, Does.Contain("Пинцет"));
+        Assert.That(ActionLabel, Does.Contain("К списку"));
+        Assert.That(Status, Does.Contain("Примите заказ"));
+        yield return LeaveConsole();
 
         saved.activeOrder = saved.nextOrder;
         saved.activeInstance = System.Guid.NewGuid().ToString("N");
         saved.activeReward = 140;
         yield return OpenTerminal(saved);
-        yield return Click("EquipmentTab");
-        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
-        Assert.That(ButtonNamed("BuyStationButton").GetComponentInChildren<Text>().text, Does.Contain("Из оплаты"));
-        Assert.That(GameObject.Find("DeferredDriveButton"), Is.Null);
-        yield return Click("BuyStationButton");
-        Assert.That(session.TweezersOrdered, Is.True, Read("EquipmentStatus"));
+        yield return PressConsole("Key1", "Enter");
+        Assert.That(Heading, Does.Contain("Пинцет"));
+        Assert.That(ActionLabel, Does.Contain("Из оплаты"));
+        Assert.That(Detail, Does.Not.Contain("Из оплаты заказа"));
+        yield return PressConsole("Enter");
+        Assert.That(session.TweezersOrdered, Is.True, Status);
         Assert.That(session.Balance, Is.Zero);
         Assert.That(session.EquipmentCost, Is.Zero);
         Assert.That(session.TweezersPaymentDue, Is.EqualTo(WorkshopSession.TweezersPrice));
         Assert.That(session.NetReward, Is.EqualTo(140 - WorkshopSession.TweezersPrice));
-        yield return Click("AccountsTab");
-        Assert.That(Read("EquipmentDescription"), Does.Contain(session.NetReward.ToString()));
-        yield return Click("InventoryTab");
-        Assert.That(Read("Terminal title"), Is.EqualTo("Пинцет"));
-        yield return Click("ViewDriveButton");
-        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
+        yield return PressConsole("Key3", "Dial", "Dial", "Dial", "Enter");
+        Assert.That(Heading, Does.Contain("К получению"));
+        Assert.That(Detail, Does.Contain(session.NetReward.ToString()));
+        yield return PressConsole("Key2");
+        Assert.That(ReadConsole("Row 0"), Does.Contain("Пинцет"));
+        yield return PressConsole("Enter", "Enter");
+        Assert.That(ActionLabel, Does.Contain("К списку"));
         Assert.That(session.PaymentDue, Is.EqualTo(WorkshopSession.TweezersPrice));
     }
 
@@ -306,10 +379,10 @@ public sealed class TerminalWorkflowTests
             version = 2, nextOrder = "B-001", completedOrders = 1, completedOrderIds = new[] { "A-001" },
             hasSolderingStation = true, balance = 100
         });
-        yield return Click("MailTab");
-        Assert.That(Read("Account summary"), Does.Contain("Спасибо").And.Not.Contain("Кораблик"));
+        yield return PressConsole("Key4", "Dial", "Enter");
+        Assert.That(Detail, Does.Contain("Спасибо").And.Not.Contain("Кораблик"));
         Assert.That(session.MiraServiced, Is.False);
-        Assert.That(GameObject.Find("OpenRequestButton"), Is.Null);
+        Assert.That(ActionLabel, Does.Not.Contain("К заявке"));
     }
 
     [UnityTest]
@@ -321,17 +394,17 @@ public sealed class TerminalWorkflowTests
             completedOrderIds = new[] { "A-001" }, hasSolderingStation = true, balance = 100
         });
         Assert.That(session.Window.CardAvailable, Is.True);
-        yield return Click("EquipmentTab");
-        yield return Click("BuyStationButton");
+        yield return PressConsole("Key1", "Enter");
+        yield return PressConsole("Enter");
         Assert.That(session.SpareDriveOrdered, Is.True);
-        string instruction = Read("EquipmentStatus");
+        string instruction = Status;
         Assert.That(instruction, Does.Contain("карточку").And.Contain("в работу").And.Not.Contain("верстак"));
 
         yield return OpenTerminal();
-        Assert.That(Read("EquipmentStatus"), Is.EqualTo(instruction));
+        Assert.That(Status, Is.EqualTo(instruction));
         Assert.That(session.Window.CardAvailable, Is.True);
         Assert.That(session.Window.HasParcel, Is.False);
-        yield return Click("CloseEquipmentButton");
+        yield return LeaveConsole();
         Assert.That(session.Window.Talk(out string reason), Is.True, reason);
         Assert.That(session.Window.ParcelStatus, Is.EqualTo(instruction));
         Assert.That(session.Transport.TryPickUp(out _), Is.False);
@@ -359,29 +432,29 @@ public sealed class TerminalWorkflowTests
             version = 2, nextOrder = "B-001", completedOrders = 1, completedOrderIds = new[] { "A-001" },
             hasSolderingStation = true, balance = 100, miraServiced = true, miraStickerKept = true
         });
-        yield return Click("MailTab");
-        Assert.That(Read("Account summary"), Does.Contain("Кораблик"));
-        Assert.That(GameObject.Find("OpenRequestButton"), Is.Null, "A thank-you must not call the next visitor.");
-        yield return Click("InventoryTab");
-        yield return Click("ViewDriveButton");
-        Assert.That(GameObject.Find("DeferredDriveButton"), Is.Null);
-        yield return Click("BuyStationButton");
+        yield return PressConsole("Key4", "Dial", "Enter");
+        Assert.That(Detail, Does.Contain("Кораблик"));
+        Assert.That(ActionLabel, Does.Not.Contain("К заявке"), "A thank-you must not call the next visitor.");
+        yield return PressConsole("Key2");
+        yield return PressConsole("Enter", "Enter");
+        Assert.That(Detail, Does.Not.Contain("Из оплаты заказа"));
+        yield return PressConsole("Enter");
         Assert.That(session.SpareDriveOrdered, Is.True);
         Assert.That(session.Balance, Is.EqualTo(65));
         Assert.That(session.TryPrepareVisitor(out _), Is.False);
         Assert.That(session.Window.TrySend(out _), Is.False);
-        yield return Click("CloseEquipmentButton");
+        yield return LeaveConsole();
         yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
             () => Assert.Fail("The prepaid parcel did not arrive"));
 
         yield return OpenTerminal();
         Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.ParcelReady));
-        Assert.That(ButtonNamed("CallVisitorButton").interactable, Is.False);
+        Assert.That(ActionLabel, Does.Not.Contain("Вызвать клиента"));
         Assert.That(session.TryPrepareVisitor(out _), Is.False);
         Assert.That(session.Window.TrySend(out _), Is.False);
         Assert.That(session.VisitorRobot, Is.Null);
         Assert.That(session.Balance, Is.EqualTo(65));
-        yield return Click("CloseEquipmentButton");
+        yield return LeaveConsole();
         var box = GameObject.Find("SpareDriveParcel").GetComponent<Collider>();
         Assert.That(session.Window.TryOpenDriveParcel(box, out string reason), Is.True, reason);
         Assert.That(session.Window.TryOpenDriveParcel(box, out _), Is.False);
@@ -391,12 +464,14 @@ public sealed class TerminalWorkflowTests
         Assert.That(session.PaymentDue, Is.Zero);
         Assert.That(session.ParcelPending || session.ParcelAtWindow || session.SpareDriveOnBench, Is.False);
         Assert.That(GameObject.Find("SpareDriveParcel"), Is.Null);
-        yield return Click("InventoryTab");
-        Assert.That(Read("EquipmentDescription"), Does.Contain("1 шт.").And.Contain("02"));
-        yield return Click("ViewDriveButton");
-        Assert.That(ButtonNamed("BuyStationButton").interactable, Is.False);
-        yield return Click("OrdersTab");
-        yield return Click("CallVisitorButton");
+        yield return PressConsole("Key2");
+        Assert.That(ReadConsole("Row 0"), Does.Contain("ПР-2"));
+        Assert.That(ReadConsole("State 0"), Does.Contain("02").And.Contain("Слева"));
+        yield return PressConsole("Enter", "Enter");
+        Assert.That(ActionLabel, Does.Contain("К списку"));
+        yield return PressConsole("Key0", "Enter");
+        Assert.That(ActionLabel, Does.Contain("Вызвать клиента"));
+        yield return PressConsole("Enter");
         yield return new WaitUntil(() => session.Window.CardAvailable, System.TimeSpan.FromSeconds(12),
             () => Assert.Fail("Bob never arrived"));
         Assert.That(session.Window.Talk(out reason), Is.True, reason);

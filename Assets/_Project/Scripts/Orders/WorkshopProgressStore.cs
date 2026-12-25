@@ -126,6 +126,7 @@ namespace BORis
         // Absent in older saves and in the original workshop.
         public CoastalWeather.State coast;
         public FirstArrival.State arrival;
+        public EquipmentShop.ConsoleState console;
         public bool visitorCalled;
         public string[] completedOrderIds;
         // Missing fields in older v1/v2 files mean no shipment, no credit and a fresh robot on the belt.

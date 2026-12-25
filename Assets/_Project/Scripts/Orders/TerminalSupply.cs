@@ -35,6 +35,7 @@ namespace BORis
 
             var root = new GameObject("Terminal supply").transform;
             root.SetParent(window, false);
+            root.position += C07Workshop.CounterOffset(window);
             var enamel = window.Find("ConveyorCabinet").GetComponent<Renderer>().sharedMaterial;
             var dark = new Color(.047f, .078f, .079f);
             var steel = new Color(.24f, .32f, .33f);
@@ -57,13 +58,8 @@ namespace BORis
                 return surface;
             }
 
-            // Run the conduit below the rollers and around the side of the cabinet.
-            Box("Conduit", new(.17f, .635f, 1.561f), new(1.73f, .032f, .032f), dark);
-            Box("Conduit", new(-.68f, .68f, 1.561f), new(.032f, .09f, .032f), dark);
-            Box("Conduit", new(1.02f, .635f, .89f), new(.032f, .032f, 1.34f), dark);
-            Box("Conduit", new(1.02f, .86f, .236f), new(.032f, .46f, .032f), dark);
-            for (int i = 0; i < 3; i++)
-                Box("Cable clip", new(-.35f + .54f * i, .635f, 1.56f), new(.033f, .057f, .063f), steel);
+            // The cable now crosses above the sliding door to the receiver's console.
+            Box("Cable tray", new(-.68f,.55f,1.536f), new(.046f,.34f,.046f), dark);
             Box("Recess", new(-.66f, .797f, 1.535f), new(.395f, .195f, .095f), steel);
             Box("Socket", new(-.69f, .795f, 1.585f), new(.228f, .16f, .023f), dark);
             foreach (float x in new[] { -.745f, -.635f })

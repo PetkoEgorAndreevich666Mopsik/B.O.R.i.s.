@@ -40,6 +40,21 @@ namespace BORis
         bool introductionSignalPlayed;
         string lastReceipt = "";
         EquipmentParcel parcel;
+        Transform post;
+        bool SmallParcel => post && (session.SpareGearOrdered || session.TweezersOrdered);
+        internal void Dock(Transform postReceiver)
+        {
+            post = postReceiver;
+            outside.localPosition = new(0,.014f,-5.35f);
+            platform.localPosition = new(0,.014f,1.37f);
+            transform.Find("WindowPlacementHint").localPosition = platform.localPosition;
+            for (int i = 0; i < beltSlats.Length; i++)
+            {
+                var p = new Vector3(0, -.007f, -.04f - 6f*i/beltSlats.Length);
+                beltSlats[i].localPosition = p;
+                if (slatOrigins != null) slatOrigins[i] = p;
+            }
+        }
         EquipmentShop terminal;
         UnityEngine.UI.Text buttonLabel;
 
@@ -80,8 +95,9 @@ namespace BORis
             && !session.ParcelPending && session.OfferedOrder != null;
         public string ParcelStatus => Phase switch
         {
-            ServiceWindowPhase.ParcelArriving => "Коробка прибывает к окну",
-            ServiceWindowPhase.ParcelReady => session.TweezersOrdered ? "Распакуйте пинцет у окна"
+            ServiceWindowPhase.ParcelArriving => SmallParcel ? "Посылка идёт по пневмопочте" : "Коробка прибывает к двери",
+            ServiceWindowPhase.ParcelReady => SmallParcel ? "Заберите посылку слева от терминала"
+                : session.TweezersOrdered ? "Распакуйте пинцет у окна"
                 : session.SpareGearOrdered ? "Заберите коробку с ленты · шестерня"
                 : session.SpareDriveOrdered
                 ? "Заберите коробку с ленты · ПР-2" : "Заберите коробку с ленты",
@@ -424,7 +440,7 @@ namespace BORis
             PrepareParcel();
             displayedOrder = session.ActiveOrder;
             HasHeardRequest = displayedOrder != null;
-            parcel.SetOn(platform);
+            parcel.SetOn(SmallParcel ? post : platform);
             Phase = ServiceWindowPhase.ParcelReady;
         }
 
@@ -432,13 +448,32 @@ namespace BORis
         {
             Phase = ServiceWindowPhase.ParcelArriving;
             PrepareParcel();
-            parcel.SetOn(outside);
-            parcel.Hitbox.enabled = false;
-            signal.Play();
-            yield return MoveDoor(true);
-            yield return Convey(outside, platform, parcel.Root);
-            yield return MoveDoor(false);
-            parcel.SetOn(platform);
+            if (SmallParcel)
+            {
+                motor.Play();
+                yield return new WaitForSeconds(.62f);
+                parcel.SetOn(post);
+                parcel.Hitbox.enabled = false;
+                for (float t = 0; t < 1; t += Time.deltaTime * 2.8f)
+                {
+                    parcel.Root.position = post.position + Vector3.up * (.39f * (1 - t*t));
+                    yield return null;
+                }
+                motor.Stop();
+                parcel.SetOn(post);
+                WorkshopAudio.Play(WorkshopSound.ModuleOnMat, .43f, post.position);
+                signal.Play();
+            }
+            else
+            {
+                parcel.SetOn(outside);
+                parcel.Hitbox.enabled = false;
+                signal.Play();
+                yield return MoveDoor(true);
+                yield return Convey(outside, platform, parcel.Root);
+                yield return MoveDoor(false);
+                parcel.SetOn(platform);
+            }
             Phase = ServiceWindowPhase.ParcelReady;
             if (!session.ConfirmParcelArrival()) retryArrivalSave = Time.time + 3f;
             sequence = null;
@@ -497,7 +532,8 @@ namespace BORis
             {
                 Vector3 p = slatOrigins[i];
                 float rear = -1f - beltExtension;
-                p.z = Mathf.Repeat(p.z + beltOffset - rear, 2.2f + beltExtension) + rear;
+                p.z = post ? Mathf.Repeat(p.z + beltOffset, 6f) - 6f
+                    : Mathf.Repeat(p.z + beltOffset - rear, 2.2f + beltExtension) + rear;
                 beltSlats[i].localPosition = p;
             }
             foreach (Transform roller in rollers) roller.Rotate(Vector3.up, distance / .11f * Mathf.Rad2Deg);

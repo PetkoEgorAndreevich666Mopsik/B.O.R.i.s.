@@ -36,10 +36,11 @@ Shader "BORis/Dispatch vapor"
                 float3 p=i.wp;
                 float2 uv=p.zy*float2(2.6,4)+p.x*.59+float2(.21,-.37)*_Time.y;
                 float n=noise(uv)*.6+noise(uv*2.15-_Time.y*.17)*.28+noise(uv*5.7)*.12;
-                float density=smoothstep(.03,1,(-p.x-5.8)/3.7);
-                float baseMist=1-smoothstep(1,1.58+n*.15,p.y);
-                half3 haze=lerp(half3(.048,.086,.124),half3(.26,.42,.49),n*.7+baseMist*.24);
-                return half4(haze,saturate((.03+density*.66+baseMist*.115)*(.38+n)));
+                float density=smoothstep(0,1,(-p.x-6.25)/6.5);
+                float baseMist=1-smoothstep(.05,.76+n*.2,p.y);
+                half3 haze=lerp(half3(.035,.047,.057),half3(.144,.19,.225),n*.65+baseMist*.23);
+                float edge=min(1.23-abs(p.y-1.26),.94-abs(p.z+1.55));
+                return half4(haze,saturate((.022+density*.33+baseMist*.083)*(.48+n))*smoothstep(0,.22,edge));
             }
             ENDHLSL
         }

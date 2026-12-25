@@ -42,10 +42,13 @@ namespace BORis
             bob.Root.gameObject.SetActive(false);
         }
 
+        // On his social visit Bob rolls past the reception line.
+        Vector3 Stop => platform.position + platform.parent.forward * .68f;
+
         internal void Present(float beltProgress, float lift)
         {
             bob.Root.gameObject.SetActive(true);
-            bob.Root.position = Vector3.Lerp(outside.position, platform.position, beltProgress);
+            bob.Root.position = Vector3.Lerp(outside.position, Stop, beltProgress);
             bob.OfferSupper(Mathf.SmoothStep(0, 1, lift));
         }
 
@@ -64,8 +67,8 @@ namespace BORis
                 bob.Root.gameObject.SetActive(false);
                 return;
             }
-            bob.Root.position = Vector3.Lerp(outside.position, platform.position, beltProgress);
-            float distance = Vector3.Distance(platform.position, bob.Root.position);
+            bob.Root.position = Vector3.Lerp(outside.position, Stop, beltProgress);
+            float distance = Vector3.Distance(Stop, bob.Root.position);
             bob.WithdrawHand(Mathf.SmoothStep(0, 1, distance / .45f));
         }
 

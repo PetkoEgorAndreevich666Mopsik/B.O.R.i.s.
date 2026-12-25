@@ -7,6 +7,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 using System.Linq;
+using static CoastalConsoleInput;
 using Part = BORis.BobBenchState.Part;
 using Gear = BORis.BobBenchState.GearKind;
 
@@ -16,13 +17,6 @@ public sealed partial class BobWorkshopInteractionTests
     {
         yield return ClickWorld(from,label);
         yield return ClickWorld(to,label+" seat");
-    }
-
-    static IEnumerator SelectTerminal(string name)
-    {
-        var button = GameObject.Find(name)?.GetComponent<Button>();
-        Assert.That(button && button.isActiveAndEnabled && button.interactable, Is.True, name);
-        yield return PlayInput.Click(RectTransformUtility.WorldToScreenPoint(null,button.transform.position));
     }
 
     IEnumerator Approach(Vector3 from, Collider target)
@@ -44,26 +38,23 @@ public sealed partial class BobWorkshopInteractionTests
         yield return BobFrame("stock-01-empty");
         yield return Press(Key.F);
         yield return Press(Key.Escape);
-        yield return Approach(new Vector3(-2.85f,0,-3.51f),GameObject.Find("TerminalHousing").GetComponent<Collider>());
-        yield return PlayInput.Click();
+        yield return ApproachConsole(player);
         Assert.That(interaction.IsAtEquipmentShop,Is.True);
-        yield return SelectTerminal("InventoryTab");
-        yield return SelectTerminal("GearProduct");
-        yield return SelectTerminal("ViewDriveButton");
-        var title = GameObject.Find("Terminal title").GetComponent<Text>();
-        Assert.That(title.text,Does.Contain("Шестерня"));
-        Assert.That(GameObject.Find("EquipmentDescription").GetComponent<Text>().text,Does.Contain("10"));
-        Assert.That(GameObject.Find("DeferredDriveButton"),Is.Null);
+        yield return PressConsole("Key2", "Dial", "Enter", "Enter");
+        var title = GameObject.Find("CRT heading").GetComponent<Text>();
+        Assert.That(title.text,Does.Contain("МАГАЗИН").And.Contain("Шестерня"));
+        Assert.That(ReadConsole("CRT detail"), Does.Contain("10"));
+        Assert.That(ReadConsole("CRT action"), Does.Contain("Заказать").And.Not.Contain("Из оплаты"));
         var render = GameObject.Find("Projection model").GetComponentsInChildren<MeshFilter>();
         Assert.That(render.Any(x => x.sharedMesh == wheel.GetComponent<MeshFilter>().sharedMesh), Is.True);
         yield return new WaitForSeconds(.28f);
         var directory = System.Environment.GetEnvironmentVariable("BORIS_BOB_CAPTURE");
         if (!string.IsNullOrEmpty(directory))
-            MainMenuFlowTests.SaveFrame(player.View,title,"stock-02-shop",true,directory:directory);
-        yield return SelectTerminal("BuyStationButton");
+            MainMenuFlowTests.SaveFrame(player.View,title,"stock-02-shop",directory:directory);
+        yield return PressConsole("Enter");
         Assert.That(session.SpareGearOrdered && !session.SpareDriveOrdered,Is.True);
-        Assert.That(GameObject.Find("BuyStationButton").GetComponent<Button>().interactable,Is.False);
-        yield return SelectTerminal("CloseEquipmentButton");
+        Assert.That(ReadConsole("CRT action"), Does.Contain("К списку"));
+        yield return LeaveConsole();
         yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
             () => Assert.Fail(session.Window.ParcelStatus));
         var box = GameObject.Find("SpareGearParcel").GetComponent<Collider>();
@@ -100,13 +91,12 @@ public sealed partial class BobWorkshopInteractionTests
         var spare = rig.StockDrive;
         BobOrderTests.PutOnStand(session.BobState);
         Assert.That(session.SaveBob(session.BobState),Is.True);
-        yield return Approach(new Vector3(-2.85f,0,-3.51f),GameObject.Find("TerminalHousing").GetComponent<Collider>());
-        yield return PlayInput.Click();
-        yield return SelectTerminal("EquipmentTab");
-        yield return SelectTerminal("DriveProduct");
-        yield return SelectTerminal("DeferredDriveButton");
+        yield return ApproachConsole(player);
+        yield return PressConsole("Key1", "Enter", "Dial");
+        Assert.That(ReadConsole("CRT action"), Does.Contain("Из оплаты").And.Contain("45"));
+        yield return PressConsole("Enter");
         Assert.That(session.SpareDriveOrdered && !session.SpareGearOrdered, Is.True);
-        yield return SelectTerminal("CloseEquipmentButton");
+        yield return LeaveConsole();
         yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
             () => Assert.Fail(session.Window.ParcelStatus));
         var box = GameObject.Find("SpareDriveParcel").GetComponent<Collider>();
@@ -117,6 +107,9 @@ public sealed partial class BobWorkshopInteractionTests
         Assert.That(session.TryOrderSpareGear(out string reason),Is.True,reason);
         yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
             () => Assert.Fail(session.Window.ParcelStatus));
+        var capsule = GameObject.Find("SpareGearParcel").GetComponent<Collider>();
+        Assert.That(capsule.bounds.center.z, Is.LessThan(session.Window.transform.position.z - 2f));
+        yield return Approach(capsule.bounds.center + session.Window.transform.forward*1.52f,capsule);
         yield return PlayInput.Click();
         yield return new WaitForSeconds(1f);
         Assert.That(session.SpareGearDelivered && !session.SpareGearOnBench,Is.True);

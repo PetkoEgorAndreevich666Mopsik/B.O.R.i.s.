@@ -70,6 +70,8 @@ namespace BORis
         CoastalWeather.State coast;
         WorkshopOpening.SavedState room;
         FirstArrival.State arrivalState;
+        EquipmentShop installedConsole;
+        internal OrderDefinition FirstRepair => introductionOrder;
         public int Day { get; private set; } = 1;
         public double PlaySeconds { get; private set; }
         public long LastSavedUtcTicks { get; private set; }
@@ -227,6 +229,11 @@ namespace BORis
 
         void PrepareBench()
         {
+            if (standaloneIntroduction)
+            {
+                C07Workshop.Install(weather, this);
+                installedConsole = serviceWindow.GetComponentInChildren<EquipmentShop>(true);
+            }
             if (workbench != null)
             {
                 foreach (var tool in workbench.GetComponentsInChildren<SolderingTool>(true)) tool.Bind(this);
@@ -391,6 +398,7 @@ namespace BORis
                     serviceWindow.RestoreVisitor();
                 else if (Companion != null && ActiveOrder == null && serviceWindow != null)
                     serviceWindow.OpenReception(false);
+                if (installedConsole && data != null) installedConsole.RestoreConsole(data.console);
                 if (enabled) StartEpilogue();
                 SaveStatus = reason.Length > 0 ? reason : savedAtWorkbench ? "Борис на верстаке. Этапы ремонта восстановлены."
                     : introduction ? restoredOrder != null ? "Борис ждёт на ленте." : "Завершённые этапы ремонта Бориса сохраняются."
@@ -419,6 +427,7 @@ namespace BORis
                 introductionAtWorkbench = savedAtWorkbench, introductionCoverParked = savedCoverParked,
                 introductionCleanZones = savedCleanZones, introductionRepair = savedRepair,
                 coast = coast, arrival = arrivalState, room = room, day = Day, playSeconds = PlaySeconds,
+                console = installedConsole ? installedConsole.CaptureConsole() : default,
                 visitorCalled = visitorCalled, completedOrderIds = CompletedOrderIds,
                 customer = savedCustomer, spareDrive = spareDrive, paymentDue = DrivePaymentDue, parcelAtWindow = ParcelAtWindow,
                 spareGear = spareGear, gearSupplyVersion = standaloneIntroduction ? 1 : 0,

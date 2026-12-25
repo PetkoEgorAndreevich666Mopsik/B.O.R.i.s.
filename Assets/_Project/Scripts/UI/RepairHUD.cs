@@ -856,7 +856,7 @@ namespace BORis
                 }
                 else if (arrival.Goal.Length > 0)
                     task = !state.unlocked ? "Откройте дверь C-07" : !session.Opening.HasStartedShift ? "Включите свет в мастерской"
-                        : state.caseCarried ? "Поставьте чемодан у стеллажа" : !state.tabletTaken ? "Достаньте планшет из чемодана"
+                        : state.caseCarried ? "Поставьте чемодан на тележку справа от входа" : !state.tabletTaken ? "Достаньте планшет из чемодана"
                         : !state.connected ? "Подключите планшет к сети C-07" : !state.messageSeen ? "Откройте письмо Миры"
                         : "Вызовите Бориса кнопкой у окна";
                 if (hints) keys = state.tabletTaken && !state.messageSeen ? "Tab  Планшет" : "ЛКМ  Взаимодействовать";

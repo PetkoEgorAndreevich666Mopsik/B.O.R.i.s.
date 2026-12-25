@@ -61,6 +61,7 @@ namespace BORis
             player=FindAnyObjectByType<InteractionController>(FindObjectsInactive.Include);
             daylight=session.Opening.transform.Find("Diffuse daylight from glazing").GetComponent<Light>();
             rain=GetComponentInChildren<ParticleSystem>();
+            C07Workshop.Install(this,session);
             geometry = new CoastalGeometry(transform,session.Opening);
             Apply();
         }
@@ -115,7 +116,7 @@ namespace BORis
             float natural = Mathf.Clamp01(1 - Mathf.InverseLerp(18.5f,20.6f,hour)) * (1 - .63f*Storm);
             daylight.intensity = aperture * (.12f + 4.65f*natural);
             float bounce = Mathf.Max(session.Opening.MainLightOn ? 1f : 0f, aperture * natural);
-            RenderSettings.ambientLight = Color.Lerp(new Color(.104f,.115f,.144f), originalAmbient, bounce);
+            RenderSettings.ambientLight = Color.Lerp(new Color(.125f,.131f,.14f), new Color(.361f,.361f,.356f), bounce);
         }
 
         void NextFront()
@@ -133,7 +134,9 @@ namespace BORis
                 minute=m;
                 clock.text=$"{m/60:00}:{m%60:00}";
             }
-            float sunAngle=(19.12f-hour)*.135f;
+            // The strip of sea framed by the glazing is to the west. Grazing
+            // sunlight reaches the bench well before the last minutes of dusk.
+            float sunAngle=(19.12f-hour)*.095f;
             Vector3 direction=new Vector3(-.413f,Mathf.Sin(sunAngle),.907f*Mathf.Cos(sunAngle)).normalized;
             float day=Mathf.InverseLerp(18.5f,14,hour);
             float night=Mathf.SmoothStep(0,1,Mathf.InverseLerp(18.5f,20.6f,hour));
