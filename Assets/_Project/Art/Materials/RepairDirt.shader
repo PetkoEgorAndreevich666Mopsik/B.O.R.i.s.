@@ -8,6 +8,8 @@ Shader "BORis/RepairDirt"
         [HideInInspector] _DirtProjection ("Projection", Float) = 0
         [HideInInspector] _DirtSurfaceDirectionWS ("Surface Direction WS", Vector) = (0,0,-1,0)
         [HideInInspector] _DirtNormalThreshold ("Normal Threshold", Float) = 0.72
+        [HideInInspector] _MatteDust ("Matte dust", Float) = 0
+        [HideInInspector] _GuidePulse ("Guide pulse", Float) = 0
     }
     SubShader
     {
@@ -23,7 +25,10 @@ Shader "BORis/RepairDirt"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -34,6 +39,9 @@ Shader "BORis/RepairDirt"
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
                 half3 normalWS : TEXCOORD1;
+                #ifdef _ADDITIONAL_LIGHTS_VERTEX
+                half3 vertexLighting : TEXCOORD2;
+                #endif
             };
             TEXTURE2D(_DirtMask);
             SAMPLER(sampler_DirtMask);
@@ -43,6 +51,8 @@ Shader "BORis/RepairDirt"
             float4x4 _DirtWorldToLocal;
             float4 _DirtSurfaceDirectionWS;
             float _DirtNormalThreshold;
+            half _MatteDust;
+            half _GuidePulse;
             Varyings Vert(Attributes input)
             {
                 Varyings output;
@@ -52,6 +62,9 @@ Shader "BORis/RepairDirt"
                 // split vertices along their normals opens cracks at mesh seams.
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.normalWS = normalWS;
+                #ifdef _ADDITIONAL_LIGHTS_VERTEX
+                output.vertexLighting = VertexLighting(output.positionWS, normalWS);
+                #endif
                 return output;
             }
             half4 Frag(Varyings input) : SV_Target
@@ -68,6 +81,29 @@ Shader "BORis/RepairDirt"
                 clip(1 - relative);
                 half4 dirt = SAMPLE_TEXTURE2D(_DirtMask, sampler_DirtMask, uv);
                 dirt.a *= smoothstep(_DirtNormalThreshold, min(1.0, _DirtNormalThreshold + .23), facing);
+                if (_MatteDust > .5h)
+                {
+                    // Diffuse powder obscures the underlying enamel's specular
+                    // highlight only where grains remain in the brush mask.
+                    clip(dirt.a - .001h);
+                    InputData lighting = (InputData)0;
+                    lighting.positionWS = input.positionWS;
+                    lighting.normalWS = normalize(input.normalWS);
+                    lighting.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
+                    lighting.bakedGI = SampleSH(lighting.normalWS);
+                    #ifdef _ADDITIONAL_LIGHTS_VERTEX
+                    lighting.vertexLighting = input.vertexLighting;
+                    #endif
+                    SurfaceData powder = (SurfaceData)0;
+                    powder.albedo = dirt.rgb;
+                    powder.alpha = dirt.a;
+                    powder.occlusion = 1;
+                    half3 lit = UniversalFragmentBlinnPhong(lighting, powder).rgb;
+                    dirt.rgb = min(lit, dirt.rgb * 1.35h);
+                    half pulse = _GuidePulse * (.62h + .32h * sin(_Time.y * 4));
+                    dirt.rgb = lerp(dirt.rgb, half3(.15h, .96h, .69h), pulse);
+                    dirt.a = lerp(dirt.a, saturate(dirt.a * 4), pulse);
+                }
                 return dirt;
             }
             ENDHLSL

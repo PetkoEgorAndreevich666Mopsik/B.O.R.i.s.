@@ -8,7 +8,7 @@ namespace BORis
     {
         [SerializeField] Vector3 openOffset;
         [SerializeField] float openAngle;
-        const float TravelTime = .48f;
+        [SerializeField, Min(.05f)] float travelTime = .48f;
 
         Vector3 closedPosition;
         Quaternion closedRotation;
@@ -16,60 +16,132 @@ namespace BORis
         CharacterController operatorBody;
         bool targetOpen;
         float travel;
+        float swingAngle;
+        BoxCollider panel;
+        AudioSource hinge;
+        readonly Collider[] obstacles = new Collider[16];
 
         public float OpenFraction => Mathf.SmoothStep(0f, 1f, travel);
+        internal Vector3 PassageCenter { get; private set; }
+        internal bool BorisCrossing { get; set; }
+        // Resume at the intended stop. A swinging door can open to either side.
+        internal int SavedPosition => !targetOpen ? 0 : swingAngle < 0f ? -1 : 1;
+
+        internal void RestorePosition(int position)
+        {
+            targetOpen = position != 0;
+            travel = targetOpen ? 1f : 0f;
+            swingAngle = (position < 0 ? -1 : 1) * Mathf.Abs(openAngle);
+            ApplyPosition();
+        }
+
+        Vector3 Latch => transform.TransformPoint(Vector3.Scale(panel.center, new Vector3(1.75f, 1f, 1.75f)));
 
         void Awake()
         {
             closedPosition = transform.localPosition;
             closedRotation = transform.localRotation;
-            var panel = GetComponent<BoxCollider>();
+            panel = GetComponent<BoxCollider>();
             travelBounds = panel.bounds;
             if (openAngle == 0f)
             {
                 Vector3 worldOffset = transform.parent != null ? transform.parent.TransformVector(openOffset) : openOffset;
+                // Midpoint of the gap swept by the closing edge, at floor level.
+                PassageCenter = transform.position + worldOffset * .5f
+                    - Vector3.Scale(worldOffset.normalized, travelBounds.extents);
                 travelBounds.Encapsulate(new Bounds(travelBounds.center + worldOffset, travelBounds.size));
-                return;
             }
-
-            // Include the middle of the swing, not just the end positions.
-            Vector3 min = panel.center - panel.size * .5f;
-            Vector3 max = panel.center + panel.size * .5f;
-            for (int step = 1; step <= 8; step++)
+            else
             {
-                var rotation = Quaternion.Euler(0f, openAngle * step / 8f, 0f);
-                foreach (float x in new[] { min.x, max.x })
-                foreach (float y in new[] { min.y, max.y })
-                foreach (float z in new[] { min.z, max.z })
-                    travelBounds.Encapsulate(transform.TransformPoint(rotation * new Vector3(x, y, z)));
+                var pivot = new GameObject("Door hinge").transform;
+                pivot.SetParent(transform, false);
+                pivot.localPosition = Vector3.up * panel.center.y;
+                hinge = pivot.gameObject.AddComponent<AudioSource>();
+                hinge.clip = Resources.Load<AudioClip>("WorkshopSounds/" + WorkshopSound.HingeMotion);
+                hinge.playOnAwake = false;
+                hinge.loop = true;
+                hinge.spatialBlend = .8f;
+                hinge.minDistance = 1.5f;
+                hinge.maxDistance = 12f;
+                WorkshopMix.Set(hinge, 0);
             }
             travelBounds.Expand(.02f);
         }
 
         public bool TryToggle(CharacterController body)
         {
-            if (!isActiveAndEnabled) return false;
-            if ((targetOpen || openAngle != 0f) && travelBounds.Intersects(body.bounds)) return false;
+            if (!isActiveAndEnabled || BorisCrossing) return false;
+            if (body == null) return false;
+            if (openAngle == 0f && targetOpen && travelBounds.Intersects(body.bounds)) return false;
+
+            if (!targetOpen && travel <= 0f && openAngle != 0f)
+            {
+                Vector3 center = transform.TransformPoint(panel.center);
+                Vector3 motion = Vector3.Cross(transform.up, center - transform.position);
+                swingAngle = Mathf.Abs(openAngle) * (Vector3.Dot(motion, body.bounds.center - center) > 0f ? -1f : 1f);
+            }
 
             operatorBody = body;
             targetOpen = !targetOpen;
-            WorkshopAudio.Play(targetOpen ? WorkshopSound.DoorOpen : WorkshopSound.DoorClose, .25f, transform.position);
+            if (openAngle == 0f)
+                WorkshopAudio.Play(targetOpen ? WorkshopSound.DoorOpen : WorkshopSound.DoorClose, .25f, transform.position);
+            else if (targetOpen && travel <= 0f)
+                WorkshopAudio.Play(WorkshopSound.LeverPress, .29f, Latch);
             return true;
         }
 
         void Update()
         {
+            float prior = travel;
+            Advance();
+            if (hinge == null || AudioListener.pause) return;
+            // A blocked leaf stops rubbing. Only actual contact with the frame catches the latch.
+            float speed = travel == prior ? 0f : 4f * travel * (1f - travel);
+            float level = WorkshopMix.Fade(hinge, .16f * speed, 5f * Time.unscaledDeltaTime);
+            if (level > 0f && !hinge.isPlaying && hinge.clip != null) hinge.Play();
+            else if (level == 0f && hinge.isPlaying) hinge.Stop();
+            if (travel == 0f && prior > 0f) WorkshopAudio.Play(WorkshopSound.FrameCatch, .31f, Latch);
+        }
+
+        void OnDisable()
+        {
+            if (hinge != null) hinge.Stop();
+        }
+
+        void Advance()
+        {
             if (targetOpen ? travel >= 1f : travel <= 0f) return;
-            if (operatorBody != null && travelBounds.Intersects(operatorBody.bounds))
+            if (openAngle == 0f && operatorBody != null && travelBounds.Intersects(operatorBody.bounds))
             {
-                if (openAngle != 0f) return;
                 if (!targetOpen) targetOpen = true;
             }
 
-            travel = Mathf.MoveTowards(travel, targetOpen ? 1f : 0f, Time.deltaTime / TravelTime);
+            float next = Mathf.MoveTowards(travel, targetOpen ? 1f : 0f, Time.deltaTime / travelTime);
+            if (openAngle != 0f && BlocksSwing(next)) return;
+            travel = next;
+            ApplyPosition();
+        }
+
+        void ApplyPosition()
+        {
             float fraction = OpenFraction;
             transform.SetLocalPositionAndRotation(closedPosition + openOffset * fraction,
-                closedRotation * Quaternion.Euler(0f, openAngle * fraction, 0f));
+                closedRotation * Quaternion.Euler(0f, swingAngle * fraction, 0f));
+        }
+
+        bool BlocksSwing(float next)
+        {
+            Quaternion localRotation = closedRotation * Quaternion.Euler(0f, swingAngle * Mathf.SmoothStep(0f, 1f, next), 0f);
+            Quaternion rotation = transform.parent != null ? transform.parent.rotation * localRotation : localRotation;
+            Vector3 position = closedPosition + openOffset * Mathf.SmoothStep(0f, 1f, next);
+            if (transform.parent != null) position = transform.parent.TransformPoint(position);
+            Vector3 scale = transform.lossyScale;
+            Vector3 center = position + rotation * Vector3.Scale(panel.center, scale);
+            Vector3 half = Vector3.Scale(panel.size, new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z))) * .5f;
+            int count = Physics.OverlapBoxNonAlloc(center, half, obstacles, rotation, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+                if (obstacles[i] is CharacterController) return true;
+            return false;
         }
     }
 }

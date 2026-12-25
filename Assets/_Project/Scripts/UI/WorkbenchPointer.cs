@@ -24,10 +24,22 @@ namespace BORis
         {
             if (interaction == null) interaction = GetComponentInParent<InteractionController>();
             Mode = WorkbenchPointerMode.Hidden;
-            if (interaction != null && interaction.IsAtWorkbench)
+            if (Time.timeScale != 0 && interaction && interaction.ZhuzhaStation is { } cleaner && cleaner && !cleaner.Reading)
+            {
+                if (!cleaner.HidePointer) Mode = cleaner.CanPoint ? WorkbenchPointerMode.Hand : WorkbenchPointerMode.Dot;
+                Cursor.visible = false;
+            }
+            else if (Time.timeScale != 0 && interaction && interaction.BobStation is { } bob && bob && !bob.Reading)
+            {
+                if (!bob.HidePointer) Mode = bob.CanPoint ? WorkbenchPointerMode.Hand : WorkbenchPointerMode.Dot;
+                Cursor.visible = false;
+            }
+            else if (Time.timeScale != 0 && interaction != null && interaction.IsAtWorkbench && !interaction.AtSpecialBench && interaction.Session?.Arrival?.BlocksInput != true)
             {
                 bool overUI = interaction.IsPointerOverUI;
                 bool tool = interaction.BrushSelected || interaction.SolderingSelected
+                    || interaction.Robot != null && interaction.Robot.Leaving
+                    || interaction.Welder != null && interaction.Welder.IsActive
                     || interaction.Screwdriver != null && interaction.Screwdriver.IsTurning;
                 if (overUI || !tool && !interaction.IsViewMoving)
                     Mode = !overUI && CanAct() ? WorkbenchPointerMode.Hand : WorkbenchPointerMode.Dot;
@@ -49,7 +61,9 @@ namespace BORis
         {
             var robot = interaction.Robot;
             if (robot == null || robot.IsTesting) return false;
-            if (interaction.HeldPart != null) return true;
+            if (interaction.HeldPart != null || interaction.HeldLimb != null || interaction.PointedBoris) return true;
+            if (interaction.PointedMount != null)
+                return robot.CanAttachLimb && !interaction.PointedMount.Welded;
             if (interaction.PointedStand != null && interaction.PointedStand.Part != null)
                 return !interaction.PointedStand.IsTesting;
             if (interaction.PointedScrew != null)
@@ -57,7 +71,11 @@ namespace BORis
                     : robot.CanTurn(interaction.PointedScrew, out _);
             if (interaction.PointedConnector != null) return robot.CanToggleConnection(interaction.PointedConnector, out _);
             if (interaction.PointedJoint != null)
-                return interaction.SolderingAvailable && robot.CanSolder(interaction.PointedJoint, interaction.Session, out _);
+                return robot.IsIntroduction && !robot.Cover.IsInstalled
+                    || interaction.SolderingAvailable && robot.CanSolder(interaction.PointedJoint, interaction.Session, out _);
+            if (interaction.PointedLamp != null) return true;
+            if (robot.IsMira && interaction.PointedDirt == robot.ShoulderDirt)
+                return robot.StickerLifted || robot.CanRunTest(out _);
             if (interaction.PointedTestButton) return robot.CanRunTest(out _);
             return interaction.PointedPart != null && robot.CanMove(interaction.PointedPart, out _);
         }

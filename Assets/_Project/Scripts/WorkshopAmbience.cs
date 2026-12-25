@@ -14,9 +14,16 @@ namespace BORis
         private const float TransitionHalfWidth = 0.85f;
         private const float FadeSpeed = 6f;
         private float outdoorMix;
+        private float speechGain = 1f;
+        private float pauseGain = 1f;
+        private float entranceGain = 1f;
+        internal void FadeInFromMenu() => entranceGain = 0;
+        internal bool BorisSpeaking { get; set; }
+        internal float InteriorGain => (1f - outdoorMix) * speechGain * pauseGain * entranceGain;
 
         private void OnEnable()
         {
+            ventilation.ignoreListenerPause = wind.ignoreListenerPause = traffic.ignoreListenerPause = true;
             float distance = DistanceToThreshold();
             outdoorMix = GetOutdoorMix(distance);
             ApplyMix(distance);
@@ -24,9 +31,13 @@ namespace BORis
 
         private void LateUpdate()
         {
+            entranceGain = Mathf.MoveTowards(entranceGain, 1f, Mathf.Min(.04f, Time.unscaledDeltaTime) * 4f);
+            pauseGain = Mathf.MoveTowards(pauseGain, AudioListener.pause ? .22f : 1f, 3.5f * Time.unscaledDeltaTime);
+            speechGain = Mathf.MoveTowards(speechGain, BorisSpeaking ? .38f : 1f,
+                (BorisSpeaking ? 3f : .85f) * Time.deltaTime);
             float distance = DistanceToThreshold();
             outdoorMix = Mathf.Lerp(outdoorMix, GetOutdoorMix(distance),
-                1f - Mathf.Exp(-FadeSpeed * Time.unscaledDeltaTime));
+                1f - Mathf.Exp(-FadeSpeed * Time.deltaTime));
             ApplyMix(distance);
         }
 
@@ -49,9 +60,10 @@ namespace BORis
             float aperture = balconyDoor != null ? balconyDoor.OpenFraction : 1f;
             float mix = Mathf.Lerp(outside ? 1f : 0f, outdoorMix, aperture);
             float streetGain = outside ? 1f : aperture;
-            ventilation.volume = Mathf.Lerp(.025f, .004f, mix);
-            wind.volume = Mathf.Lerp(.012f, .22f, mix) * streetGain;
-            traffic.volume = Mathf.Lerp(.025f, .14f, mix) * streetGain;
+            float gain = speechGain * pauseGain * entranceGain;
+            WorkshopMix.Set(ventilation, Mathf.Lerp(.025f, .004f, mix) * gain, WorkshopMix.Channel.Ambience);
+            WorkshopMix.Set(wind, Mathf.Lerp(.012f, .22f, mix) * streetGain * gain, WorkshopMix.Channel.Ambience);
+            WorkshopMix.Set(traffic, Mathf.Lerp(.025f, .14f, mix) * streetGain * gain, WorkshopMix.Channel.Ambience);
         }
     }
 }

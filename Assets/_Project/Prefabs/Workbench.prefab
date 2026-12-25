@@ -1216,7 +1216,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: BORis.Runtime::BORis.ScrewdriverTool
   deadZone: 12
   turnSound: {fileID: 8300000, guid: 3e4d79fb148049e44bd1c1c394b62a7f, type: 3}
-  stopSound: {fileID: 8300000, guid: 6fab35604f305ca4ca74915d06df6173, type: 3}
+  stopSound: {fileID: 8300000, guid: 01a28e97ffae7bd2be691c1bb495d884, type: 3}
 --- !u!1 &1410006439702749905
 GameObject:
   m_ObjectHideFlags: 0
@@ -3980,6 +3980,11 @@ MonoBehaviour:
   cameraAnchor: {fileID: 8564423846161642852}
   inspectionFieldOfView: 58
   repairTilt: 60
+  rotationSensitivity: 0.35
+  zoomStep: 0.12
+  maximumPointerDelta: 240
+  inspectionSurface: {fileID: 2162008673644080650}
+  surfaceClearance: 0.025
   inspectionOccluders:
   - {fileID: 0}
   - {fileID: 0}
@@ -5875,15 +5880,16 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: bcf3420c65dca964b9da5bbc4a0698d7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: BORis.Runtime::BORis.BrushTool
-  radius: 0.052
+  sweepWidth: 0.088
+  sweepDepth: 0.012
   scrubSound: {fileID: 8300000, guid: 11cac8053fca91e41be850e1a39ce0f1, type: 3}
+  sandSound: {fileID: 8300000, guid: 21f1534360884d22b007fc5a635ad443, type: 3}
+  foldsSound: {fileID: 8300000, guid: 1dcb3d0a31834374b4fe0a86085c83a0, type: 3}
   dustCleaning: {fileID: 1147773318981174247}
   dustStopDelay: 0.08
   dustSurfacePadding: 0.003
-  handleSurfaceAngle: 75
-  brushSurfaceOffset: 0.024
-  rotationSpeed: 720
-  rotationMovementThreshold: 0.002
+  handleSurfaceAngle: 49
+  turnDistance: 0.014
   normalTransitionAngle: 25
   maxNormalTransitionDistance: 0.1
   maxNormalTransitionAngle: 100

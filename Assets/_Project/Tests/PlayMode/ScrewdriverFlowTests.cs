@@ -17,10 +17,12 @@ public sealed class ScrewdriverFlowTests
     InteractionController interaction;
     ScrewdriverTool tool;
     ScrewFastener screw;
+    System.Action restoreHold;
 
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        restoreHold = PlayInput.UseHoldMode();
         fixture.Setup();
         keyboard = InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
@@ -40,10 +42,10 @@ public sealed class ScrewdriverFlowTests
 
     IEnumerator Press(Key key)
     {
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+        PlayInput.Set(keyboard[key], true);
         yield return null;
         yield return null;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        PlayInput.Set(keyboard[key], false);
         yield return null;
         yield return null;
         if (key == Key.Escape) yield return new WaitForSeconds(.5f);
@@ -92,6 +94,34 @@ public sealed class ScrewdriverFlowTests
     }
 
     [UnityTest]
+    public IEnumerator BladeTracksSlotAndHandleStaysOnAxisThroughTurnsAndRegrip()
+    {
+        var slot = screw.GetComponentsInChildren<Transform>().Single(t => t.name == "ScrewSlot");
+        var handle = tool.transform.Find("Handle");
+        var model = tool.transform.Find("ScrewdriverModel");
+        var axis = screw.transform.up;
+        var origin = slot.position;
+        Assert.That(tool.Begin(screw, player.View, Center), Is.True);
+        for (int i = 0; i < 12; i++)
+        {
+            if (i == 7)
+            {
+                tool.End();
+                Assert.That(tool.Begin(screw, player.View, Center), Is.True);
+            }
+            tool.Scroll(i < 9 ? -1 : 1, Center);
+            Assert.That(Vector3.Distance(model.position, slot.position), Is.LessThan(.0001f), "Blade lost the slot");
+            Assert.That(Vector3.Dot(model.right, slot.right), Is.GreaterThan(.9999f), "Blade rotated twice");
+            Assert.That(Vector3.Dot(model.up, axis), Is.GreaterThan(.9999f));
+            Assert.That(Vector3.ProjectOnPlane(handle.position - origin, axis).magnitude, Is.LessThan(.0001f),
+                "Handle is orbiting the screw");
+        }
+        Assert.That(Vector3.Dot(slot.position - origin, axis), Is.Positive, "The tool should travel out with the screw");
+        tool.End();
+        yield return null;
+    }
+
+    [UnityTest]
     public IEnumerator HoldUsesElapsedTimeIndependentlyOfFrameRate()
     {
         var robot = screw.GetComponentInParent<RobotRepair>();
@@ -109,10 +139,15 @@ public sealed class ScrewdriverFlowTests
     [UnityTest]
     public IEnumerator HoldCompletesUnscrewingAndTighteningWithoutWheel()
     {
+        var sound = tool.GetComponent<AudioSource>();
         yield return Pointer(Center, true);
+        Assert.That(sound.clip.name, Is.EqualTo("ScrewTurn"));
         yield return new WaitForSeconds(1.1f);
         Assert.That(screw.IsRemoved, Is.True);
         Assert.That(tool.IsTurning, Is.False);
+        Assert.That(sound.loop, Is.False);
+        Assert.That(sound.clip.name, Is.EqualTo("DriverStop"));
+        float releasePitch = sound.pitch;
         yield return new WaitForSeconds(.2f);
         Assert.That(screw.IsRemoved, Is.True, "Continuing to hold must not reinsert the screw.");
         yield return Pointer(Center, false);
@@ -122,6 +157,9 @@ public sealed class ScrewdriverFlowTests
         yield return new WaitForSeconds(1.1f);
         Assert.That(screw.IsTight, Is.True);
         Assert.That(tool.IsTurning, Is.False);
+        Assert.That(sound.loop, Is.False);
+        Assert.That(sound.clip.name, Is.EqualTo("DriverStop"));
+        Assert.That(sound.pitch, Is.LessThan(releasePitch));
     }
 
     [UnityTest]
@@ -147,7 +185,8 @@ public sealed class ScrewdriverFlowTests
 
     IEnumerator Pointer(Vector2 position, bool down)
     {
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = position, buttons = down ? (ushort)1 : (ushort)0 });
+        PlayInput.Move(mouse, position);
+        PlayInput.Set(mouse.leftButton, down);
         yield return null;
         yield return null;
     }
@@ -329,5 +368,6 @@ public sealed class ScrewdriverFlowTests
         yield return SceneManager.UnloadSceneAsync(scene);
         yield return null;
         fixture.TearDown();
+        restoreHold?.Invoke();
     }
 }

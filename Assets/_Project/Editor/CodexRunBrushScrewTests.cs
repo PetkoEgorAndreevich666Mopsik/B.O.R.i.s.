@@ -2,18 +2,19 @@ using UnityEditor;
 using UnityEditor.TestTools.TestRunner.Api;
 using UnityEngine;
 
-[InitializeOnLoad]
 static class CodexRunBrushScrewTests
 {
-    const string SessionKey = "Codex.BrushScrewTests.20261123.v3";
+    const string Command = "BORis/Проверки/Кисть и отвёртка";
     static TestRunnerApi api;
 
-    static CodexRunBrushScrewTests() => EditorApplication.delayCall += RunOnce;
+    [MenuItem(Command, true)]
+    static bool CanRun() => !Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode
+        && !EditorApplication.isCompiling;
 
-    static void RunOnce()
+    [MenuItem(Command)]
+    static void Run()
     {
-        if (SessionState.GetBool(SessionKey, false) || EditorApplication.isPlayingOrWillChangePlaymode) return;
-        SessionState.SetBool(SessionKey, true);
+        if (!CanRun()) return;
         api = ScriptableObject.CreateInstance<TestRunnerApi>();
         api.RegisterCallbacks(new Callbacks());
         Debug.Log("CODEX_BRUSH_SCREW_TESTS_STARTED");

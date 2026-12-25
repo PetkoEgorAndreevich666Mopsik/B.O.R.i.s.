@@ -11,6 +11,7 @@ using UnityEngine.TestTools;
 public sealed class BrushFlowTests
 {
     readonly InputTestFixture fixture = new();
+    System.Action restoreMode;
     Keyboard keyboard;
     Mouse mouse;
     PlayerController player;
@@ -22,6 +23,7 @@ public sealed class BrushFlowTests
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        restoreMode = PlayInput.UseHoldMode();
         fixture.Setup();
         keyboard = InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
@@ -93,26 +95,58 @@ public sealed class BrushFlowTests
     }
 
     [UnityTest]
+    public IEnumerator JournalSuspendsToolsAndClosesWhenBenchInputIsDisabled()
+    {
+        var pointer = player.GetComponentInChildren<WorkbenchPointer>();
+        var hud = player.GetComponent<RepairHUD>();
+        var journal = player.GetComponentInChildren<RepairChecklistView>(true);
+        Vector2 point = player.View.WorldToScreenPoint(robot.Cover.Screws[0].transform.position);
+        yield return Pointer(point, false);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Hand));
+        yield return Pointer(point, true);
+        Assert.That(interaction.Screwdriver.IsTurning, Is.True);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Hidden));
+        yield return Press(Key.Tab);
+        Assert.That(hud.IsJournalOpen, Is.False);
+        yield return Pointer(point, false);
+        if (interaction.Screwdriver.IsTurning) yield return Press(Key.Escape);
+        yield return Press(Key.Digit1);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Hidden));
+        yield return Press(Key.Tab);
+        Assert.That(journal.IsOpen, Is.True);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Dot));
+        yield return Press(Key.Escape);
+        Assert.That(interaction.IsAtWorkbench && interaction.BrushSelected, Is.True);
+        Assert.That(pointer.Mode, Is.EqualTo(WorkbenchPointerMode.Hidden));
+        yield return Press(Key.Tab);
+        Assert.That(journal.IsOpen, Is.True);
+        interaction.enabled = false;
+        Assert.That(journal.IsOpen || hud.IsJournalOpen || interaction.IsAtWorkbench, Is.False);
+    }
+
+    [UnityTest]
     public IEnumerator RealMouseSelectsBrushAndLocallyCleans_StationaryHoldDoesNothing()
     {
-        float bristleHalfWidth = brush.transform.Find("Bristles").localScale.x * .5f;
-        var radiusField = typeof(BrushTool).GetField("radius",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.That(radiusField, Is.Not.Null);
-        Assert.That((float)radiusField.GetValue(brush), Is.GreaterThanOrEqualTo(bristleHalfWidth),
-            "The cleaning footprint must cover the full visible width of the bristles.");
         Assert.That(robot.GetComponentsInChildren<DirtPatch>().Length, Is.EqualTo(3));
         yield return Press(Key.Digit1);
         Assert.That(interaction.BrushSelected, Is.True);
         yield return Pointer(ScreenUV(patch, new Vector2(.2f, .5f)), true);
         Assert.That(brush.Target, Is.SameAs(patch));
         float initial = patch.Cleanliness;
+        int width = patch.Mask.width;
+        int mid = patch.Mask.height / 2;
+        var outside = patch.Mask.GetPixel(width / 8, mid / 4);
+        var centre = patch.Mask.GetPixels(width / 4, mid, width / 2, 1);
         yield return new WaitForSeconds(.15f);
         Assert.That(patch.Cleanliness, Is.EqualTo(initial));
         for (int i = 1; i <= 12; i++)
             yield return Pointer(ScreenUV(patch, new Vector2(.2f + i * .05f, .5f)), true);
         Assert.That(patch.Cleanliness, Is.GreaterThan(.1f).And.LessThan(.9f));
-        Assert.That(patch.Mask.GetPixel(32, 32).a, Is.Zero);
+        // The mask is 256px now. Texel (32, 32) is outside the swipe and
+        // may be dirty or clean depending on this robot's random pattern.
+        Assert.That(centre.Any(pixel => pixel.a > 0), Is.True);
+        Assert.That(patch.Mask.GetPixels(width / 4, mid, width / 2, 1).All(pixel => pixel.a == 0), Is.True);
+        Assert.That(patch.Mask.GetPixel(width / 8, mid / 4), Is.EqualTo(outside));
         Assert.That(patch.Mask.GetPixels().Any(color => color.a > 0f), Is.True,
             "Dirt outside the wider brush stroke must remain visible.");
         float cleaned = patch.Cleanliness;
@@ -126,6 +160,52 @@ public sealed class BrushFlowTests
         Assert.That(patch.Cleanliness, Is.EqualTo(cleaned));
         yield return Pointer(ScreenUV(patch, new Vector2(.8f, .5f)), false);
         Assert.That(brush.IsActive, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator ToggleHoldKeepsBrushAndScrewActiveUntilAnotherPressOrCancel()
+    {
+        const string key = "BORis.Input.ToggleHold";
+        int original = PlayerPrefs.GetInt(key, -1);
+        PlayerPrefs.SetInt(key, 1);
+        try
+        {
+            yield return Press(Key.Digit1);
+            Vector2 start = ScreenUV(patch, new Vector2(.3f, .5f));
+            yield return Pointer(start, true);
+            yield return Pointer(start, false);
+            Assert.That(brush.IsActive, Is.True);
+            for (int i = 1; i <= 6; i++)
+                yield return Pointer(ScreenUV(patch, new Vector2(.3f + i * .05f, .5f)), false);
+            Assert.That(patch.Cleanliness, Is.GreaterThan(0f));
+            interaction.SendMessage("OnApplicationFocus", false);
+            Assert.That(brush.IsActive, Is.False);
+            yield return Press(Key.Digit1);
+
+            var screw = robot.Cover.Screws[0];
+            Vector2 head = player.View.WorldToScreenPoint(screw.transform.position);
+            yield return Pointer(head, true);
+            yield return Pointer(head, false);
+            Assert.That(interaction.Screwdriver.IsTurning, Is.True);
+            yield return Pointer(head, true);
+            yield return Pointer(head, false);
+            Assert.That(interaction.Screwdriver.IsTurning, Is.False);
+            Assert.That(screw.Tightness, Is.GreaterThan(0f).And.LessThan(1f));
+
+            head = player.View.WorldToScreenPoint(screw.transform.position);
+            yield return Pointer(head, true);
+            yield return Pointer(head, false);
+            Assert.That(interaction.Screwdriver.IsTurning, Is.True);
+            yield return Press(Key.F1);
+            yield return Press(Key.Escape);
+            Assert.That(interaction.Screwdriver.IsTurning, Is.False);
+            Assert.That(interaction.IsAtWorkbench, Is.True);
+        }
+        finally
+        {
+            if (original < 0) PlayerPrefs.DeleteKey(key);
+            else PlayerPrefs.SetInt(key, original);
+        }
     }
 
     [UnityTest]
@@ -210,6 +290,11 @@ public sealed class BrushFlowTests
         yield return Pointer(ScreenUV(patch, new Vector2(.2f, .5f)), true);
         yield return Pointer(new Vector2(-1000f, -1000f), true);
         Assert.That(brush.HasContact, Is.False);
+        Vector3 offPanel = brush.transform.position;
+        yield return Pointer(new Vector2(-600f, -1000f), true);
+        Assert.That(brush.HasContact, Is.False);
+        Assert.That(Vector3.Distance(offPanel, brush.transform.position), Is.GreaterThan(.04f),
+            "A lifted brush should follow the pointer through the gap to the tray.");
         yield return Pointer(ScreenUV(patch, new Vector2(.8f, .5f)), true);
         Assert.That(brush.HasContact, Is.True);
         Assert.That(patch.Cleanliness, Is.Zero, "No line may be painted across a contact break.");
@@ -329,6 +414,7 @@ public sealed class BrushFlowTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        restoreMode();
         var scene = SceneManager.GetActiveScene();
         SceneManager.SetActiveScene(SceneManager.CreateScene("BrushCleanup"));
         yield return SceneManager.UnloadSceneAsync(scene);

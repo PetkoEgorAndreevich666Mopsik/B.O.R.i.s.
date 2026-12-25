@@ -10,10 +10,11 @@ namespace BORis
         [SerializeField] AudioClip stopSound;
         AudioSource audioSource;
         Camera view;
-        RobotRepair repair;
+        System.Func<ScrewFastener, float, float> turn;
+        Transform slot;
         Vector2 previousOffset;
         bool hasPrevious;
-        float autoDirection, initialTightness, spin;
+        float autoDirection, initialTightness;
 
         public ScrewFastener Target { get; private set; }
         public bool IsTurning => Target != null;
@@ -34,14 +35,26 @@ namespace BORis
 
         public bool Begin(ScrewFastener screw, Camera camera, Vector2 pointer)
         {
+            var repair = screw ? screw.GetComponentInParent<RobotRepair>() : null;
+            if (repair && repair.CanTurn(screw, out _)) return Begin(screw, camera, pointer, repair.Turn);
             End();
-            if (screw == null || !screw.isActiveAndEnabled || camera == null) return false;
-            repair = screw.GetComponentInParent<RobotRepair>();
-            if (repair == null || !repair.CanTurn(screw, out _)) return false;
+            return false;
+        }
+
+        // Each assembly decides access and records the turn. The driver owns the
+        // gesture, spindle speed, travel, tool pose and tactile feedback for all of them.
+        internal bool Begin(ScrewFastener screw, Camera camera, Vector2 pointer,
+            System.Func<ScrewFastener, float, float> turnInAssembly)
+        {
+            End();
+            if (!screw || !screw.isActiveAndEnabled || screw.IsRemoved || !camera || turnInAssembly == null)
+                return false;
+            turn = turnInAssembly;
             Target = screw;
             autoDirection = !screw.IsTight && screw.IsTightening ? 1f : -1f;
             initialTightness = screw.Tightness;
-            spin = 0f;
+            // Cover screws nest their slot under the head. Drive screws use a direct child.
+            slot = screw.transform.Find("ScrewSlot") ?? screw.transform.Find("ScrewHead/ScrewSlot") ?? screw.transform;
             view = camera;
             SetColliders(false);
             previousOffset = pointer - (Vector2)view.WorldToScreenPoint(screw.transform.position);
@@ -52,7 +65,7 @@ namespace BORis
 
         public override void Drag(Vector2 pointer)
         {
-            if (Target == null || !Target.isActiveAndEnabled || Target.IsRemoved || repair == null) { End(); return; }
+            if (Target == null || !Target.isActiveAndEnabled || Target.IsRemoved) { End(); return; }
             Vector2 offset = pointer - (Vector2)view.WorldToScreenPoint(Target.transform.position);
             if (offset.sqrMagnitude < deadZone * deadZone)
             {
@@ -73,7 +86,7 @@ namespace BORis
 
         public void Scroll(float amount, Vector2 pointer)
         {
-            if (Target == null || repair == null || !float.IsFinite(amount) || amount == 0f) return;
+            if (Target == null || !float.IsFinite(amount) || amount == 0f) return;
             // Scroll is an impulse, not a rate; use the wheel direction across mouse delta units.
             ApplyTurn(Mathf.Sign(amount) * 45f);
             if (Target == null) return;
@@ -83,7 +96,7 @@ namespace BORis
 
         public void Hold(float deltaTime)
         {
-            if (Target == null || repair == null || !float.IsFinite(deltaTime) || deltaTime <= 0f) return;
+            if (Target == null || !float.IsFinite(deltaTime) || deltaTime <= 0f) return;
             ScrewFastener screw = Target;
             ApplyTurn(autoDirection * 900f * deltaTime);
             if (Target != null && autoDirection > 0f && screw.IsTight) End();
@@ -92,16 +105,26 @@ namespace BORis
         void ApplyTurn(float degrees)
         {
             ScrewFastener target = Target;
-            float applied = repair.Turn(target, degrees);
-            spin += applied;
+            float applied = turn(target, degrees);
             if (Mathf.Abs(applied) > .001f)
             {
                 bool reachedEnd = target.IsRemoved || target.IsTight;
                 if (reachedEnd || !audioSource.loop) audioSource.Stop();
                 audioSource.loop = !reachedEnd;
                 audioSource.clip = reachedEnd ? stopSound : turnSound;
-                audioSource.volume = reachedEnd ? .65f
-                    : Mathf.Clamp(Mathf.Abs(applied) / Mathf.Max(Time.unscaledDeltaTime, .001f) / 360f, .12f, .45f);
+                if (reachedEnd)
+                {
+                    // The tip lifts out lightly. A seated screw stops against the palm.
+                    audioSource.pitch = target.IsRemoved ? 1.12f : .87f;
+                    WorkshopMix.Set(audioSource, target.IsRemoved ? .43f : .65f);
+                }
+                else
+                {
+                    audioSource.pitch = applied < 0 ? .98f : 1.04f;
+                    float speed = Mathf.Abs(applied) / Mathf.Max(Time.unscaledDeltaTime, .001f);
+                    float pressure = Mathf.SmoothStep(.78f, 1f, target.Tightness);
+                    WorkshopMix.Set(audioSource, Mathf.Clamp(speed / 360f, .12f, .45f) * pressure);
+                }
                 if (audioSource.clip != null && !audioSource.isPlaying) audioSource.Play();
             }
             else if (audioSource.loop) audioSource.Stop();
@@ -111,14 +134,15 @@ namespace BORis
 
         void FollowScrew()
         {
-            transform.SetPositionAndRotation(Target.transform.position,
-                Target.transform.rotation * Quaternion.Euler(18f, 0f, -22f) * Quaternion.AngleAxis(spin, Vector3.up));
+            // The blade is at the model origin. The slot already carries both rotation and axial travel.
+            transform.SetPositionAndRotation(slot.position, slot.rotation);
         }
 
         public override void End()
         {
             Target = null;
-            repair = null;
+            turn = null;
+            slot = null;
             hasPrevious = false;
             if (audioSource != null && audioSource.loop) audioSource.Stop();
             RestorePose();

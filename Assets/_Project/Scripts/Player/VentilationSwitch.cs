@@ -15,8 +15,13 @@ namespace BORis
 
         public void Toggle()
         {
-            ventilation.mute = !ventilation.mute;
             WorkshopAudio.Play(WorkshopSound.ToolPickUp, .18f, transform.position);
+            SetPower(!IsOn);
+        }
+
+        internal void SetPower(bool on)
+        {
+            ventilation.mute = !on;
             UpdateEffects();
         }
 
@@ -24,7 +29,11 @@ namespace BORis
         {
             indicator.enabled = IsOn;
             if (IsOn)
+            {
+                var main = intakeParticles.main;
+                main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
                 intakeParticles.Play();
+            }
             else
                 intakeParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }

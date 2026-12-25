@@ -38,15 +38,38 @@ def tone(time, frequency):
     return math.sin(math.tau * time * frequency)
 
 
-def save(name, samples, peak):
+def save(name, samples, peak, folder=OUTPUT):
     levels = array("f", samples)
     scale = peak * 32767 / max(abs(level) for level in levels)
     pcm = array("h", (round(level * scale) for level in levels))
     if sys.byteorder != "little":
         pcm.byteswap()
-    with wave.open(str(OUTPUT / (name + ".wav")), "wb") as sound:
+    with wave.open(str(folder / (name + ".wav")), "wb") as sound:
         sound.setparams((1, 2, RATE, FRAMES, "NONE", ""))
         sound.writeframes(pcm.tobytes())
+
+
+def workshop_power():
+    # Every oscillator completes a whole number of cycles in the buffer.
+    # The gain ramps when the switch moves, never at the loop boundary.
+    folder = OUTPUT.parents[1] / "Resources/WorkshopSounds"
+    folder.mkdir(parents=True, exist_ok=True)
+    # A second gentle roll-off leaves the upper hiss to the ventilation loop.
+    bearings = low_pass(noise(707, 36, 260), 290)
+    vents = low_pass(noise(712, 180, 680), 390)
+    save("WorkshopPower", (
+        (.82 * bearings[i] + .15 * vents[i]) * (1 + .055 * tone(i / RATE, 3 / SECONDS))
+        + .026 * tone(i / RATE, 74) + .016 * tone(i / RATE, 148) + .009 * tone(i / RATE, 100)
+        for i in range(FRAMES)
+    ), .27, folder)
+    core = low_pass(noise(718, 80, 420), 535)
+    shell = low_pass(noise(719, 410, 1070), 720)
+    save("BenchBallast", (
+        .47 * core[i] + .076 * shell[i]
+        + (.034 * tone(i / RATE, 100) + .019 * tone(i / RATE, 200) + .005 * tone(i / RATE, 300))
+        * (1 + .064 * tone(i / RATE, 5 / SECONDS) + .025 * tone(i / RATE, 13 / SECONDS))
+        for i in range(FRAMES)
+    ), .23, folder)
 
 
 def main():
@@ -67,6 +90,7 @@ def main():
         sample * (.65 + .21 * tone(i / RATE, 2 / SECONDS) + .10 * tone(i / RATE, 5 / SECONDS))
         for i, sample in enumerate(wash)
     ), .23)
+    workshop_power()
 
 
 if __name__ == "__main__":

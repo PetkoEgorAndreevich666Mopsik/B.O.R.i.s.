@@ -12,6 +12,7 @@ using UnityEngine.UI;
 public sealed class RepairAssemblyFlowTests
 {
     readonly InputTestFixture fixture = new();
+    System.Action restoreHoldMode;
     Keyboard keyboard;
     Mouse mouse;
     PlayerController player;
@@ -23,6 +24,7 @@ public sealed class RepairAssemblyFlowTests
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        restoreHoldMode = PlayInput.UseHoldMode();
         fixture.Setup();
         moveStep = 0;
         keyboard = InputSystem.AddDevice<Keyboard>();
@@ -114,7 +116,8 @@ public sealed class RepairAssemblyFlowTests
 
     IEnumerator Pointer(Vector2 position, bool down)
     {
-        InputSystem.QueueStateEvent(mouse, new MouseState {position=position,buttons=down ? (ushort)1 : (ushort)0});
+        PlayInput.Move(mouse, position);
+        PlayInput.Set(mouse.leftButton, down);
         yield return null; yield return null;
     }
 
@@ -148,6 +151,7 @@ public sealed class RepairAssemblyFlowTests
             yield return Pointer(target, true);
             Assert.That(interaction.DropAnchor, Is.SameAs(part.InstallationAnchor), interaction.Feedback);
             yield return Pointer(target, false);
+            yield return PlayInput.WaitForPlacement(interaction);
         }
         else yield return new WaitForSeconds(.6f);
         Assert.That(interaction.HeldPart, Is.Null);
@@ -436,6 +440,7 @@ public sealed class RepairAssemblyFlowTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        restoreHoldMode?.Invoke();
         var scene = SceneManager.GetActiveScene();
         SceneManager.SetActiveScene(SceneManager.CreateScene("AssemblyCleanup"));
         yield return SceneManager.UnloadSceneAsync(scene);

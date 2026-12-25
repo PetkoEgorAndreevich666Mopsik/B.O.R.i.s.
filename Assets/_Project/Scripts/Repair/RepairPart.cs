@@ -26,6 +26,8 @@ namespace BORis
         float nextImpact;
 
         public RepairPartKind Kind => kind;
+        bool OnMira => GetComponentInParent<RobotRepair>()?.IsMira == true;
+        WorkshopSound Landing => kind == RepairPartKind.Cover ? WorkshopSound.LidInTray : WorkshopSound.ModuleOnMat;
         public string DisplayName => displayName;
         public bool Faulty => faulty;
         public bool IsInstalled => installed;
@@ -78,6 +80,7 @@ namespace BORis
             body.solverIterations = 10;
             audioSource = GetComponent<AudioSource>();
             if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
+            WorkshopMix.Set(audioSource, 1f);
             audioSource.playOnAwake = false;
             var bench = GetComponentInParent<Workbench>();
             if (bench != null)
@@ -208,34 +211,58 @@ namespace BORis
             Physics.SyncTransforms();
         }
 
-        public bool StowOnTray()
+        public bool StowOnTray(bool keepSupported = false)
         {
             if (installed || trayAnchor == null || IsStowing) return false;
-            StartCoroutine(Stow());
+            StartCoroutine(Stow(keepSupported));
             return true;
         }
 
-        public void PlaceOnTable(Vector3 point)
+        public bool PlaceOnTable(Vector3 point)
         {
-            if (installed || IsStowing || tableSurface == null) return;
+            if (installed || IsStowing || tableSurface == null) return false;
+            point.y = Mathf.Max(point.y, tableSurface.bounds.max.y);
+            if (!new PartPlacement(this).TablePose(point, out var target)) return false;
             SetSupported(true);
-            transform.SetPositionAndRotation(point, trayAnchor != null ? trayAnchor.rotation : Quaternion.identity);
-            SynchronizePhysicsPose();
-            Bounds bounds = new(transform.position, Vector3.zero);
-            foreach (Collider collider in GetComponentsInChildren<Collider>())
-                if (collider.enabled && !collider.isTrigger) bounds.Encapsulate(collider.bounds);
-            transform.position += Vector3.up * (tableSurface.bounds.max.y + .006f - bounds.min.y);
+            transform.SetPositionAndRotation(target.position, target.rotation);
             SynchronizePhysicsPose();
             Physics.SyncTransforms();
+            if (OnMira) WorkshopAudio.Play(Landing, .12f, transform.position);
+            return true;
         }
 
-        System.Collections.IEnumerator Stow()
+        internal void ParkOnTray()
+        {
+            if (installed || trayAnchor == null) return;
+            SetSupported(true);
+            transform.SetPositionAndRotation(trayAnchor.position + Vector3.up * .06f, trayAnchor.rotation);
+            SynchronizePhysicsPose();
+            Collider floor = trayAnchor.Find("TrayBottom")?.GetComponent<Collider>();
+            if (floor != null)
+            {
+                Physics.SyncTransforms();
+                float bottom = float.PositiveInfinity;
+                foreach (Collider surface in GetComponentsInChildren<Collider>())
+                    if (surface.enabled && !surface.isTrigger && surface.GetComponent<DirtPatch>() == null
+                        && surface.GetComponentInParent<ScrewFastener>() == null)
+                        bottom = Mathf.Min(bottom, surface.bounds.min.y);
+                if (float.IsFinite(bottom)) transform.position += Vector3.up * (floor.bounds.max.y + .002f - bottom);
+                SynchronizePhysicsPose();
+            }
+        }
+
+        System.Collections.IEnumerator Stow(bool keepSupported)
         {
             IsStowing = true;
             SetSupported(true);
             Vector3 start = transform.position;
             Quaternion rotation = transform.rotation;
             Vector3 destination = trayAnchor.position + Vector3.up * .06f;
+            if (keepSupported)
+            {
+                ParkOnTray();
+                destination = transform.position;
+            }
             for (float t = 0f; t < 1f; t += Time.deltaTime / .28f)
             {
                 float eased = 1f - Mathf.Pow(1f - t, 3f);
@@ -246,8 +273,14 @@ namespace BORis
             }
             transform.SetPositionAndRotation(destination, trayAnchor.rotation);
             SynchronizePhysicsPose();
-            SetSupported(false);
+            SetSupported(keepSupported);
             IsStowing = false;
+            if (OnMira)
+            {
+                // A loose part will make its own contact during the final short fall.
+                if (keepSupported) WorkshopAudio.Play(Landing, .12f, transform.position);
+                yield break;
+            }
             AudioClip sound = releaseSound;
             if (sound == null) sound = GetComponentInParent<RobotRepair>()?.Cover?.releaseSound;
             if (sound != null) audioSource.PlayOneShot(sound, .4f);
@@ -265,6 +298,14 @@ namespace BORis
         {
             float speed = collision.relativeVelocity.magnitude;
             if (installed || IsSupported || speed < .3f || Time.unscaledTime < nextImpact) return;
+            if (OnMira)
+            {
+                bool inTray = trayAnchor != null && collision.collider.transform.IsChildOf(trayAnchor);
+                WorkshopAudio.Play(Landing,
+                    Mathf.Clamp(speed * (inTray ? .25f : .14f), .08f, .35f), transform.position);
+                nextImpact = Time.unscaledTime + .15f;
+                return;
+            }
             AudioClip sound = releaseSound;
             var owner = GetComponentInParent<RobotRepair>();
             if (sound == null && owner != null && owner.Cover != null) sound = owner.Cover.releaseSound;
@@ -274,7 +315,7 @@ namespace BORis
             nextImpact = Time.unscaledTime + .15f;
         }
 
-        internal void Place(bool inRobot)
+        internal void Place(bool inRobot, bool playSound = true)
         {
             bool extracted = installed && !inRobot;
             bool inserted = !installed && inRobot;
@@ -288,8 +329,8 @@ namespace BORis
                     transform.rotation = Quaternion.AngleAxis(-12f, installationAnchor.right) * transform.rotation;
             }
             RestorePose();
-            if (extracted) WorkshopAudio.Play(WorkshopSound.PartPickUp, .2f, transform.position);
-            if (inserted)
+            if (extracted && playSound) WorkshopAudio.Play(WorkshopSound.PartPickUp, .2f, transform.position);
+            if (inserted && playSound)
             {
                 WorkshopAudio.Play(WorkshopSound.PartInstall, .24f, transform.position);
                 AudioClip sound = releaseSound;
@@ -298,7 +339,7 @@ namespace BORis
             }
         }
 
-        internal void RefreshRelease()
+        internal void RefreshRelease(bool playSound = true)
         {
             if (kind != RepairPartKind.Cover || !installed) return;
             bool released = screws.Length > 0;
@@ -306,7 +347,7 @@ namespace BORis
             if (released == IsReleased) return;
             IsReleased = released;
             RestorePose();
-            if (released && releaseSound != null)
+            if (released && playSound && releaseSound != null)
             {
                 var audio = GetComponent<AudioSource>();
                 if (audio != null) audio.PlayOneShot(releaseSound, .7f);

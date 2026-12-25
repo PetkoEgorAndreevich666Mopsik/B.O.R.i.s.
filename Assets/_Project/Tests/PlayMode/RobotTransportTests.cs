@@ -41,7 +41,8 @@ public static class EquipmentTestFlow
         while (window.Phase != ServiceWindowPhase.ParcelReady && Time.realtimeSinceStartup < deadline)
             yield return null;
         Assert.That(window.Phase, Is.EqualTo(ServiceWindowPhase.ParcelReady));
-        Assert.That(window.Robot, Is.Null);
+        Assert.That(window.Robot, Is.SameAs(session.ActiveRobot));
+        Assert.That(session.VisitorRobot, Is.Null);
         var parcel = GameObject.Find("SolderingStationParcel").GetComponent<Collider>();
         Assert.That(window.TryTakeParcel(parcel), Is.True);
         window.CancelParcel();
@@ -57,6 +58,8 @@ public static class EquipmentTestFlow
 public sealed class RobotTransportTests
 {
     readonly InputTestFixture fixture = new();
+    const string HoldModeKey = "BORis.Input.ToggleHold";
+    int previousMode;
     WorkshopSession session;
     Workbench workbench;
     PlayerController player;
@@ -67,6 +70,8 @@ public sealed class RobotTransportTests
     public IEnumerator SetUp()
     {
         fixture.Setup();
+        previousMode = PlayerPrefs.GetInt(HoldModeKey, -1);
+        PlayerPrefs.SetInt(HoldModeKey, 0);
         mouse = InputSystem.AddDevice<Mouse>();
         keyboard = InputSystem.AddDevice<Keyboard>();
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/WorkshopPrototype.unity");
@@ -168,13 +173,57 @@ public sealed class RobotTransportTests
         Face(workbench.transform.position + Vector3.up * 1.1f);
         InputSystem.QueueStateEvent(mouse, new MouseState());
         yield return null;
-        yield return null;
+        yield return new WaitUntil(() => !session.Transport.IsCarrying,
+            System.TimeSpan.FromSeconds(2), () => Assert.Fail("Robot never landed"));
         Assert.That(session.Transport.IsCarrying, Is.False);
         Assert.That(workbench.HasRobot, Is.True);
         Assert.That(session.ActiveRobot, Is.SameAs(robot));
         AssertInstalledPartsAttached(robot, "mouse release onto workbench");
         Assert.That(workbench.Enter(player.View), Is.True);
         workbench.Exit();
+    }
+
+    [UnityTest]
+    public IEnumerator LandingChecksOuterEdgeAndRestoresCarryOnBlockedDrop()
+    {
+        player.GetComponent<InteractionController>().enabled = false;
+        var transport = session.Transport;
+        var robot = session.ActiveRobot;
+        workbench.PositionRobot(null);
+        var home = robot.transform.position;
+        var shell = robot.InspectionPivot.GetComponentInChildren<Renderer>().bounds;
+        foreach (var renderer in robot.InspectionPivot.GetComponentsInChildren<MeshRenderer>())
+            if (renderer.enabled && !renderer.forceRenderingOff && renderer.bounds.max.x > shell.max.x)
+                shell = renderer.bounds;
+        var blocker = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        blocker.transform.localScale = Vector3.one * .05f;
+        var point = shell.center;
+        point.x = shell.max.x - .01f;
+        blocker.transform.position = point;
+        var mat = workbench.transform.Find("ServiceMat").GetComponent<Collider>();
+        var ray = new Ray(mat.bounds.center + Vector3.up * .5f, Vector3.down);
+        Assert.That(transport.TryPickUp(out string reason), Is.True, reason);
+        Assert.That(robot.transform.position, Is.EqualTo(home), "Pickup must not warp to reception");
+        Physics.SyncTransforms();
+        Assert.That(transport.PreviewDrop(ray, 1), Is.Null, "A free centre does not guarantee a free edge");
+        Assert.That(transport.Blocked, Is.True);
+        Assert.That(transport.TryDrop(ray, 1), Is.False);
+        Assert.That(workbench.HasRobot, Is.True);
+        Assert.That(robot.transform.position, Is.EqualTo(home));
+        blocker.SetActive(false);
+        Object.Destroy(blocker);
+        Assert.That(transport.TryPickUp(out reason), Is.True, reason);
+        Assert.That(transport.PreviewDrop(ray, 1), Is.EqualTo(workbench.transform));
+        float until = Time.time + .22f;
+        while (Time.time < until)
+        {
+            transport.Follow(player.View);
+            yield return null;
+        }
+        Assert.That(robot.transform.position.y, Is.GreaterThan(home.y + .015f));
+        transport.CancelCarry();
+        Assert.That(robot.transform.position, Is.EqualTo(home));
+        AssertInstalledPartsAttached(robot, "cancelled hover");
     }
 
     [UnityTest]
@@ -221,5 +270,10 @@ public sealed class RobotTransportTests
     }
 
     [TearDown]
-    public void TearDown() => fixture.TearDown();
+    public void TearDown()
+    {
+        if (previousMode < 0) PlayerPrefs.DeleteKey(HoldModeKey);
+        else PlayerPrefs.SetInt(HoldModeKey, previousMode);
+        fixture.TearDown();
+    }
 }

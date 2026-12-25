@@ -12,6 +12,7 @@ using UnityEngine.UI;
 public sealed class WorkbenchInspectionTests
 {
     readonly InputTestFixture fixture = new();
+    System.Action restoreHoldMode;
     Keyboard keyboard;
     Mouse mouse;
     PlayerController player;
@@ -24,6 +25,7 @@ public sealed class WorkbenchInspectionTests
     [UnitySetUp]
     public IEnumerator SetUp()
     {
+        restoreHoldMode = PlayInput.UseHoldMode();
         fixture.Setup();
         keyboard = InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
@@ -51,7 +53,7 @@ public sealed class WorkbenchInspectionTests
         body.enabled = true;
         Physics.SyncTransforms();
         yield return null;
-        yield return WorkshopTestInput.Interact(0f);
+        yield return PlayInput.Click();
         Assert.That(interaction.IsAtWorkbench, Is.True, $"Ray at {target}. Workbench pointed: {interaction.PointedWorkbench != null}. {interaction.Feedback}");
     }
 
@@ -100,7 +102,14 @@ public sealed class WorkbenchInspectionTests
         Vector3 center = body.position;
         Quaternion rotation = body.rotation;
         workbench.UpdateView(new Vector2(180f, 0f), 0f);
-        Assert.That(Vector3.Distance(center, body.position), Is.LessThan(.001f), "The torso must rotate in place.");
+        Vector3 displacement = body.position - center;
+        Vector3 up = workbench.transform.up;
+        Assert.That(Vector3.ProjectOnPlane(displacement, up).magnitude, Is.LessThan(.001f),
+            "Turning the torso must not move its pivot across the mat.");
+        Assert.That(Vector3.Dot(displacement, up), Is.GreaterThanOrEqualTo(-.001f));
+        if (displacement.magnitude > .001f)
+            Assert.That(BodyClearance(), Is.EqualTo(.025f).Within(.001f),
+                "Only lift as far as required to clear the mat.");
         Quaternion expected = Quaternion.AngleAxis(-180f * .35f, player.View.transform.up) * rotation;
         Assert.That(Quaternion.Angle(expected, body.rotation), Is.LessThan(.05f), "Horizontal motion follows the screen's up axis.");
         workbench.AlignInspection();
@@ -145,7 +154,10 @@ public sealed class WorkbenchInspectionTests
         yield return new WaitForSeconds(1f);
         Assert.That(Vector3.Distance(cameraPosition, player.View.transform.position), Is.LessThan(.001f));
         Assert.That(Quaternion.Angle(cameraRotation, player.View.transform.rotation), Is.LessThan(.1f));
-        Assert.That(Vector3.Distance(rootPosition, root.position), Is.LessThan(.001f));
+        Vector3 positionCorrection = root.position - rootPosition;
+        Assert.That(Vector3.Cross(positionCorrection, workbench.transform.up).magnitude, Is.LessThan(.001f),
+            "Clearance correction may only lift the robot away from the workbench.");
+        Assert.That(Vector3.Dot(positionCorrection, workbench.transform.up), Is.GreaterThanOrEqualTo(0f));
         Assert.That(Quaternion.Angle(initial, root.rotation), Is.GreaterThan(10f));
         Assert.That(Vector3.Distance(trayPosition, robot.Cover.TrayAnchor.position), Is.LessThan(.001f));
         Assert.That(Vector3.Distance(sparePosition, spare.transform.position), Is.LessThan(.001f));
@@ -208,6 +220,34 @@ public sealed class WorkbenchInspectionTests
         Assert.That(Vector3.Distance(robotRestPosition, robot.InspectionPivot.position), Is.LessThan(.001f));
     }
 
+    float BodyClearance()
+    {
+        Collider surface = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        Vector3 up = workbench.transform.up.normalized;
+        float Extent(Bounds b) => Mathf.Abs(up.x) * b.extents.x + Mathf.Abs(up.y) * b.extents.y + Mathf.Abs(up.z) * b.extents.z;
+        float top = Vector3.Dot(surface.bounds.center, up) + Extent(surface.bounds);
+        // Measure the moving body, independently of the fixed platform and screw tray.
+        var moving = robot.InspectionPivot.GetComponentsInChildren<Renderer>()
+            .Concat(robot.GetComponentsInChildren<RepairPart>().Where(p => p.IsInstalled)
+                .SelectMany(p => p.GetComponentsInChildren<Renderer>()));
+        return moving.Where(r => r.enabled && !r.forceRenderingOff)
+            .Min(r => Vector3.Dot(r.bounds.center, up) - Extent(r.bounds)) - top;
+    }
+
+    [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator RotationAndZoomNeverPushRobotThroughWorkbench()
+    {
+        yield return new WaitForSeconds(1.5f);
+        Vector2[] turns = { new(0f, 240f), new(240f, 0f), new(170f, -210f), new(-240f, 120f) };
+        foreach (Vector2 turn in turns)
+        {
+            workbench.UpdateView(turn, -1f);
+            Physics.SyncTransforms();
+            Assert.That(BodyClearance(), Is.GreaterThanOrEqualTo(.024f),
+                $"Robot crossed the workbench after rotation {turn}.");
+        }
+    }
+
     [UnityTest, Category("WorkbenchRepair")]
     public IEnumerator LoosePartInspectionCentersPartAndRestoresItsTablePose()
     {
@@ -267,6 +307,7 @@ public sealed class WorkbenchInspectionTests
     [UnityTearDown]
     public IEnumerator TearDown()
     {
+        restoreHoldMode?.Invoke();
         var scene = SceneManager.GetActiveScene();
         SceneManager.SetActiveScene(SceneManager.CreateScene("InspectionCleanup"));
         yield return SceneManager.UnloadSceneAsync(scene);

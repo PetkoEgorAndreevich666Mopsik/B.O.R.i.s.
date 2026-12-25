@@ -64,45 +64,56 @@ public sealed class MainMenuFlowTests
 {
     readonly InputTestFixture fixture = new();
     Mouse mouse;
+    const string HoldModeKey = "BORis.Input.ToggleHold";
+    int previousHoldMode;
 
     [UnitySetUp]
     public IEnumerator SetUp()
     {
         fixture.Setup();
+        previousHoldMode = PlayerPrefs.GetInt(HoldModeKey, -1);
+        PlayerPrefs.SetInt(HoldModeKey, 0);
         InputSystem.AddDevice<Keyboard>();
         mouse = InputSystem.AddDevice<Mouse>();
-        Assert.That(new WorkshopProgressStore(WorkshopProgressStore.DefaultPath).TrySave(NewGameProgressTests.OldProgress(), out _), Is.True);
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
         yield return null;
         yield return null;
     }
 
     static Button ButtonNamed(string name) => Object.FindObjectsByType<Button>().Single(b => b.name == name);
+    static byte[] SeedLegacyOrder()
+    {
+        var store = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
+        Assert.That(store.TrySave(NewGameProgressTests.OldProgress(), out var reason), Is.True, reason);
+        return File.ReadAllBytes(store.FilePath);
+    }
+
     static void Click(Button button) => ExecuteEvents.Execute(button.gameObject,
         new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerClickHandler);
 
     [UnityTest]
-    public IEnumerator MenuHasFiveCenteredButtonsAndUnavailableEntriesCannotStartAnything()
+    public IEnumerator FirstVisitHasFourActionsCreditsAndCancellableExit()
     {
-        Assert.That(Object.FindObjectsByType<Button>().Length, Is.EqualTo(5));
-        foreach (var button in Object.FindObjectsByType<Button>())
-            Assert.That(button.GetComponent<RectTransform>().anchoredPosition.x, Is.Zero);
-        Assert.That(Cursor.visible, Is.True);
-        Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None));
-        foreach (string name in new[] { "ContinueButton", "CreditsButton" })
+        CollectionAssert.AreEquivalent(new[] { "NewGameButton", "SettingsButton", "CreditsButton", "QuitButton" },
+            Object.FindObjectsByType<Button>().Select(b => b.name));
+        Assert.That(Cursor.visible && Cursor.lockState == CursorLockMode.None, Is.True);
+        yield return MenuCapture("01-first");
+        Click(ButtonNamed("CreditsButton"));
+        yield return MenuCapture("02-credits");
+        CollectionAssert.AreEqual(new[]
         {
-            var button = ButtonNamed(name);
-            Assert.That(button.interactable, Is.False);
-            Assert.That(button.GetComponentInChildren<Text>().text, Does.Not.Contain("РАЗРАБОТКЕ"));
-            Click(button);
-        }
-        Assert.That(ButtonNamed("SettingsButton").interactable, Is.True);
+            "Авторы", "Бакалдин Кирилл\nМадреимов Алан\nПетько Егор\nТрепов Михаил",
+            "Esc     Назад"
+        }, GameObject.Find("Credits").GetComponentsInChildren<Text>().Select(t => t.text));
+        Click(ButtonNamed("ReturnButton"));
+        Click(ButtonNamed("QuitButton"));
+        Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("CancelButton"));
+        yield return MenuCapture("03-quit");
+        Click(ButtonNamed("CancelButton"));
         yield return null;
         Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("main_menu"));
-        var store = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
-        Assert.That(store.TryLoad(out var progress, out _), Is.True);
-        Assert.That(progress.balance, Is.EqualTo(999));
-        Assert.That(ButtonNamed("QuitButton").onClick.GetPersistentMethodName(0), Is.EqualTo(nameof(MainMenu.Quit)));
+        Assert.That(File.Exists(WorkshopProfiles.PathFor(1)), Is.False);
+        Assert.That(File.Exists(WorkshopProgressStore.DefaultPath), Is.False);
     }
 
     [UnityTest]
@@ -111,31 +122,16 @@ public sealed class MainMenuFlowTests
         var start = ButtonNamed("NewGameButton");
         var settings = ButtonNamed("SettingsButton");
         var quit = ButtonNamed("QuitButton");
-        foreach (var button in new[] { start, settings, quit })
-        {
-            yield return Hover(button);
-            var label = button.GetComponentInChildren<Text>();
-            Vector2 local = label.rectTransform.rect.center + Vector2.right * (label.preferredWidth * .5f + 12f);
-            Vector2 besideText = RectTransformUtility.WorldToScreenPoint(null, label.rectTransform.TransformPoint(local));
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = besideText, delta = besideText - mouse.position.ReadValue() });
-            yield return new WaitForSecondsRealtime(.2f);
-            Assert.That(button.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(button.colors.normalColor),
-                "Empty space beside " + button.name + " must not highlight it.");
-        }
         EventSystem.current.SetSelectedGameObject(start.gameObject);
         yield return Hover(settings);
-        Assert.That(EventSystem.current.currentSelectedGameObject, Is.Null);
+        Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(settings.gameObject));
         Assert.That(start.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(start.colors.normalColor));
         Assert.That(settings.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(settings.colors.highlightedColor));
-        yield return Hover(ButtonNamed("ContinueButton"));
-        Assert.That(settings.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(settings.colors.normalColor));
-        Assert.That(ButtonNamed("ContinueButton").interactable, Is.False);
         EventSystem.current.SetSelectedGameObject(start.gameObject);
         ExecuteEvents.Execute(start.gameObject,
             new AxisEventData(EventSystem.current) { moveDir = MoveDirection.Down, moveVector = Vector2.down }, ExecuteEvents.moveHandler);
         Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(settings.gameObject));
         yield return Hover(quit);
-        Assert.That(settings.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(settings.colors.normalColor));
         Assert.That(quit.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(quit.colors.highlightedColor));
         Click(settings);
         yield return null;
@@ -145,136 +141,1789 @@ public sealed class MainMenuFlowTests
         Assert.That(start.targetGraphic.canvasRenderer.GetColor(), Is.EqualTo(start.colors.normalColor));
     }
 
+    IEnumerator MenuCapture(string name)
+    {
+        yield return new WaitForSecondsRealtime(.52f);
+        var canvas = GameObject.Find("MenuCanvas").GetComponent<Canvas>();
+        var backdrop = GameObject.Find("Illustration").GetComponent<RawImage>();
+        if (backdrop.texture.name is "room" or "morning")
+            yield return new WaitUntil(() => backdrop.color.a == 0,
+                TimeSpan.FromSeconds(2), () => Assert.Fail("The workshop backdrop did not fade in"));
+        Canvas.ForceUpdateCanvases();
+        foreach (var text in canvas.GetComponentsInChildren<Text>())
+        {
+            if (text.text.Length == 0 || !text.font || text.resizeTextForBestFit) continue;
+            Assert.That(text.preferredHeight, Is.LessThanOrEqualTo(text.rectTransform.rect.height + 2), text.name + " " + text.text);
+        }
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BORIS_EVIDENCE"))) yield break;
+        var camera = Camera.main;
+        int mask = camera.cullingMask;
+        try
+        {
+            // This camera normally shows only a clear colour behind the overlay.
+            camera.cullingMask = ~0;
+            SaveFrame(camera, canvas.GetComponentInChildren<Text>(), name, true);
+        }
+        finally { camera.cullingMask = mask; }
+    }
+
+    static void SeedSlot(int slot, string order, int day)
+    {
+        bool active = day > 1;
+        var state = new WorkshopProgress
+        {
+            version = 2, day = day, playSeconds = day * 962, nextOrder = order,
+            hasSolderingStation = true, activeOrder = active ? order : null,
+            activeInstance = active ? Guid.NewGuid().ToString("N") : null,
+            coast = new CoastalWeather.State { started = active, hour = 18.7f, storm = active ? .75f : 0 },
+            introductionAtWorkbench = active && order == "boris-introduction",
+            introductionCoverParked = active && order == "boris-introduction",
+            customer = new CustomerRepair { location = order == "A-001" ? CustomerLocation.Workbench : CustomerLocation.Reception }
+        };
+        Assert.That(new WorkshopProgressStore(WorkshopProfiles.PathFor(slot), 2).TryReset(state, out var error), Is.True, error);
+    }
+
+    [UnityTest]
+    public IEnumerator PhotosGuardTheFirstRevealAndContinueUsesLastPlayedSlot()
+    {
+        SeedSlot(1, "boris-introduction", 2);
+        SeedSlot(2, "A-001", 3);
+        Assert.That(WorkshopProfiles.TrySelect(2, out _), Is.True);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return MenuCapture("04-return");
+        Assert.That(GameObject.Find("Illustration").GetComponent<RawImage>().texture.name, Is.EqualTo("room"));
+        Click(ButtonNamed("LoadButton"));
+        yield return MenuCapture("05-photos");
+        Assert.That(ButtonNamed("Slot1").GetComponentInChildren<RawImage>().texture.name, Is.EqualTo("case"));
+        Assert.That(ButtonNamed("Slot2").GetComponentInChildren<RawImage>().texture.name, Is.EqualTo("room"));
+        Assert.That(ButtonNamed("Slot3").GetComponentInChildren<RawImage>(), Is.Null);
+        Click(ButtonNamed("Slot1"));
+        yield return WaitForWorkshop();
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().ActiveRobot.Cover.IsInstalled, Is.False);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return MenuCapture("06-boris");
+        Assert.That(GameObject.Find("Illustration").GetComponent<RawImage>().texture.name, Is.EqualTo("case"));
+        Click(ButtonNamed("ContinueButton"));
+        yield return WaitForWorkshop();
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().SavePath, Is.EqualTo(WorkshopProfiles.PathFor(1)));
+    }
+
+    [UnityTest]
+    public IEnumerator LoadingCardKeepsItsSlotDuringMusicFade()
+    {
+        SeedSlot(1, "boris-introduction", 1);
+        SeedSlot(2, "boris-introduction", 2);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        Click(ButtonNamed("LoadButton"));
+        Click(ButtonNamed("Slot2"));
+        Assert.That(WorkshopProfiles.TrySelect(1, out _), Is.True);
+        yield return WaitForWorkshop();
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().SavePath, Is.EqualTo(WorkshopProfiles.PathFor(2)));
+    }
+
+    [UnityTest]
+    public IEnumerator KeyboardOpensCardsAndEscKeepsSelectionAndProgress()
+    {
+        SeedSlot(1, "boris-introduction", 1);
+        SeedSlot(2, "A-001", 3);
+        var store = new WorkshopProgressStore(WorkshopProfiles.PathFor(2), 2);
+        Assert.That(store.TryLoad(out var mira, out _), Is.True);
+        mira.coast.hour = 9.25f;
+        mira.coast.storm = 0;
+        Assert.That(store.TrySave(mira, out _), Is.True);
+        Assert.That(WorkshopProfiles.TrySelect(2, out _), Is.True);
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return MenuCapture("10-morning");
+        Assert.That(GameObject.Find("Illustration").GetComponent<RawImage>().texture.name, Is.EqualTo("morning"));
+        // The Editor may move the pointer off the menu when its Game view gains focus.
+        // Start the keyboard sequence on Continue, just as a player hovering it would.
+        yield return Hover(ButtonNamed("ContinueButton"));
+        Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(ButtonNamed("ContinueButton").gameObject));
+        yield return KeyStroke(Key.DownArrow);
+        Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("NewGameButton"));
+        yield return KeyStroke(Key.DownArrow);
+        yield return KeyStroke(Key.Enter);
+        Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("Slot2"));
+        yield return KeyStroke(Key.LeftArrow);
+        Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("Slot1"));
+        yield return KeyStroke(Key.Escape);
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(2));
+        Assert.That(ButtonNamed("ContinueButton").isActiveAndEnabled, Is.True);
+        Click(ButtonNamed("QuitButton"));
+        yield return KeyStroke(Key.Escape);
+        Assert.That(ButtonNamed("ContinueButton").isActiveAndEnabled, Is.True);
+        Click(ButtonNamed("LoadButton"));
+        Click(ButtonNamed("Slot3"));
+        yield return WaitForWorkshop();
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(3));
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().Arrival.InPrelude, Is.True);
+    }
+
+    IEnumerator KeyStroke(Key key)
+    {
+        var button = Keyboard.current[key];
+        PlayInput.Set(button, true);
+        yield return null;
+        yield return null;
+        PlayInput.Set(button, false);
+        yield return null;
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator ReplacementRequiresChoiceAndConfirmation()
+    {
+        SeedSlot(1, "boris-introduction", 1);
+        SeedSlot(2, "boris-introduction", 2);
+        SeedSlot(3, "A-001", 3);
+        var images = Enumerable.Range(1, 3).Select(i => File.ReadAllBytes(WorkshopProfiles.PathFor(i))).ToArray();
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        Click(ButtonNamed("NewGameButton"));
+        yield return MenuCapture("07-replace");
+        var bounds = ((RectTransform)ButtonNamed("Slot2").transform).anchoredPosition.y - 245;
+        Click(ButtonNamed("Slot2"));
+        yield return MenuCapture("08-confirm");
+        var confirm = ((RectTransform)ButtonNamed("ConfirmButton").transform);
+        Assert.That(confirm.anchoredPosition.y + confirm.rect.height / 2, Is.LessThan(bounds),
+            "A double-click on the photo must not confirm replacement.");
+        Click(ButtonNamed("CancelButton"));
+        for (int i = 1; i <= 3; i++)
+            CollectionAssert.AreEqual(images[i - 1], File.ReadAllBytes(WorkshopProfiles.PathFor(i)));
+        Click(ButtonNamed("Slot2"));
+        using (new FileStream(WorkshopProfiles.PathFor(2), FileMode.Open, FileAccess.Read, FileShare.None))
+            Click(ButtonNamed("ConfirmButton"));
+        yield return MenuCapture("09-locked");
+        Assert.That(GameObject.Find("Status").GetComponent<Text>().text, Is.Not.Empty);
+        CollectionAssert.AreEqual(images[1], File.ReadAllBytes(WorkshopProfiles.PathFor(2)));
+        string selection = Path.ChangeExtension(WorkshopProfiles.LegacyPath, "selected");
+        using (new FileStream(selection + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+            Click(ButtonNamed("ConfirmButton"));
+        CollectionAssert.AreEqual(images[1], File.ReadAllBytes(WorkshopProfiles.PathFor(2)));
+        Click(ButtonNamed("ConfirmButton"));
+        yield return WaitForWorkshop();
+        Assert.That(Object.FindAnyObjectByType<WorkshopSession>().Day, Is.EqualTo(1));
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(2));
+        foreach (int i in new[] { 1, 3 })
+            CollectionAssert.AreEqual(images[i - 1], File.ReadAllBytes(WorkshopProfiles.PathFor(i)));
+    }
+
     IEnumerator Hover(Button button)
     {
         Vector2 position = RectTransformUtility.WorldToScreenPoint(null, button.transform.position);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = position, delta = position - mouse.position.ReadValue() });
+        PlayInput.Move(mouse, position);
+        yield return new WaitUntil(() => (mouse.position.ReadValue() - position).sqrMagnitude < 1,
+            TimeSpan.FromSeconds(2), () => Assert.Fail("Pointer did not reach " + button.name));
         yield return null;
         yield return new WaitForSecondsRealtime(.2f);
     }
 
     [UnityTest]
-    public IEnumerator SettingsDropdownRowsAreReadableAndSelectAnOption()
+    public IEnumerator SettingsRowsAreReadableAndSelectAnOption()
     {
+        using var preferences = new SettingsSnapshot();
         Click(ButtonNamed("SettingsButton"));
-        yield return null;
-        foreach (var dropdown in Object.FindObjectsByType<Dropdown>())
+        yield return MenuCapture("11-display");
+        foreach (string name in new[] { "ScreenMode", "Resolution", "Quality", "FrameRate", "VSync" })
         {
-            ExecuteEvents.Execute(dropdown.gameObject,
-                new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerClickHandler);
-            yield return new WaitForSecondsRealtime(.2f);
-            var list = GameObject.Find("Dropdown List");
-            Assert.That(list, Is.Not.Null);
-            var rows = list.GetComponentsInChildren<Toggle>();
-            Assert.That(rows.Length, Is.EqualTo(dropdown.options.Count));
-            var scroll = list.GetComponent<ScrollRect>();
-            if (scroll.content.rect.height > scroll.viewport.rect.height + 96f)
-            {
-                scroll.verticalNormalizedPosition = 1f;
-                Canvas.ForceUpdateCanvases();
-                float before = scroll.content.anchoredPosition.y;
-                ExecuteEvents.Execute(scroll.gameObject,
-                    new PointerEventData(EventSystem.current) { scrollDelta = new Vector2(0f, -6f) }, ExecuteEvents.scrollHandler);
-                Assert.That(scroll.content.anchoredPosition.y - before, Is.InRange(64f, 128f),
-                    "One wheel notch should move two to four rows.");
-            }
-            foreach (var row in rows)
-            {
-                var label = row.GetComponentInChildren<Text>();
-                Assert.That(label.text, Is.Not.Empty);
-                Assert.That(label.font, Is.Not.Null);
-                Assert.That(label.preferredHeight, Is.LessThanOrEqualTo(label.rectTransform.rect.height));
-                var selection = row.graphic.rectTransform;
-                Assert.That(selection.rect.width, Is.EqualTo(((RectTransform)row.transform).rect.width).Within(.1f));
-                Assert.That(selection.rect.height, Is.EqualTo(((RectTransform)row.transform).rect.height).Within(.1f));
-                Assert.That(row.graphic.transform.GetSiblingIndex(), Is.LessThan(label.transform.GetSiblingIndex()));
-            }
-            int selected = dropdown.value == 0 && rows.Length > 1 ? 1 : 0;
-            ExecuteEvents.Execute(rows[selected].gameObject,
-                new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerClickHandler);
-            float deadline = Time.realtimeSinceStartup + 1f;
-            while (GameObject.Find("Dropdown List") != null && Time.realtimeSinceStartup < deadline) yield return null;
-            Assert.That(dropdown.value, Is.EqualTo(selected));
-            Assert.That(GameObject.Find("Dropdown List"), Is.Null);
+            var row = ButtonNamed(name);
+            var value = row.transform.Find("Value").GetComponent<Text>();
+            string previous = value.text;
+            Click(row);
+            Assert.That(value.text, Is.Not.Empty);
+            if (name != "Resolution" || Screen.resolutions.Any(r => r.width != Screen.width || r.height != Screen.height))
+                Assert.That(value.text, Is.Not.EqualTo(previous), name);
+            ExecuteEvents.Execute(row.gameObject, new AxisEventData(EventSystem.current) { moveDir = MoveDirection.Left },
+                ExecuteEvents.moveHandler);
+            Assert.That(value.text, Is.EqualTo(previous), name);
         }
+        Click(ButtonNamed("SoundTab"));
+        yield return MenuCapture("12-audio");
+        Assert.That(Object.FindObjectsByType<Slider>().Length, Is.EqualTo(5));
+        Click(ButtonNamed("GameTab"));
+        yield return MenuCapture("13-game");
+        Click(ButtonNamed("BackButton"));
     }
 
     [UnityTest]
     public IEnumerator SettingsPreviewCancelAndApplyRememberVolume()
     {
+        using var preferences = new SettingsSnapshot();
         const string key = "BORis.Audio.Volume";
-        bool hadVolume = PlayerPrefs.HasKey(key);
         float originalVolume = PlayerPrefs.GetFloat(key, 1f);
-        float listenerVolume = AudioListener.volume;
-        string[] displayKeys = { "BORis.Display.Width", "BORis.Display.Height", "BORis.Display.Mode" };
-        bool[] existed = displayKeys.Select(PlayerPrefs.HasKey).ToArray();
-        int[] previous = displayKeys.Select(k => PlayerPrefs.GetInt(k)).ToArray();
-        try
+        void OpenSound()
         {
             Click(ButtonNamed("SettingsButton"));
-            yield return null;
-            var slider = Object.FindAnyObjectByType<Slider>();
-            Assert.That(slider, Is.Not.Null);
-            Assert.That(Object.FindObjectsByType<Dropdown>().Length, Is.EqualTo(2));
-            slider.value = .35f;
-            Assert.That(AudioListener.volume, Is.EqualTo(.35f).Within(.001f));
-            Click(ButtonNamed("BackButton"));
-            Assert.That(AudioListener.volume, Is.EqualTo(originalVolume).Within(.001f));
-            Click(ButtonNamed("SettingsButton"));
-            slider.value = .6f;
-            Click(ButtonNamed("ApplyButton"));
-            Assert.That(PlayerPrefs.GetFloat(key), Is.EqualTo(.6f).Within(.001f));
-            Click(ButtonNamed("SettingsButton"));
-            Assert.That(slider.value, Is.EqualTo(.6f).Within(.001f));
-            Click(ButtonNamed("BackButton"));
+            Click(ButtonNamed("SoundTab"));
         }
-        finally
-        {
-            if (hadVolume) PlayerPrefs.SetFloat(key, originalVolume); else PlayerPrefs.DeleteKey(key);
-            for (int i = 0; i < displayKeys.Length; i++)
-                if (existed[i]) PlayerPrefs.SetInt(displayKeys[i], previous[i]); else PlayerPrefs.DeleteKey(displayKeys[i]);
-            PlayerPrefs.Save();
-            AudioListener.volume = listenerVolume;
-        }
+        OpenSound();
+        yield return null;
+        var music = GameObject.Find("MenuBackdrop").GetComponent<AudioSource>();
+        var volume = GameObject.Find("Volume1").GetComponentInChildren<Slider>();
+        volume.value = 42;
+        ExecuteEvents.Execute(volume.gameObject, new AxisEventData(EventSystem.current)
+            { moveDir = MoveDirection.Right }, ExecuteEvents.moveHandler);
+        Assert.That(music.isPlaying, Is.True);
+        Assert.That(WorkshopMix.Current.music, Is.EqualTo(.43f).Within(.001f));
+        Assert.That(GameObject.Find("Sound preview"), Is.Null);
+        var master = GameObject.Find("Volume0").GetComponentInChildren<Slider>();
+        master.value = 35;
+        ExecuteEvents.Execute(master.gameObject, new PointerEventData(EventSystem.current)
+            { button = PointerEventData.InputButton.Left }, ExecuteEvents.pointerUpHandler);
+        Assert.That(GameObject.Find("Sound preview"), Is.Null);
+        Assert.That(AudioListener.volume, Is.EqualTo(.35f).Within(.001f));
+        Click(ButtonNamed("BackButton"));
+        Assert.That(AudioListener.volume, Is.EqualTo(originalVolume).Within(.001f));
+        OpenSound();
+        GameObject.Find("Volume0").GetComponentInChildren<Slider>().value = 60;
+        Click(ButtonNamed("ApplyButton"));
+        Assert.That(PlayerPrefs.GetFloat(key), Is.EqualTo(.6f).Within(.001f));
+        OpenSound();
+        Assert.That(GameObject.Find("Volume0").GetComponentInChildren<Slider>().value, Is.EqualTo(60));
+        Click(ButtonNamed("BackButton"));
     }
 
     [UnityTest]
-    public IEnumerator NewGameButtonLoadsWorkshopWithZeroProgressAndFirstClient()
+    public IEnumerator SettingsHoldModeChangesOnlyAfterApply()
     {
-        Vector2 point = RectTransformUtility.WorldToScreenPoint(null, ButtonNamed("NewGameButton").transform.position);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
-        yield return new WaitForSecondsRealtime(.05f);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
-        yield return new WaitForSecondsRealtime(.05f);
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
-        float deadline = Time.realtimeSinceStartup + 20f;
-        while (SceneManager.GetActiveScene().name != "WorkshopPrototype" && Time.realtimeSinceStartup < deadline) yield return null;
+        using var preferences = new SettingsSnapshot();
+        Click(ButtonNamed("SettingsButton"));
+        Click(ButtonNamed("GameTab"));
+        Click(ButtonNamed("HoldModeButton"));
+        Assert.That(SettingsMenu.ToggleHoldEnabled, Is.False);
+        Click(ButtonNamed("BackButton"));
+        Click(ButtonNamed("SettingsButton"));
+        Click(ButtonNamed("GameTab"));
+        Click(ButtonNamed("HoldModeButton"));
+        Click(ButtonNamed("ApplyButton"));
+        Assert.That(SettingsMenu.ToggleHoldEnabled, Is.True);
         yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator ToggleCarryAcceptsTableAndContinueRestoresCleaningAndParkedCover()
+    {
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        var instance = Guid.NewGuid().ToString("N");
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
+            activeInstance = instance, hasSolderingStation = true
+        }, out _), Is.True);
+        yield return CarryAndCleanBoris(store, instance);
+    }
+
+    IEnumerator ResumeRepair(bool coastal)
+    {
+#if UNITY_EDITOR
+        if (coastal)
+        {
+            yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(
+                "Assets/_Project/Scenes/CoastalWorkshop.unity",new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            yield break;
+        }
+#endif
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
         yield return null;
-        Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("WorkshopPrototype"));
+        Click(ButtonNamed("ContinueButton"));
+        yield return WaitForWorkshop();
+    }
+
+    IEnumerator CarryAndCleanBoris(WorkshopProgressStore store, string instance, bool coastal = false, bool twoClicks = true)
+    {
+        PlayerPrefs.SetInt(HoldModeKey, twoClicks ? 1 : 0);
+        IEnumerator PickUp()
+        {
+            yield return PlayInput.Gesture(true);
+            if (!twoClicks) yield return new WaitForSeconds(.4f);
+        }
+        yield return ResumeRepair(coastal);
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var robot = session.ActiveRobot;
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        var body = robot.InspectionPivot.GetComponentsInChildren<Collider>()
+            .Where(c => c.enabled && !c.isTrigger).OrderByDescending(c => c.bounds.size.sqrMagnitude).First();
+        Vector3 belt = robot.transform.position;
+        var controller = player.GetComponent<CharacterController>();
+        controller.enabled = false;
+        Vector3 approach = session.Window.SendButton.bounds.center + session.Window.transform.forward * 1.6f;
+        player.transform.position = new Vector3(approach.x, .05f, approach.z);
+        controller.enabled = true;
+        LookAt(player, body.bounds.center);
+        yield return null;
+        var pickupRay = new Ray(player.View.transform.position, player.View.transform.forward);
+        Assert.That(Physics.Raycast(pickupRay, out var pickupHit, 3f, ~(1 << player.gameObject.layer)), Is.True);
+        Assert.That(pickupHit.collider.GetComponentInParent<RobotRepair>(), Is.SameAs(robot), pickupHit.collider.name);
+        var interaction = player.GetComponent<InteractionController>();
+        Assert.That(interaction.CanInteract, Is.True, $"UI under crosshair: {interaction.IsPointerOverUI}, cursor: {Cursor.lockState}");
+        yield return PickUp();
+        Assert.That(session.Transport.IsCarrying, Is.True, $"{interaction.Feedback}, focus: {Application.isFocused}");
+        Assert.That(GameObject.Find("RobotPlacementHint"), Is.Not.Null);
+        LookAt(player, player.View.transform.position + player.transform.forward + Vector3.up);
+        yield return PlayInput.Gesture(false);
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        Assert.That(robot.transform.position, Is.EqualTo(belt));
+
+        LookAt(player, body.bounds.center);
+        yield return PickUp();
+        Assert.That(session.Transport.IsCarrying, Is.True);
+        player.GetComponent<InteractionController>().SendMessage("OnApplicationFocus", false);
+        if (!twoClicks) yield return PlayInput.Gesture(false);
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        Assert.That(robot.transform.position, Is.EqualTo(belt));
+
+        LookAt(player, body.bounds.center);
+        yield return PickUp();
+        Assert.That(session.Transport.IsCarrying, Is.True);
+        controller.enabled = false;
+        player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
+        controller.enabled = true;
+        yield return new WaitForSecondsRealtime(.15f);
+        var top = mat.GetComponentInParent<Workbench>().transform.Find("TableTop").GetComponent<Collider>();
+        Vector3 outsideMat = new(top.bounds.min.x + .12f, top.bounds.max.y, top.bounds.center.z);
+        var tableRay = new Ray(outsideMat + Vector3.up * 2f, Vector3.down);
+        Assert.That(session.Transport.PreviewDrop(tableRay, 3f), Is.SameAs(top.GetComponentInParent<Workbench>().transform),
+            "The tabletop must accept the robot outside the small service mat.");
+        LookAt(player, mat.bounds.center - Vector3.forward * .2f);
+        yield return null;
+        Assert.That(session.Transport.IsAimingAtSupport, Is.True);
+        yield return PlayInput.Gesture(false);
+        yield return new WaitUntil(() => !session.Transport.IsCarrying,
+            TimeSpan.FromSeconds(2), () => Assert.Fail("Robot never landed"));
+        var bench = mat.GetComponentInParent<Workbench>();
+        Assert.That(bench.RobotOnTable, Is.True,
+            $"Carrying: {session.Transport.IsCarrying}. {player.GetComponent<InteractionController>().Feedback}");
+        Assert.That(interaction.IsAtWorkbench, Is.True, "Placing Boris starts the workbench camera.");
+        yield return new WaitForSecondsRealtime(1.5f);
+        Assert.That(bench.IsOccupied, Is.True);
+        Pose initial = new(player.View.transform.position, player.View.transform.rotation);
+        Pose supported = new(robot.InspectionPivot.position, robot.InspectionPivot.rotation);
+        bench.UpdateView(new Vector2(160f, -12f), 1f);
+        yield return new WaitForSecondsRealtime(1.3f);
+        Assert.That(Vector3.Distance(player.View.transform.position, initial.position), Is.LessThan(.002f));
+        Assert.That(Quaternion.Angle(player.View.transform.rotation, initial.rotation), Is.LessThan(.1f));
+        Assert.That(Quaternion.Angle(robot.InspectionPivot.rotation, supported.rotation), Is.GreaterThan(10f));
+        yield return KeyStroke(Key.R);
+        yield return new WaitForSecondsRealtime(1.3f);
+        Assert.That(Vector3.Distance(player.View.transform.position, initial.position), Is.LessThan(.02f));
+        Assert.That(Quaternion.Angle(robot.InspectionPivot.rotation, supported.rotation), Is.LessThan(.1f));
+
+        var inner = robot.DirtPatches.Single(p => p.RequiresOpenCover);
+        Assert.That(robot.CanClean(inner, out _), Is.False);
+        var outer = robot.DirtPatches.Single(p => p.name == "OuterDirt");
+        var frame = robot.DirtPatches.Single(p => p.name == "FrameDirt");
+        IEnumerator ToggleBrush() => KeyStroke(Key.Digit1);
+        IEnumerator Sweep(DirtPatch patch)
+        {
+            Vector2 Point(float x, float y) => player.View.WorldToScreenPoint(
+                patch.transform.TransformPoint(new Vector3(x, y, 0f)));
+            Vector2 center = Point(0f, 0f);
+            yield return PlayInput.Gesture(true, center);
+            Assert.That(interaction.Brush.Target, Is.SameAs(patch), patch.name);
+            for (int row = 0; row <= 8 && !patch.IsClean; row++)
+            for (int column = 0; column <= 8; column++)
+            {
+                float x = (column - 4) * .11f * (row % 2 == 0 ? 1f : -1f);
+                PlayInput.Move(mouse, Point(x, (row - 4) * .11f));
+                yield return null;
+            }
+            Assert.That(patch.IsClean, Is.True, $"{patch.name} cleanliness {patch.Cleanliness}");
+            yield return PlayInput.Gesture(false, center);
+            Assert.That(interaction.Brush.IsActive, Is.False);
+        }
+        yield return ToggleBrush();
+        yield return Sweep(outer);
+        bench.UpdateView(new Vector2(160f, 35f), 0f);
+        yield return new WaitForSecondsRealtime(1.3f);
+        yield return Sweep(frame);
+        Assert.That(robot.CheckCleaning(out _), Is.False);
+        yield return ToggleBrush();
+        bench.AlignInspection();
+        yield return new WaitForSecondsRealtime(1.3f);
+        var farScrew = robot.Cover.Screws.OrderByDescending(s =>
+            (s.transform.position - player.View.transform.position).sqrMagnitude).First();
+        Vector2 screwScreen = player.View.WorldToScreenPoint(farScrew.transform.position);
+        yield return PlayInput.Gesture(true, screwScreen);
+        yield return new WaitForSecondsRealtime(1.2f);
+        if (!twoClicks) yield return PlayInput.Gesture(false);
+        Assert.That(farScrew.IsRemoved, Is.True, "The far screw must be reachable from the starting view.");
+        foreach (var screw in robot.Cover.Screws.Where(s => !s.IsRemoved))
+        {
+            Vector2 point = player.View.WorldToScreenPoint(screw.transform.position);
+            yield return PlayInput.Gesture(true, point);
+            yield return new WaitForSecondsRealtime(1.2f);
+            if (!twoClicks) yield return PlayInput.Gesture(false);
+            Assert.That(screw.IsRemoved, Is.True, screw.name);
+        }
+        Vector2 coverScreen = player.View.WorldToScreenPoint(outer.transform.position);
+        yield return PlayInput.Click(coverScreen);
+        yield return new WaitForSecondsRealtime(.4f);
+        Assert.That(robot.Cover.IsSupported, Is.True);
+        Assert.That(robot.CanClean(inner, out _), Is.True);
+
+        yield return ToggleBrush();
+        Assert.That(interaction.BrushSelected, Is.True);
+        yield return Sweep(inner);
+        Assert.That(robot.CheckCleaning(out _), Is.True);
+        yield return null;
+        Assert.That(store.TryLoad(out var snapshot, out string reason), Is.True, reason);
+        Assert.That(snapshot.introductionAtWorkbench && snapshot.introductionCoverParked, Is.True);
+
+        yield return ResumeRepair(coastal);
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        robot = session.ActiveRobot;
+        Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
+        Assert.That(robot.GetComponentInParent<Workbench>().RobotOnTable, Is.True);
+        Assert.That(robot.Cover.IsInstalled, Is.False);
+        Assert.That(robot.Cover.IsSupported, Is.True);
+        Assert.That(robot.ScrewTray.Count, Is.EqualTo(robot.Cover.Screws.Length));
+        Assert.That(robot.CheckCleaning(out reason), Is.True, reason);
+    }
+
+    [UnityTest]
+    public IEnumerator NewGameAcceptsSilentBorisAndContinueRestoresTheSameOrder() => AcceptAndContinueBoris();
+
+    IEnumerator AcceptAndContinueBoris(bool readMail = false)
+    {
+        byte[] legacy = SeedLegacyOrder();
+        Button start = ButtonNamed("NewGameButton");
+        yield return Hover(start);
+        yield return PressMouse();
+        yield return WaitForWorkshop();
         var session = Object.FindAnyObjectByType<WorkshopSession>();
         Assert.That(session.IsProgressReady, Is.True);
+        Assert.That(session.IsIntroductionPending, Is.True);
+        Assert.That(session.SavePath, Is.EqualTo(WorkshopProgressStore.CoastalPath));
         Assert.That(session.Balance, Is.Zero);
-        Assert.That(session.CompletedOrders, Is.Zero);
-        Assert.That(session.HasSolderingStation, Is.False);
+        Assert.That(session.HasSolderingStation, Is.True);
+        Assert.That(GameObject.Find("Introduction kit and descent"), Is.Not.Null);
+        Assert.That(GameObject.Find("SolderingStationInstalled"), Is.Not.Null);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var opening = session.Opening;
+        Assert.That(opening, Is.Not.Null);
+        var threshold = opening.CorridorStart;
+        session.Arrival.SkipPrelude();
+        yield return null;
+        Assert.That(Vector2.Distance(new Vector2(player.transform.position.x, player.transform.position.z),
+            new Vector2(threshold.position.x, threshold.position.z)), Is.LessThan(.1f));
+        Assert.That(session.Window.StatusText, Is.EqualTo("ПРИЁМ ЗАКРЫТ"));
+        Assert.That(opening.HasStartedShift, Is.False);
+        Assert.That(session.Window.TrySend(out string reason), Is.False);
+        Assert.That(reason, Does.Contain("основной свет"));
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("boris-introduction"));
         Assert.That(session.ActiveOrder, Is.Null);
+        Assert.That(session.VisitorRobot, Is.Null);
+
+        yield return PackAndRide(player);
+        Vector3 doorway = opening.EntryDoor.GetComponent<BoxCollider>().bounds.center;
+        Vector3 approach = doorway;
+        approach.y = threshold.position.y;
+        yield return WalkTo(player, approach - threshold.forward * .9f);
+        LookAt(player, doorway);
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(1.85f);
+        Assert.That(session.Arrival.Progress.unlocked, Is.True);
+        Assert.That(opening.EntryDoor.OpenFraction, Is.GreaterThan(.95f));
+        doorway.y = threshold.position.y;
+        yield return WalkTo(player, doorway + threshold.forward * 1.15f);
+        var lightSwitch = GameObject.Find("Main light switch").GetComponent<Collider>();
+        LookAt(player, lightSwitch.bounds.center);
+        yield return PressMouse();
+        Assert.That(opening.HasStartedShift, Is.True);
+        Assert.That(GameObject.Find("Main ceiling light").GetComponent<Light>().enabled, Is.True);
+        Assert.That(GameObject.Find("TaskLight").GetComponent<Light>().enabled, Is.False);
+        yield return PressMouse();
+        Assert.That(opening.HasStartedShift, Is.True);
+        Assert.That(GameObject.Find("Main ceiling light").GetComponent<Light>().enabled, Is.False);
+        yield return PressMouse();
+
+        Vector3 windowApproach = session.Window.SendButton.bounds.center + session.Window.transform.forward * 1.6f;
+        yield return WalkTo(player, windowApproach);
+        LookAt(player, GameObject.Find("Suitcase stand").GetComponent<Collider>().bounds.center);
+        yield return PressMouse();
+        yield return new WaitForSeconds(.66f);
+        Assert.That(session.Arrival.Progress.casePlaced, Is.True);
+        if (readMail)
+        {
+            var bag = GameObject.Find("Master's case").GetComponent<Collider>();
+            session.Arrival.Interact(bag);
+            yield return new WaitForSeconds(.75f);
+            session.Arrival.Interact(bag);
+            Assert.That(session.Arrival.Progress.tabletTaken, Is.True);
+            for (int i = 0; i < 3; ++i)
+            {
+                yield return null;
+                var confirm = session.Arrival.GetComponentsInChildren<Button>().Single(b => b.name == "Confirm");
+                if (i == 2) SaveFrame(player.View, confirm.GetComponentInChildren<Text>(), "00-letter", true);
+                Click(confirm);
+            }
+            yield return null;
+            Assert.That(session.TabletConnected && session.Arrival.Progress.messageRead, Is.True);
+        }
+        LookAt(player, session.Window.SendButton.bounds.center);
+        yield return PressMouse();
+        Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.Arriving));
+        float deadline = Time.realtimeSinceStartup + 12f;
+        while (session.Window.IsBusy && Time.realtimeSinceStartup < deadline) yield return null;
+        Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.AwaitingConversation));
+        Assert.That(session.Window.StatusText, Is.EqualTo("ДОСТАВКА"));
+        Assert.That(session.Window.TryAcceptCard(out _), Is.False);
+        Vector3 onBelt = session.VisitorRobot.transform.position;
+        yield return PressMouse();
+        Assert.That(session.Window.Phase, Is.EqualTo(ServiceWindowPhase.AwaitingPickup));
+        var interaction = player.GetComponent<InteractionController>();
+        Assert.That(interaction.ReadingCard, Is.True);
+        yield return new WaitForSecondsRealtime(.25f);
+        SaveFrame(player.View, ButtonNamed("AcceptOrder").GetComponentInChildren<Text>(), "card", true);
+        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.Escape));
+        yield return null;
+        yield return null;
+        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+        Assert.That(interaction.ReadingCard, Is.False);
+        var accepted = Object.FindObjectsByType<Text>(FindObjectsInactive.Include)
+            .Single(t => t.name == "OrderName" && t.transform.parent.name == "AcceptedOrder");
+        Assert.That(accepted.gameObject.activeInHierarchy, Is.False);
+        Assert.That(session.Transport.TryPickUp(out _), Is.False);
+        yield return PressMouse();
+        Assert.That(session.Window.SpeechText, Is.Empty);
+        Assert.That(session.ActiveOrder, Is.Null);
+        var robotBody = session.VisitorRobot.InspectionPivot.GetComponentsInChildren<Collider>()
+            .Where(c => c.enabled && !c.isTrigger).OrderByDescending(c => c.bounds.size.sqrMagnitude).First();
+        yield return new WaitForSecondsRealtime(.28f);
+        yield return Hover(ButtonNamed("AcceptOrder"));
+        yield return PressMouse();
+        Assert.That(session.ActiveOrder, Is.Not.Null);
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        Assert.That(session.Window.TryAcceptCard(out _), Is.False);
+        yield return new WaitForSecondsRealtime(.26f);
+        SaveFrame(player.View, ButtonNamed("CloseCard").GetComponentInChildren<Text>(), "stamped", true);
+        Click(ButtonNamed("CloseCard"));
+        yield return null;
+        Assert.That(accepted.gameObject.activeInHierarchy, Is.True);
+        Assert.That(accepted.text, Is.EqualTo(session.ActiveOrder.ClientName));
+        SaveFrame(player.View, accepted, "accepted-order-name", true);
+        yield return new WaitForSecondsRealtime(2.1f);
+        Assert.That(accepted.gameObject.activeInHierarchy, Is.False);
+        LookAt(player, robotBody.bounds.center);
+        InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 1 });
+        yield return new WaitForSecondsRealtime(.45f);
+        Assert.That(session.Transport.IsCarrying, Is.True);
+        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.Escape));
+        yield return null;
+        yield return null;
+        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+        InputSystem.QueueStateEvent(mouse, new MouseState());
+        yield return null;
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        Assert.That(Vector3.Distance(session.ActiveRobot.transform.position, onBelt), Is.LessThan(.01f));
+        string instance = session.ActiveOrderId;
+        Assert.That(session.Window.TrySend(out reason), Is.False);
+        Assert.That(reason, Does.Contain("связь и ход"));
+        Assert.That(session.TryDeliverOrder(instance, out _), Is.False);
+        Assert.That(session.ActiveOrderReward, Is.Zero);
+
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
+        yield return null;
+        Assert.That(ButtonNamed("ContinueButton").interactable, Is.True);
+        Click(ButtonNamed("ContinueButton"));
+        yield return WaitForWorkshop();
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
+        Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("boris-introduction"));
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        Assert.That(Vector3.Distance(session.ActiveRobot.transform.position, onBelt), Is.LessThan(.01f));
+        Assert.That(GameObject.Find("SolderingStationInstalled"), Is.Not.Null);
+        Assert.That(GameObject.Find("Introduction kit and descent"), Is.Not.Null);
+        Assert.That(File.ReadAllBytes(WorkshopProgressStore.DefaultPath), Is.EqualTo(legacy));
+        Assert.That(session.Opening.HasStartedShift, Is.True);
+        Assert.That(session.Opening.CurtainProgress, Is.Zero);
+    }
+
+    [UnityTest]
+    public IEnumerator PrototypeLocalLightsAndCurtainsWorkIndependently()
+    {
+        typeof(MainMenu).GetField("workshopScene", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .SetValue(Object.FindAnyObjectByType<MainMenu>(), "WorkshopPrototype");
+        Click(ButtonNamed("NewGameButton"));
+        yield return WaitForWorkshop("WorkshopPrototype");
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var task = GameObject.Find("TaskLight").GetComponent<Light>();
+        var window = GameObject.Find("Service counter lamp").GetComponent<Light>();
+        var day = GameObject.Find("Diffuse daylight from glazing").GetComponent<Light>();
+        Assert.That(task.enabled || window.enabled || day.enabled, Is.False);
+        yield return ToggleAt(player, "Workbench lamp switch", new Vector3(.52f, .05f, 2.68f));
+        Assert.That(task.enabled, Is.True);
+        Assert.That(window.enabled || day.enabled, Is.False);
+        yield return ToggleAt(player, "Service window lamp switch", new Vector3(-2.45f, .05f, .65f));
+        Assert.That(window.enabled, Is.True);
+        Assert.That(day.enabled, Is.False);
+        var curtain = GameObject.Find("North pleated curtain").transform;
+        yield return ToggleAt(player, "Curtain pull", new Vector3(3.32f, .05f, -3.53f));
+        yield return new WaitForSecondsRealtime(.95f);
+        Assert.That(curtain.localScale.z, Is.LessThan(.3f));
+        Assert.That(day.intensity, Is.GreaterThan(1f));
+        Assert.That(session.Opening.HasStartedShift, Is.False);
+        Assert.That(session.Window.CanCallVisitor, Is.False);
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(.95f);
+        Assert.That(curtain.localScale.z, Is.EqualTo(1f).Within(.01f));
+        Assert.That(day.enabled, Is.False);
+    }
+
+    IEnumerator ToggleAt(PlayerController player, string name, Vector3 position)
+    {
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = position;
+        body.enabled = true;
+        LookAt(player, GameObject.Find(name).GetComponent<Collider>().bounds.center);
+        yield return PressMouse();
+    }
+
+    IEnumerator PressMouse()
+    {
+        PlayInput.Set(mouse.leftButton, true);
+        yield return new WaitUntil(() => mouse.leftButton.isPressed, TimeSpan.FromSeconds(2),
+            () => Assert.Fail("The test mouse did not process the press."));
+        yield return null;
+        PlayInput.Set(mouse.leftButton, false);
+        yield return new WaitUntil(() => !mouse.leftButton.isPressed, TimeSpan.FromSeconds(2),
+            () => Assert.Fail("The test mouse did not process the release."));
+        yield return null;
+    }
+
+    internal static IEnumerator PackAndRide(PlayerController player)
+    {
+        var arrival = player.GetComponent<InteractionController>().Session.Arrival;
+        arrival.SkipPrelude();
+        yield return null;
+        foreach (string name in new[] { "C-07 key", "Harbour print", "Lease", "Master's case" })
+        {
+            Physics.SyncTransforms();
+            LookAt(player, GameObject.Find(name).GetComponent<Collider>().bounds.center);
+            yield return null;
+            yield return ClickItem();
+            yield return new WaitForSeconds(.72f);
+            if (arrival.Progress.caseCarried) break;
+            Assert.That(arrival.IsPresenting, Is.True, name);
+            yield return ClickItem();
+            yield return new WaitForSeconds(.4f);
+        }
+        Assert.That(arrival.Progress.caseCarried, Is.True);
+        yield return new WaitForSeconds(2.45f);
+        LookAt(player, player.View.transform.position + Vector3.forward);
+        IEnumerator ClickItem()
+        {
+            PlayInput.Set(Mouse.current.leftButton, true);
+            yield return new WaitUntil(() => Mouse.current.leftButton.isPressed,
+                TimeSpan.FromSeconds(2), () => Assert.Fail("No press in lift"));
+            yield return null;
+            PlayInput.Set(Mouse.current.leftButton, false);
+            yield return new WaitUntil(() => !Mouse.current.leftButton.isPressed,
+                TimeSpan.FromSeconds(2), () => Assert.Fail("No release in lift"));
+            yield return null;
+        }
+    }
+
+    static IEnumerator WalkTo(PlayerController player, Vector3 target)
+    {
+        target.y = player.transform.position.y;
+        LookAt(player, new Vector3(target.x, player.View.transform.position.y, target.z));
+        float deadline = Time.realtimeSinceStartup + 4f;
+        // Approach the door squarely even with uneven batch-mode frame times.
+        while (Vector3.Distance(player.transform.position, target) > .10f && Time.realtimeSinceStartup < deadline)
+        {
+            LookAt(player, new Vector3(target.x, player.View.transform.position.y, target.z));
+            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.W));
+            yield return null;
+        }
+        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+        yield return null;
+        Assert.That(Vector3.Distance(player.transform.position, target), Is.LessThan(.3f), $"Walk to {target} stopped at {player.transform.position}");
+    }
+
+    internal static void LookAt(PlayerController player, Vector3 target)
+    {
+        var direction = target - player.transform.position;
+        direction.y = 0f;
+        player.transform.rotation = Quaternion.LookRotation(direction);
+        player.View.transform.rotation = Quaternion.LookRotation(target - player.View.transform.position);
+        float pitch = player.View.transform.localEulerAngles.x;
+        typeof(PlayerController).GetField("pitch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .SetValue(player, pitch > 180 ? pitch - 360 : pitch);
+        Physics.SyncTransforms();
+    }
+
+    [UnityTest]
+    public IEnumerator LegacyButtonContinuesOnlyTheExistingOrder()
+    {
+        byte[] legacy = SeedLegacyOrder();
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return null;
+        Click(ButtonNamed("CreditsButton"));
+        Assert.That(GameObject.Find("LegacyOrderButton"), Is.Null);
+        Click(ButtonNamed("ReturnButton"));
+        Click(ButtonNamed("LoadButton"));
+        yield return MenuCapture("legacy-order");
+        yield return KeyStroke(Key.Escape);
+        Click(ButtonNamed("LoadButton"));
+        Click(ButtonNamed("LegacyOrderButton"));
+        yield return WaitForWorkshop("WorkshopPrototype");
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.UsesIntroductionProfile, Is.False);
+        Assert.That(session.IsProgressReady, Is.True, session.SaveStatus);
+        Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("C"));
+        Assert.That(session.Balance, Is.EqualTo(999));
+        Assert.That(File.Exists(WorkshopProgressStore.CoastalPath), Is.False);
+        Assert.That(File.ReadAllBytes(WorkshopProgressStore.DefaultPath), Is.EqualTo(legacy));
+    }
+
+    [UnityTest]
+    public IEnumerator IntroductionProfileWithAnOpenServiceWindowOffersOnlyRegularOrders()
+    {
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", hasSolderingStation = true
+        }, out _), Is.True);
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
+        yield return null;
+        Click(ButtonNamed("ContinueButton"));
+        yield return WaitForWorkshop();
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.UsesIntroductionProfile, Is.True);
+        Assert.That(session.IsIntroductionPending, Is.False);
+        Assert.That(session.Window.StatusText, Is.EqualTo("ПРИЁМ ОТКРЫТ"));
         Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("A-001"));
-        Assert.That(session.ActiveRobot, Is.Null);
+        Assert.That(session.Orders.All(order => order.OrderId != "boris-introduction"), Is.True);
+        Assert.That(GameObject.Find("Introduction kit and descent"), Is.Null);
+    }
+
+    [UnityTest]
+    public IEnumerator BorisMouseRepairFromNewGameToOpenReception()
+    {
+        using var settings = new SettingsSnapshot();
+        GameplaySettings.Subtitles = true;
+        yield return AcceptAndContinueBoris();
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        yield return RepairThroughSpeech(store, false);
+        Assert.That(SettingsMenu.ToggleHoldEnabled, Is.False);
+        yield return ServeMira();
+    }
+
+    [UnityTest]
+    public IEnumerator SilentFirstShiftWithTwoClicksThroughMirasPayment()
+    {
+        using var settings = new SettingsSnapshot();
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        GameplaySettings.Subtitles = true;
+        GameplaySettings.UiScale = 100;
+        PlayerPrefs.SetFloat("BORis.Audio.Volume", 0);
+        SettingsMenu.RestorePreferences();
+        yield return AcceptAndContinueBoris(readMail: true);
+        Assert.That(AudioListener.volume, Is.Zero);
+        yield return RepairThroughSpeech(new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2), false, true);
+        Assert.That(AudioListener.volume, Is.Zero);
+        Assert.That(SettingsMenu.ToggleHoldEnabled, Is.True);
+        yield return ServeMira();
+    }
+
+    IEnumerator ServeMira()
+    {
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.VisitorRobot.IsMira, Is.True);
+        Assert.That(session.ActiveOrder, Is.Null);
+        Assert.That(session.Window.Talk(out string reason), Is.True, reason);
+        Assert.That(session.Window.TryAcceptCard(out reason), Is.True, reason);
+        var id = session.ActiveOrderId;
+        Assert.That(session.Transport.TryPickUp(out reason), Is.True, reason);
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>().bounds;
+        Assert.That(session.Transport.TryDrop(new Ray(mat.center + Vector3.up * .5f, Vector3.down), 1), Is.True);
+        var mira = session.ActiveRobot;
+        yield return ReturnToBench();
+        var view = Object.FindAnyObjectByType<PlayerController>().View;
+        var label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        SaveFrame(view, label, "14-mira", true);
+        yield return MiraServiceTests.FinishAtBench(mira, view);
+        Assert.That(session.IsRepairComplete, Is.True);
+        SaveFrame(view, label, "15-shoulder", true);
+        Object.FindAnyObjectByType<InteractionController>().ExitWorkbench();
+        yield return new WaitForSeconds(.75f);
+        RobotTransportTestFlow.Deliver(session);
+        Assert.That(session.Window.TrySend(out reason), Is.True, reason);
+        Assert.That(session.Window.SpeechText, Does.Contain("кораблик"));
+        yield return new WaitUntil(() => !session.Window.IsBusy, TimeSpan.FromSeconds(12), () => Assert.Fail("Mira stuck"));
+        Assert.That(session.Balance, Is.EqualTo(100));
+        yield return null;
+        SaveFrame(view, label, "16-paid", true);
+        var canvas = label.canvas.rootCanvas.transform;
+        var receipt = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, canvas.Find("Paid receipt"));
+        var guide = RectTransformUtility.CalculateRelativeRectTransformBounds(canvas, canvas.Find("RepairGuide"));
+        Assert.That(receipt.max.x, Is.LessThan(guide.min.x), "The payment stamp covers the next objective.");
+        yield return ResumeRepair(false);
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.TryDeliverOrder(id, out _), Is.False);
+        Assert.That(session.Balance, Is.EqualTo(100));
+        Assert.That(session.MiraServiced && session.MiraStickerKept, Is.True);
+        Assert.That(session.CompletedOrders, Is.EqualTo(1));
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("B-001"));
+        Assert.That(Object.FindObjectsByType<RobotRepair>(), Has.Length.EqualTo(1));
+    }
+
+    [UnityTest]
+    public IEnumerator TwoClickMiraCoverAndShoulderFromAResumedOrder()
+    {
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", activeOrder = "A-001", hasSolderingStation = true,
+            activeInstance = Guid.NewGuid().ToString("N"), activeReward = 100,
+            customer = new CustomerRepair { location = CustomerLocation.Workbench }
+        }, out var reason), Is.True, reason);
+        yield return ResumeRepair(false);
+        yield return ReturnToBench();
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        yield return MiraServiceTests.FinishAtBench(session.ActiveRobot, Object.FindAnyObjectByType<PlayerController>().View);
+        Assert.That(session.IsRepairComplete, Is.True);
+    }
+
+#if UNITY_EDITOR
+    [UnityTest]
+    public IEnumerator CoastalRepairThroughFirstSteps()
+    {
+        yield return ResumeRepair(true);
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        session.Opening.Interact(GameObject.Find("Main light switch").GetComponent<Collider>());
+        Assert.That(session.Window.TrySend(out string reason), Is.True, reason);
+        yield return new WaitUntil(()=>!session.Window.IsBusy, TimeSpan.FromSeconds(15), ()=>Assert.Fail("Delivery failed"));
+        Assert.That(session.Window.Talk(out reason), Is.True, reason);
+        Assert.That(session.Window.TryAcceptCard(out reason), Is.True, reason);
+        Assert.That(session.Transport.TryPickUp(out reason), Is.True, reason);
+        session.Transport.CancelCarry();
+        yield return RepairThroughSpeech(new WorkshopProgressStore(session.SavePath, 2), true);
+    }
+#endif
+
+    internal static void AssertDialogue(Text hint, string spoken)
+    {
+        var caption = hint.canvas.rootCanvas.transform.Find("Dialogue");
+        Assert.That(caption != null && caption.gameObject.activeInHierarchy, Is.True, spoken);
+        var words = caption.GetComponentsInChildren<Text>();
+        var parts = spoken.Split(new[] { " · " }, 2, StringSplitOptions.None);
+        Assert.That(words[0].text.Replace(" ", ""), Is.EqualTo(parts[0].ToUpperInvariant().Replace(" ", "")));
+        Assert.That(string.Join(" ", words.Skip(1).Select(word => word.text)).Trim(), Is.EqualTo(parts[1]));
+        Assert.That(hint.GetComponentInParent<CanvasGroup>().alpha, Is.Zero, "Old hint panel under the dialogue");
+    }
+
+    IEnumerator ReturnToBench()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
+        body.enabled = true;
+        LookAt(player, mat.bounds.center - Vector3.forward * .2f);
+        yield return null;
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(1.5f);
+        Assert.That(player.GetComponent<InteractionController>().IsAtWorkbench, Is.True);
+    }
+
+    IEnumerator RepairThroughSpeech(WorkshopProgressStore store, bool coastal, bool twoClicks = false)
+    {
+        string instance = Object.FindAnyObjectByType<WorkshopSession>().ActiveOrderId;
+        yield return CarryAndCleanBoris(store, instance, coastal, twoClicks || coastal);
+        if (coastal) PlayerPrefs.SetInt(HoldModeKey, 0);
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
+        var robot = session.ActiveRobot;
+        var bench = robot.GetComponentInParent<Workbench>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var input = player.GetComponent<InteractionController>();
+        var view = player.View;
+        yield return ReturnToBench();
+        Assert.That(bench.IsOccupied, Is.True);
+        Vector3 start = view.transform.position;
+        Vector3 objectStart = robot.InspectionPivot.position;
+        bench.UpdateView(Vector2.zero, 1f);
+        yield return new WaitForSecondsRealtime(1.3f);
+        Assert.That(Vector3.Distance(start, view.transform.position), Is.LessThan(.002f));
+        Assert.That(Vector3.Dot(robot.InspectionPivot.position - objectStart, view.transform.forward), Is.LessThan(-.01f));
+        bench.AlignInspection();
+        yield return new WaitForSecondsRealtime(1.3f);
+        Assert.That(Vector3.Distance(start, view.transform.position), Is.LessThan(.02f));
+        Assert.That(Vector3.Distance(objectStart, robot.InspectionPivot.position), Is.LessThan(.02f));
+
+        var label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        void Capture(string name, bool includeHud = false) => SaveFrame(view, label, name, includeHud);
+        Capture("01-open");
+        IEnumerator Move(Vector3 world, bool down = false)
+        {
+            Vector3 screen = view.WorldToScreenPoint(world);
+            Assert.That(view.pixelRect.Contains(screen), Is.True, $"Off screen {world} -> {screen}, {view.pixelRect}");
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = screen, buttons = (ushort)(down ? 1 : 0) });
+            yield return null;
+            yield return null;
+        }
+        IEnumerator ClickAt(Vector3 world)
+        {
+            yield return Move(world);
+            yield return Move(world, true);
+            yield return Move(world);
+        }
+        IEnumerator Fasten(RepairPart part, bool tightening)
+        {
+            foreach (var screw in part.Screws)
+            {
+                var point = screw.transform.position;
+                yield return Move(point);
+                Assert.That(input.PointedScrew, Is.SameAs(screw), $"Blocked by {input.PointedObject}");
+                yield return Move(point, true);
+                if (twoClicks) yield return Move(point);
+                yield return new WaitForSecondsRealtime(1.2f);
+                yield return Move(point);
+                Assert.That(tightening ? screw.IsTight : screw.IsRemoved, Is.True, input.Feedback);
+            }
+        }
+        IEnumerator Install(RepairPart part, bool miss = false)
+        {
+            Vector3 from = part.transform.position;
+            Vector3 to = miss ? robot.TalkAnchor.position : part.InstallationAnchor.position;
+            yield return Move(from);
+            Assert.That(input.PointedPart, Is.SameAs(part), $"Blocked by {input.PointedObject}");
+            yield return Move(from, true);
+            if (twoClicks) yield return Move(from);
+            yield return Move(to, !twoClicks);
+            Assert.That(input.DropAnchor, Is.EqualTo(miss ? null : part.InstallationAnchor), part.name);
+            if (twoClicks)
+            {
+                if (!miss && part.Kind == RepairPartKind.Drive)
+                {
+                    yield return new WaitForSecondsRealtime(.4f);
+                    Capture("01b-socket", true);
+                }
+                yield return Move(to, true);
+            }
+            yield return Move(to);
+            yield return PlayInput.WaitForPlacement(input);
+            Assert.That(part.IsInstalled, Is.EqualTo(!miss), input.Feedback);
+            yield return new WaitForSecondsRealtime(.35f);
+        }
+        Vector3 Plug() => robot.Connector.transform.Find("Plug").position;
+        var old = robot.InstalledDrive;
+        var spare = robot.GetComponentsInChildren<RepairPart>().Single(p => p.Kind == RepairPartKind.Drive && !p.Faulty);
+        var seam = robot.SolderJoint;
+        Assert.That(robot.CanTurn(old.Screws[0], out _), Is.False);
+        yield return ClickAt(Plug());
+        Assert.That(robot.Connector.IsConnected, Is.False, $"Blocked by {input.PointedObject}");
+        Assert.That(robot.CanPlace(spare, true, out string reason), Is.False);
+        Assert.That(reason, Does.Contain("занято"));
+        yield return Fasten(old, false);
+        yield return ClickAt(old.transform.position);
+        yield return new WaitForSecondsRealtime(.4f);
+        Assert.That(old.IsSupported && !old.IsInstalled, Is.True, input.Feedback);
+        yield return Install(spare, true);
+        Assert.That(spare.IsSupported, Is.True);
+        yield return Install(spare);
+        Assert.That(robot.CanToggleConnection(robot.Connector, out _), Is.False);
+        yield return Fasten(spare, true);
+        Capture("02-drive");
+        yield return ClickAt(Plug());
+        Assert.That(robot.PowerStatus, Is.EqualTo("Питание есть"));
+        Assert.That(player.GetComponentsInChildren<Text>().Any(t => t.text.Contains(robot.PowerStatus)), Is.False);
+        Capture("02a-connection", true);
+        Assert.That(robot.CanSolder(seam, session, out _), Is.False);
+        IEnumerator Probe(ArmProbe expected, string frame)
+        {
+            yield return ClickAt(bench.TestButton.bounds.center);
+            Assert.That(robot.IsProbing, Is.True, $"Blocked by {input.PointedObject}");
+            yield return new WaitForSecondsRealtime(expected == ArmProbe.Response ? .78f : .42f);
+            Capture(frame, true);
+            if (expected == ArmProbe.Response)
+            {
+                yield return new WaitForSecondsRealtime(.31f);
+                Capture("03c-wrist", true);
+            }
+            yield return new WaitUntil(() => !robot.IsTesting, TimeSpan.FromSeconds(5), () => Assert.Fail("Probe timed out"));
+            Assert.That(robot.LastProbe, Is.EqualTo(expected));
+            Assert.That(robot.CanTalk, Is.False);
+        }
+        yield return Probe(ArmProbe.Silent, "02b-silent");
+        if (twoClicks)
+        {
+            yield return null;
+            yield return ResumeRepair(false);
+            yield return ReturnToBench();
+            session = Object.FindAnyObjectByType<WorkshopSession>();
+            Assert.That(session.ActiveOrderId, Is.EqualTo(instance));
+            robot = session.ActiveRobot;
+            Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.Silent));
+            Assert.That(robot.JointFaultFound, Is.False);
+            Assert.That(robot.Findings, Does.Not.Contain("разрыв"));
+            Assert.That(session.Opening.CurtainProgress, Is.Zero);
+            bench = robot.GetComponentInParent<Workbench>();
+            player = Object.FindAnyObjectByType<PlayerController>();
+            input = player.GetComponent<InteractionController>();
+            view = player.View;
+            label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+            seam = robot.SolderJoint;
+            yield return KeyStroke(Key.Tab);
+            yield return new WaitForSecondsRealtime(.4f);
+            Assert.That(player.GetComponent<RepairHUD>().IsJournalOpen, Is.True);
+            Capture("02c-restored", true);
+            yield return KeyStroke(Key.Tab);
+        }
+        yield return ClickAt(Plug());
+        Assert.That(robot.HasDrivePower, Is.False);
+        bench.UpdateView(new Vector2(30f, 24f), 1f);
+        bench.UpdateView(Vector2.zero, 1f);
+        yield return new WaitForSecondsRealtime(1.4f);
+        if (twoClicks)
+        {
+            yield return ClickAt(seam.PointOnSeam(.01f));
+            Assert.That(robot.JointFaultFound && !input.Soldering.IsActive, Is.True);
+        }
+        for (int i = 0; i <= 20; i++)
+        {
+            yield return Move(seam.PointOnSeam(.01f + .98f * i / 20f), !twoClicks || i == 0);
+            if (i == 9) Capture("03-solder");
+            if (!seam.IsRepaired) Assert.That(input.Soldering.HasContact, Is.True, $"Lost seam at {i}/20, {input.PointedObject}");
+        }
+        yield return Move(seam.PointOnSeam(.99f));
+        Assert.That(seam.IsRepaired, Is.True, $"Progress {seam.Progress}");
+        bench.AlignInspection();
+        yield return new WaitForSecondsRealtime(1.4f);
+        yield return ClickAt(Plug());
+        Assert.That(robot.HasDrivePower && robot.IsFunctional, Is.True);
+        yield return Probe(ArmProbe.Response, "03b-response");
+        yield return Install(robot.Cover);
+        yield return Fasten(robot.Cover, true);
+        Capture("04-closed");
+        yield return ClickAt(bench.TestButton.bounds.center);
+        Assert.That(robot.IsTesting, Is.True, $"Test button blocked by {input.PointedObject}");
+        yield return new WaitUntil(() => !robot.IsTesting, TimeSpan.FromSeconds(8), () => Assert.Fail("Test timed out"));
+        Assert.That(robot.CanTalk, Is.True);
+        Capture("05-awake");
+        yield return ClickAt(robot.TalkAnchor.position);
+        yield return new WaitForSecondsRealtime(.4f);
+        Assert.That(robot.BorisSubtitle, Does.Contain("Связь восстановлена."), $"Head blocked by {input.PointedObject}");
+        AssertDialogue(label, robot.BorisSubtitle);
+        yield return new WaitForSecondsRealtime(.53f);
+        Capture("06-talk", true);
+        var speech = robot.TalkAnchor.GetComponent<AudioSource>();
+        Assert.That(speech.isPlaying, Is.True);
+        Assert.That(speech.clip.name, Is.EqualTo("BorisFirstLine"));
+        Assert.That(robot.TryTalk(), Is.False);
+        // The greeting must not lock the tray, even if a leg is picked before the arm.
+        var leg = robot.GetComponentsInChildren<BorisMount>().First(m => m.Label == "Левая нога");
+        var slot = leg.Handle;
+        yield return Move(slot);
+        yield return Move(slot, true);
+        Assert.That(input.HeldLimb, Is.SameAs(leg), input.LimbFeedback);
+        yield return Move(slot);
+        if (twoClicks) yield return ClickAt(slot);
+        Assert.That(input.HeldLimb, Is.Null);
+        Assert.That(leg.Handle, Is.EqualTo(slot));
+        yield return new WaitUntil(() => robot.BorisSubtitle.Contains("Мастер?.. Это вы?"),
+            TimeSpan.FromSeconds(4), () => Assert.Fail("Boris did not recognise the player"));
+        yield return null;
+        AssertDialogue(label, robot.BorisSubtitle);
+        yield return new WaitForSecondsRealtime(1.1f);
+        Assert.That(speech.clip.name, Is.EqualTo("BorisRecognition"));
+        Assert.That(speech.isPlaying, Is.True);
+        Capture("06b-recognition", true);
+        yield return new WaitUntil(() => robot.BorisSubtitle.Contains("Приделайте мне ноги, пожалуйста."),
+            TimeSpan.FromSeconds(4), () => Assert.Fail("Missing request for legs"));
+        yield return null;
+        AssertDialogue(label, robot.BorisSubtitle);
+        yield return new WaitForSecondsRealtime(1.1f);
+        Assert.That(speech.clip.name, Is.EqualTo("BorisLegs"));
+        Assert.That(speech.isPlaying, Is.True);
+        Capture("06c-legs", true);
+        yield return new WaitUntil(() => robot.CanTalk, TimeSpan.FromSeconds(5), () => Assert.Fail("Speech never ended"));
+        Assert.That(speech.isPlaying, Is.False);
+        Assert.That(robot.BorisSubtitle, Is.Empty);
+        Assert.That(session.IsRepairComplete, Is.False);
+        yield return FinishBoris(coastal, resumeBetweenWelds: twoClicks);
+    }
+
+    [UnityTest]
+    public IEnumerator BorisPowerSilenceAndThreeSeparateRequests()
+    {
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
+            activeInstance = Guid.NewGuid().ToString("N"), hasSolderingStation = true,
+            introductionAtWorkbench = true, introductionCoverParked = true, introductionCleanZones = 7,
+            introductionRepair = new IntroductionRepair { drive = IntroductionDrive.Replacement }
+        }, out string reason), Is.True, reason);
+        yield return ResumeRepair(false);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var input = player.GetComponent<InteractionController>();
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
+        body.enabled = true;
+        LookAt(player, mat.bounds.center - Vector3.forward * .2f);
+        yield return null;
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(1.3f);
+        Assert.That(input.IsAtWorkbench, Is.True);
+        var robot = input.Robot;
+        var bench = robot.GetComponentInParent<Workbench>();
+        Text Label(string name) => Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == name);
+        var hint = Label("Hint");
+        var facts = Label("DiagnosisText");
+        IEnumerator KeyPress(Key key)
+        {
+            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(key));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+            yield return null;
+            yield return null;
+        }
+        IEnumerator Point(Vector3 world)
+        {
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = player.View.WorldToScreenPoint(world) });
+            yield return null;
+            yield return null;
+        }
+        var lamp = GameObject.Find("Workbench lamp switch").GetComponent<Collider>();
+        var taskLight = GameObject.Find("TaskLight").GetComponent<Light>();
+        Assert.That(taskLight.enabled, Is.True);
+        var viewport = player.View.WorldToViewportPoint(lamp.bounds.center);
+        Assert.That(viewport.x, Is.InRange(.05f, .35f), viewport.ToString());
+        Assert.That(viewport.y, Is.InRange(.12f, .92f), viewport.ToString());
+        yield return Point(lamp.bounds.center);
+        Assert.That(input.PointedLamp, Is.SameAs(lamp), $"Lamp hidden behind {input.PointedObject}");
+        Assert.That(lamp.transform.position.y, Is.GreaterThan(1.5f));
+        yield return PressMouse();
+        Assert.That(taskLight.enabled, Is.False);
+        yield return new WaitForSecondsRealtime(.3f);
+        SaveFrame(player.View, hint, "bench-dark", true);
+        yield return PressMouse();
+        Assert.That(taskLight.enabled && input.IsAtWorkbench, Is.True);
+        yield return new WaitForSecondsRealtime(.3f);
+        SaveFrame(player.View, hint, "bench-lit", true);
+        yield return Point(robot.SolderJoint.PointOnSeam(.5f));
+        yield return KeyPress(Key.Digit1);
+        Assert.That(input.BrushSelected, Is.True);
+        yield return Point(robot.InstalledDrive.transform.position);
+        Assert.That(input.PointedPart, Is.SameAs(robot.InstalledDrive));
+        yield return new WaitForSecondsRealtime(.65f);
+        Assert.That(robot.InspectedDrive, Is.Null, "Passing a brush over the motor is not a visual inspection.");
+        yield return Point(robot.SolderJoint.PointOnSeam(.5f));
+        yield return KeyPress(Key.Digit1);
+        yield return new WaitForSecondsRealtime(4.3f);
+        Assert.That(robot.JointFaultFound, Is.False);
+        Assert.That(robot.SolderJoint.Progress, Is.Zero);
+        Assert.That(robot.Findings, Is.EqualTo("Питание есть"));
+        Assert.That(hint.text, Does.Not.Contain("пайк").And.Not.Contain("разрыв"));
+        Assert.That(player.GetComponentInChildren<RepairHintView>().Target, Is.Null);
+        yield return Point(bench.TestButton.bounds.center);
+        yield return PressMouse();
+        Assert.That(robot.IsProbing, Is.True);
+        yield return KeyPress(Key.Escape);
+        Assert.That(input.IsAtWorkbench && !robot.IsTesting, Is.True);
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.None));
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(1.6f);
+        Assert.That(robot.LastProbe, Is.EqualTo(ArmProbe.Silent));
+        SaveFrame(player.View, hint, "reading", true);
+        var hud = player.GetComponent<RepairHUD>();
+        Assert.That(player.GetComponentsInChildren<Text>().Any(t => t.text.Contains("рука не отвечает")), Is.False);
+        yield return KeyPress(Key.Tab);
+        Assert.That(hud.IsJournalOpen, Is.True);
+        Assert.That(hud.CurrentGoal, Is.EqualTo("Рука не отвечает"));
+        Assert.That(Label("JournalObservations").text, Does.Contain("рука не отвечает").And.Not.Contain("разрыв"));
+        SaveFrame(player.View, hint, "journal", true);
+        yield return Point(robot.Connector.transform.Find("Plug").position);
+        yield return PressMouse();
+        Assert.That(robot.Connector.IsConnected, Is.True, "A click through the journal must not unplug the drive");
+        yield return KeyPress(Key.Escape);
+        Assert.That(input.IsAtWorkbench && !hud.IsJournalOpen, Is.True);
+        yield return KeyPress(Key.Tab);
+        yield return KeyPress(Key.F1);
+        Assert.That(hud.IsJournalOpen, Is.False);
+        Assert.That(player.GetComponentInChildren<RepairHintView>().Target, Is.SameAs(robot.Connector.transform),
+            "After a silent probe F1 should point at the connected supply before inspecting the joint.");
+        Assert.That(robot.JointFaultFound, Is.False);
+        yield return KeyPress(Key.Tab);
+        yield return KeyPress(Key.H);
+        Assert.That(hud.IsJournalOpen, Is.False);
+        Assert.That(facts.gameObject.activeInHierarchy, Is.True);
+        Assert.That(facts.text, Does.Contain("рука не отвечает").And.Not.Contain("разрыв"));
+        string[] prompts = { "Куда смотреть?", "Как проверить?", "Что сделать?" };
+        for (int i = 1; i <= 3; i++)
+        {
+            var button = ButtonNamed("DiagnosisHelpButton");
+            Assert.That(button.GetComponentInChildren<Text>().text, Is.EqualTo(prompts[i - 1]));
+            Click(button);
+            yield return null;
+            yield return null;
+            if (i < 3) Assert.That(facts.text, Does.Not.Contain("под приводом").IgnoreCase.And.Not.Contain("паяльник"));
+            else Assert.That(facts.text, Does.Contain("паяльник"));
+            Canvas.ForceUpdateCanvases();
+            var layout = facts.GetGenerationSettings(facts.GetPixelAdjustedRect().size);
+            layout.verticalOverflow = VerticalWrapMode.Overflow;
+            using (var full = new TextGenerator())
+            {
+                full.Populate(facts.text, layout);
+                Assert.That(facts.cachedTextGenerator.characterCountVisible, Is.EqualTo(full.characterCountVisible),
+                    $"Advice {i} must leave its last line above the help button.");
+            }
+            var highlight = player.GetComponentInChildren<RepairHintView>();
+            Assert.That(highlight.Target, Is.EqualTo(i == 3 ? robot.SolderJoint.transform : null));
+            if (i == 3)
+                Assert.That(RectTransformUtility.RectangleContainsScreenPoint(highlight.rectTransform,
+                    player.View.WorldToScreenPoint(robot.SolderJoint.PointOnSeam(.5f))), Is.True,
+                    "The overlay must frame the actual break at the Game view resolution.");
+            SaveFrame(player.View, hint, "advice-" + i, true, i == 3 ? highlight : null);
+        }
+        Assert.That(robot.JointFaultFound, Is.False);
+        Assert.That(robot.SolderJoint.Progress, Is.Zero);
+        yield return KeyPress(Key.Escape);
+        Assert.That(input.IsAtWorkbench && !facts.gameObject.activeInHierarchy, Is.True);
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        yield return Point(robot.Connector.transform.Find("Plug").position);
+        yield return PressMouse();
+        Assert.That(robot.Connector.IsConnected, Is.False);
+        yield return Point(robot.SolderJoint.PointOnSeam(.5f));
+        yield return PressMouse();
+        Assert.That(robot.JointFaultFound, Is.True);
+        Assert.That(input.Soldering.IsActive, Is.False);
+        yield return Point(robot.SolderJoint.PointOnSeam(.02f));
+        Assert.That(robot.SolderJoint.Progress, Is.Zero);
+        yield return PressMouse();
+        Assert.That(input.Soldering.IsActive, Is.True);
+        yield return Point(robot.SolderJoint.PointOnSeam(.48f));
+        yield return KeyPress(Key.Escape);
+        Assert.That(input.Soldering.IsActive, Is.False);
+        Assert.That(robot.SolderJoint.Progress, Is.InRange(.3f, .65f));
+        yield return Point(robot.SolderJoint.PointOnSeam(.99f));
+        yield return PressMouse();
+        yield return Point(robot.SolderJoint.PointOnSeam(.41f));
+        Assert.That(robot.SolderJoint.IsRepaired, Is.True);
+        Assert.That(player.GetComponentsInChildren<Text>().Any(t => t.text.Contains("Контакт восстановлен")), Is.False);
+        SaveFrame(player.View, hint, "repaired-before-h", true);
+        yield return KeyPress(Key.H);
+        Assert.That(facts.text, Does.Contain("Контакт восстановлен").And.Not.Contain("паяльник"));
+        SaveFrame(player.View, hint, "repaired", true);
+    }
+
+    [UnityTest]
+    public IEnumerator ThreeWeldsWithToggleAndBlockedDescent()
+    {
+        var saved = new WorkshopProgress
+        {
+            version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
+            activeInstance = Guid.NewGuid().ToString("N"), hasSolderingStation = true,
+            introductionAtWorkbench = true, introductionCleanZones = 7,
+            introductionRepair = new IntroductionRepair
+            {
+                drive = IntroductionDrive.Replacement, powerObserved = true, soldered = true, tested = true, spoken = true
+            }
+        };
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryReset(saved, out _), Is.True);
+        yield return ResumeRepair(false);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
+        body.enabled = true;
+        LookAt(player, mat.bounds.center - Vector3.forward * .2f);
+        yield return null;
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(1.3f);
+        yield return FinishBoris(true, true);
+    }
+
+    IEnumerator FinishBoris(bool coastal, bool block = false, bool resumeBetweenWelds = false)
+    {
+        bool toggle = coastal || block || resumeBetweenWelds;
+        PlayerPrefs.SetInt(HoldModeKey, toggle ? 1 : 0);
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        var robot = session.ActiveRobot;
+        var bench = robot.GetComponentInParent<Workbench>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var input = player.GetComponent<InteractionController>();
+        var view = player.View;
+        var label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        void Capture(string name) => SaveFrame(view, label, (coastal ? "sea-" : "shop-") + name, true);
+        IEnumerator Move(Vector3 world, bool down = false)
+        {
+            Vector3 screen = view.WorldToScreenPoint(world);
+            Assert.That(view.pixelRect.Contains(screen), Is.True, $"Off screen {world} -> {screen}, {view.pixelRect}");
+            PlayInput.Move(mouse, screen);
+            PlayInput.Set(mouse.leftButton, down);
+            yield return null;
+            yield return null;
+        }
+        Assert.That(bench.IsOccupied, Is.True);
+        Assert.That(robot.CanWalk(out _), Is.False);
+        Capture("07-kit");
+        for (int i = 0; i < 3; i++)
+        {
+            var mount = robot.NextMount;
+            Vector3 from = mount.Handle;
+            IEnumerator Pick()
+            {
+                yield return Move(from);
+                Assert.That(input.PointedMount, Is.SameAs(mount), $"Picking {mount.Label} blocked by {input.PointedObject}");
+                yield return Move(from, true);
+                Assert.That(input.HeldLimb, Is.SameAs(mount), input.LimbFeedback);
+                if (toggle) yield return Move(from);
+            }
+            if (i == 0)
+            {
+                yield return Pick();
+                var wrong = robot.GetComponentsInChildren<BorisMount>().First(m => m != mount);
+                yield return Move(wrong.Seam.position, !toggle);
+                yield return Move(wrong.Seam.position, toggle);
+                yield return Move(from);
+                Assert.That(input.LimbFeedback, Does.Contain("Другая опора"));
+                Assert.That(mount.Handle, Is.EqualTo(from));
+                yield return Pick();
+                input.SendMessage("OnApplicationFocus", false);
+                yield return Move(from);
+                Assert.That(mount.Handle, Is.EqualTo(from));
+                yield return Pick();
+                InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.Escape));
+                yield return null;
+                yield return null;
+                InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+                yield return Move(from);
+                Assert.That(input.IsAtWorkbench && input.HeldLimb == null, Is.True);
+                Assert.That(mount.Handle, Is.EqualTo(from));
+                // Leave the bearing visible but obstruct the palm at the far end.
+                var obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                obstacle.transform.position = mount.transform.TransformPoint(Quaternion.Euler(0, 0, -74) * (Vector3.down * .42f));
+                obstacle.transform.localScale = Vector3.one * .055f;
+                Physics.SyncTransforms();
+                yield return Pick();
+                yield return Move(mount.Seam.position, !toggle);
+                Assert.That(input.PointedMount, Is.SameAs(mount));
+                Assert.That(input.LimbFits, Is.False);
+                yield return Move(mount.Seam.position, toggle);
+                yield return Move(from);
+                Assert.That(mount.Seated, Is.False);
+                Assert.That(mount.Handle, Is.EqualTo(from));
+                obstacle.SetActive(false);
+                Object.Destroy(obstacle);
+            }
+            yield return Pick();
+            yield return Move(mount.Seam.position, !toggle);
+            if (!input.LimbFits)
+            {
+                var pointer = mouse.position.ReadValue();
+                var ray = view.ScreenPointToRay(pointer);
+                Physics.Raycast(ray, out var hit, 10, ~(1 << player.gameObject.layer), QueryTriggerInteraction.Ignore);
+                Assert.Fail($"{mount.Label} hit={hit.collider}, held={input.HeldLimb}, ui={input.IsPointerOverUI}, " +
+                    $"pointer={pointer}, socket={view.WorldToScreenPoint(mount.Seam.position)}, {input.LimbFeedback}");
+            }
+            Assert.That(Vector3.Distance(mount.Part.position, mount.transform.position), Is.GreaterThan(.025f));
+            yield return Move(mount.Seam.position, toggle);
+            yield return new WaitUntil(() => input.HeldLimb == null,
+                TimeSpan.FromSeconds(2), () => Assert.Fail("Limb never landed"));
+            Assert.That(mount.Seated, Is.True, input.LimbFeedback);
+            yield return Move(mount.Point(.01f));
+            if (i == 0)
+            {
+                Assert.That(input.LimbFeedback, Does.StartWith("Борис · "));
+                yield return new WaitForSecondsRealtime(1.05f);
+                AssertDialogue(label, input.LimbFeedback);
+                Capture("07b-limb");
+            }
+            Assert.That(robot.RunTest(out string reason), Is.False);
+            Assert.That(reason, Does.Contain(mount.Label));
+            Assert.That(robot.CanTurn(robot.Cover.Screws[0], out _), Is.False);
+            yield return Move(mount.Point(.01f), true);
+            Assert.That(input.Welder != null && input.Welder.Contact, Is.True,
+                $"{mount.Label} blocked by {input.PointedObject}, pointer {mouse.position.ReadValue()}, " +
+                $"start {view.WorldToScreenPoint(mount.Point(.01f))}, socket {mount.Seam.GetComponent<Collider>().bounds}");
+            var hiss = input.Welder.GetComponent<AudioSource>();
+            Assert.That(hiss.clip.name, Is.EqualTo("WeldLoop"));
+            Assert.That(hiss.loop && hiss.isPlaying, Is.True);
+            yield return Move(mount.Point(.43f), !toggle);
+            Assert.That(mount.Progress, Is.InRange(.3f, .6f), $"{mount.Label}, contact {input.Welder.Contact}, pointer {mouse.position.ReadValue()}");
+            if (i == 0)
+            {
+                yield return new WaitForSecondsRealtime(.18f);
+                Capture("08-welding");
+            }
+            float partial = mount.Progress;
+            yield return Move(robot.TalkAnchor.position, !toggle);
+            Assert.That(input.Welder.Contact, Is.False);
+            Assert.That(hiss.isPlaying, Is.False, "Breaking contact must silence the torch");
+            yield return Move(mount.Point(.99f), !toggle);
+            Assert.That(mount.Progress, Is.EqualTo(partial));
+            yield return Move(mount.Point(.99f), toggle);
+            Assert.That(input.Welder.IsActive, Is.False);
+            yield return Move(mount.Point(.99f));
+            Assert.That(input.PointedMount, Is.SameAs(mount), $"Restarting {mount.Label} blocked by {input.PointedObject}");
+            yield return Move(mount.Point(.99f), true);
+            Assert.That(input.Welder.IsActive && input.Welder.Contact, Is.True, $"No contact at {mount.Label} end");
+            yield return Move(mount.Point(.02f), !toggle);
+            yield return Move(mount.Point(.02f));
+            Assert.That(mount.Welded, Is.True, $"{mount.Label} {mount.Progress}");
+            Assert.That(hiss.isPlaying || input.Welder.IsActive, Is.False);
+            Assert.That(robot.WeldedLimbs, Is.EqualTo((1 << (i + 1)) - 1));
+            var store = new WorkshopProgressStore(session.SavePath, 2);
+            Assert.That(store.TryLoad(out var checkpoint, out string error), Is.True, error);
+            Assert.That(checkpoint.introductionRepair.seatedLimbs, Is.EqualTo(robot.SeatedLimbs));
+            Assert.That(checkpoint.introductionRepair.weldedLimbs, Is.EqualTo(robot.WeldedLimbs));
+            Assert.That(checkpoint.activeInstance, Is.EqualTo(session.ActiveOrderId));
+            if (i == 0 && resumeBetweenWelds)
+            {
+                yield return ResumeRepair(false);
+                yield return ReturnToBench();
+                session = Object.FindAnyObjectByType<WorkshopSession>();
+                Assert.That(session.ActiveOrderId, Is.EqualTo(checkpoint.activeInstance));
+                robot = session.ActiveRobot;
+                Assert.That(robot.WeldedLimbs, Is.EqualTo(1));
+                Assert.That(robot.SeatedLimbs, Is.EqualTo(1));
+                Assert.That(robot.CanWalk(out _), Is.False);
+                bench = robot.GetComponentInParent<Workbench>();
+                player = Object.FindAnyObjectByType<PlayerController>();
+                input = player.GetComponent<InteractionController>();
+                view = player.View;
+                label = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+                Capture("08b-restored");
+            }
+        }
+        Assert.That(robot.CanWalk(out string ready), Is.True, ready);
+        yield return new WaitForSecondsRealtime(.62f);
+        foreach (var socket in robot.InspectionPivot.GetComponentsInChildren<BorisMount>())
+            Assert.That(socket.Seam.GetComponentsInChildren<Renderer>(), Is.Empty);
+        Capture("09-ready");
+        var test = bench.TestButton.bounds.center;
+        yield return Move(test);
+        yield return Move(test, true);
+        yield return Move(test);
+        Assert.That(session.IsBorisWalking, Is.True, $"{input.Feedback} {input.PointedObject}");
+        Assert.That(robot.RunTest(out _), Is.False);
+        Assert.That(session.Window.TrySend(out _), Is.False);
+        var ramp = Object.FindAnyObjectByType<BorisRamp>();
+        if (block)
+        {
+            var body = player.GetComponent<CharacterController>();
+            Vector3 old = player.transform.position;
+            body.enabled = false;
+            player.transform.position = ramp.Landing;
+            yield return new WaitUntil(() => robot.Walk.WaitingForPlayer, TimeSpan.FromSeconds(7), () => Assert.Fail("Did not wait"));
+            Vector3 at = robot.InspectionPivot.position;
+            yield return new WaitForSecondsRealtime(.45f);
+            Assert.That(robot.InspectionPivot.position, Is.EqualTo(at));
+            Assert.That(session.IsIntroductionPending, Is.True);
+            player.transform.position = old;
+            body.enabled = true;
+        }
+        else
+        {
+            yield return new WaitForSecondsRealtime(2.6f);
+            Capture("10-lift");
+        }
+        yield return new WaitUntil(() => robot.InspectionPivot.position.x > ramp.Upper.x + .55f,
+            TimeSpan.FromSeconds(10), () => Assert.Fail($"No descent at {robot.InspectionPivot.position}"));
+        Capture("11-descent");
+        if (coastal)
+        {
+            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(Key.Escape));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+            yield return new WaitForSecondsRealtime(.55f);
+            Assert.That(input.IsAtWorkbench, Is.False);
+            var body = player.GetComponent<CharacterController>();
+            body.enabled = false;
+            player.transform.position = ramp.Landing + new Vector3(.9f, .05f, -2.35f);
+            body.enabled = true;
+            LookAt(player, robot.InspectionPivot.position);
+            yield return null;
+            Capture("12-room");
+        }
+        else
+        {
+            // The path now includes the curtain approach, the switch and the title before crossing the mat.
+            yield return new WaitUntil(() => session.Opening.CurtainProgress > .95f,
+                TimeSpan.FromSeconds(20), () => Assert.Fail("No curtain movement"));
+            Assert.That(session.Window.CanCallVisitor, Is.False);
+            yield return new WaitForSeconds(3f);
+            Capture("11b-coast");
+            yield return new WaitUntil(() => robot.InspectionPivot.position.x < ramp.Upper.x - .3f,
+                TimeSpan.FromSeconds(20), () => Assert.Fail("No floor movement after revealing the coast"));
+            Capture("12-floor");
+        }
+        yield return new WaitUntil(() => !session.IsBorisWalking, TimeSpan.FromSeconds(55),
+            () => Assert.Fail($"Stuck at {robot.InspectionPivot.position}, waiting={robot.Walk.WaitingForPlayer}, player={player.transform.position}"));
+        Assert.That(session.Companion, Is.SameAs(robot), session.SaveStatus);
+        Assert.That(bench.HasRobot || bench.IsOccupied, Is.False);
+        Assert.That(session.OfferedOrder.OrderId, Is.EqualTo("A-001"));
+        Assert.That(session.Balance + session.CompletedOrders, Is.Zero);
+        Assert.That(session.Window.CanCallVisitor, Is.True);
+        Assert.That(session.Window.StatusText, Is.EqualTo("ПРИЁМ ОТКРЫТ"));
+        Assert.That(session.TryOpenReception(robot, out _), Is.False);
+        yield return new WaitForSecondsRealtime(.65f);
+        if (coastal) LookAt(player, robot.InspectionPivot.position);
+        else Assert.That(Vector3.Angle(view.transform.forward, robot.InspectionPivot.position - view.transform.position), Is.LessThan(3f));
+        Assert.That(Vector3.Dot(-robot.InspectionPivot.forward, (player.transform.position - robot.InspectionPivot.position).normalized),
+            Is.GreaterThan(.7f), "Boris must turn away from the belt to face the workshop");
+        yield return null;
+        Capture("13-counter");
+        yield return ResumeRepair(coastal);
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        Assert.That(session.Companion.Walk.AtCounter, Is.True);
+        Assert.That(Object.FindObjectsByType<RobotRepair>().Length, Is.EqualTo(1));
+        Assert.That(session.Window.TrySend(out string delivery), Is.True, delivery);
+        yield return new WaitUntil(() => !session.Window.IsBusy, TimeSpan.FromSeconds(12), () => Assert.Fail("Mira did not arrive"));
+        Assert.That(session.VisitorRobot, Is.Not.Null);
+        Assert.That(session.VisitorRobot.IsIntroduction, Is.False);
+    }
+
+    internal static void SaveFrame(Camera view, Text label, string name, bool includeHud = false,
+                                   RepairHintView marker = null, string directory = null)
+    {
+        directory ??= Environment.GetEnvironmentVariable("BORIS_EVIDENCE");
+        if (string.IsNullOrEmpty(directory)) return;
+        var texture = new Texture2D(1280, 720, TextureFormat.RGB24, false);
+        var buffer = RenderTexture.GetTemporary(1280, 720, 24);
+        var previous = RenderTexture.active;
+        var target = view.targetTexture;
+        var canvas = label.canvas.rootCanvas;
+        var mode = canvas.renderMode;
+        var previousCamera = canvas.worldCamera;
+        var distance = canvas.planeDistance;
+        var sort = canvas.sortingOrder;
+        var scaler = canvas.GetComponent<CanvasScaler>();
+        bool rescale = scaler != null && scaler.enabled;
+        var scale = canvas.scaleFactor;
+        // This temporary camera-space canvas would otherwise pick up bloom and
+        // be occluded by labels normally behind the screen-space overlay.
+        var cameraData = view.GetComponent("UniversalAdditionalCameraData");
+        var effects = cameraData?.GetType().GetProperty("renderPostProcessing");
+        var originalEffects = effects?.GetValue(cameraData);
+        try
+        {
+            view.targetTexture = buffer;
+            if (includeHud)
+            {
+                if (rescale) scaler.enabled = false;
+                canvas.scaleFactor = canvas.name is "MenuCanvas" or "SaveCanvas" ? .8f : 1f;
+                canvas.sortingOrder = 500;
+                effects?.SetValue(cameraData, false);
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = view;
+                canvas.planeDistance = view.nearClipPlane + .05f;
+                foreach (var text in canvas.GetComponentsInChildren<Text>()) text.SetVerticesDirty();
+                Canvas.ForceUpdateCanvases();
+            }
+            view.Render();
+            if (marker != null)
+                Assert.That(RectTransformUtility.RectangleContainsScreenPoint(marker.rectTransform,
+                    view.WorldToScreenPoint(marker.Target.position), view), Is.True,
+                    "The marker must also frame the contact at 1280×720.");
+            RenderTexture.active = buffer;
+            texture.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
+            File.WriteAllBytes(Path.Combine(directory, name + ".png"), texture.EncodeToPNG());
+        }
+        finally
+        {
+            view.targetTexture = target;
+            if (includeHud)
+            {
+                effects?.SetValue(cameraData, originalEffects);
+                canvas.sortingOrder = sort;
+                canvas.scaleFactor = scale;
+                if (rescale) scaler.enabled = true;
+                canvas.planeDistance = distance;
+                canvas.worldCamera = previousCamera;
+                canvas.renderMode = mode;
+                Canvas.ForceUpdateCanvases();
+            }
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(buffer);
+            Object.Destroy(texture);
+        }
+    }
+
+    IEnumerator WaitForWorkshop(string scene = "CoastalWorkshop")
+    {
+        float deadline = Time.realtimeSinceStartup + 20f;
+        while (SceneManager.GetActiveScene().name != scene && Time.realtimeSinceStartup < deadline) yield return null;
+        yield return null;
+        yield return null;
+        Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(scene));
+    }
+
+    [UnityTest]
+    public IEnumerator CounterConversationAndMidDeliveryReloadKeepOnlyOneMira()
+    {
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "A-001", hasSolderingStation = true,
+            lastDeliveredInstance = Guid.NewGuid().ToString("N")
+        }, out string reason), Is.True, reason);
+        yield return ResumeRepair(false);
+        var session = Object.FindAnyObjectByType<WorkshopSession>();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var boris = session.Companion;
+        Assert.That(boris, Is.Not.Null);
+        Vector3 from = boris.InspectionPivot.position - boris.InspectionPivot.forward * 1.6f;
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = new Vector3(from.x, .05f, from.z);
+        body.enabled = true;
+        LookAt(player, boris.TalkAnchor.position);
+        yield return PressMouse();
+        Assert.That(boris.BorisSubtitle, Does.Contain("Борис"));
+        var hint = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint");
+        yield return new WaitForSecondsRealtime(.24f);
+        AssertDialogue(hint, boris.BorisSubtitle);
+        yield return new WaitForSecondsRealtime(.84f);
+        SaveFrame(player.View, hint, "counter-talk", true);
+        Assert.That(session.ActiveOrder, Is.Null);
+        Assert.That(session.Window.CanCallVisitor, Is.True);
+        using (new FileStream(session.SavePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.That(session.Window.TrySend(out reason), Is.False);
+            Assert.That(reason, Does.Contain("сохранить"));
+            Assert.That(session.Window.IsBusy, Is.False);
+        }
+        Assert.That(session.Window.TrySend(out reason), Is.True, reason);
+        Assert.That(session.Window.TrySend(out _), Is.False);
+        yield return new WaitUntil(() => session.Window.BeltDirection > 0, TimeSpan.FromSeconds(8),
+            () => Assert.Fail("Mira never started moving"));
+        Assert.That(session.Window.CardAvailable, Is.False);
+        yield return ResumeRepair(false);
+        session = Object.FindAnyObjectByType<WorkshopSession>();
+        var window = session.Window;
+        Assert.That(session.Companion.Walk.AtCounter && window.CardAvailable, Is.True);
+        Assert.That(session.Opening.CurtainProgress, Is.EqualTo(1));
+        Assert.That(window.IsBusy || window.CanCallVisitor, Is.False);
+        Assert.That(window.DisplayedOrder.OrderId, Is.EqualTo("A-001"));
+        Assert.That(Object.FindObjectsByType<RobotRepair>().Length, Is.EqualTo(2));
+        Assert.That(session.ActiveOrder, Is.Null);
+        player = Object.FindAnyObjectByType<PlayerController>();
+        from = window.SendButton.bounds.center + window.transform.forward * 1.65f;
+        body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = new Vector3(from.x, .05f, from.z);
+        body.enabled = true;
+        LookAt(player, window.SendButton.bounds.center);
+        yield return PressMouse();
+        var accept = ButtonNamed("AcceptOrder");
+        var sheet = accept.transform.parent.GetComponentsInChildren<Text>();
+        Assert.That(sheet.Any(t => t.text.Contains("наклейку")), Is.True);
+        Assert.That(sheet.Any(t => t.text.Contains("100 ед.")), Is.True);
+        yield return new WaitForSecondsRealtime(.3f);
+        SaveFrame(player.View, sheet[0], "mira-card", true);
+        using (new FileStream(session.SavePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Click(accept);
+            Assert.That(session.ActiveOrder, Is.Null);
+            Assert.That(accept.isActiveAndEnabled, Is.True);
+            Assert.That(sheet.Any(t => t.text.Contains("сохранить")), Is.True);
+        }
+        Click(accept);
+        Assert.That(session.ActiveOrder.OrderId, Is.EqualTo("A-001"));
+        Assert.That(session.Transport.IsCarrying, Is.False);
+        Assert.That(session.Balance + session.CompletedOrders, Is.Zero);
+        Assert.That(store.TryLoad(out var saved, out reason), Is.True, reason);
+        Assert.That(saved.visitorCalled, Is.False);
+        Assert.That(saved.activeInstance, Is.EqualTo(session.ActiveOrderId));
+        Click(ButtonNamed("CloseCard"));
+    }
+
+    [UnityTest]
+    public IEnumerator TabletConnectsDuringRepairWithoutChangingTheLastProbe()
+    {
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        var instance = Guid.NewGuid().ToString("N");
+        Assert.That(store.TryReset(new WorkshopProgress
+        {
+            version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
+            activeInstance = instance, hasSolderingStation = true,
+            introductionAtWorkbench = true, introductionCoverParked = true, introductionCleanZones = 7,
+            arrival = new FirstArrival.State { visited = true, caseOpen = true, tabletTaken = true },
+            introductionRepair = new IntroductionRepair { drive = IntroductionDrive.Replacement,
+                powerObserved = true, probe = ArmProbe.Silent }
+        }, out string reason), Is.True, reason);
+        yield return ResumeRepair(false);
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var input = player.GetComponent<InteractionController>();
+        var mat = GameObject.Find("ServiceMat").GetComponent<Collider>();
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = mat.bounds.center - Vector3.forward * 1.45f - Vector3.up * 1.05f;
+        body.enabled = true;
+        LookAt(player, mat.bounds.center - Vector3.forward * .2f);
+        yield return null;
+        yield return PressMouse();
+        yield return new WaitForSecondsRealtime(1.4f);
+        Assert.That(input.IsAtWorkbench, Is.True);
+        Assert.That(input.Session.TabletConnected, Is.False);
+        yield return TapTab();
+        Assert.That(input.Session.Arrival.IsPresenting, Is.True);
+        Assert.That(Cursor.visible, Is.True);
+        Assert.That(player.GetComponentInChildren<WorkbenchPointer>().Mode, Is.EqualTo(WorkbenchPointerMode.Hidden));
+        var connect = input.Session.Arrival.GetComponentsInChildren<Button>().Single(b => b.name == "Confirm");
+        yield return Hover(connect);
+        yield return PressMouse();
+        Assert.That(input.Session.TabletConnected, Is.True);
+        Assert.That(input.IsAtWorkbench, Is.True);
+        yield return TapTab();
+        Assert.That(player.GetComponent<RepairHUD>().IsJournalOpen, Is.True);
+        Assert.That(input.Session.ActiveOrderId, Is.EqualTo(instance));
+        Assert.That(input.Robot.LastProbe, Is.EqualTo(ArmProbe.Silent));
+        Assert.That(input.Robot.JointFaultFound, Is.False);
+        Assert.That(input.Robot.Connector.IsConnected, Is.True);
+        Assert.That(store.TryLoad(out var saved, out reason), Is.True, reason);
+        Assert.That(saved.arrival.connected, Is.True);
+        Assert.That(saved.introductionRepair.probe, Is.EqualTo(ArmProbe.Silent));
+
+        IEnumerator TapTab()
+        {
+            fixture.Press(Keyboard.current.tabKey, queueEventOnly: true);
+            yield return null; yield return null;
+            fixture.Release(Keyboard.current.tabKey, queueEventOnly: true);
+            yield return null; yield return null;
+        }
     }
 
     [UnityTest]
     public IEnumerator SaveFailureKeepsMenuOpenAndAllowsRetry()
     {
-        var store = new WorkshopProgressStore(WorkshopProgressStore.DefaultPath);
-        string original = File.ReadAllText(store.FilePath);
-        using (new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) Click(ButtonNamed("NewGameButton"));
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryReset("boris-introduction", out _), Is.True);
+        byte[] original = File.ReadAllBytes(store.FilePath);
+        string temp = WorkshopProfiles.PathFor(2) + ".tmp";
+        using (new FileStream(temp, FileMode.Create, FileAccess.ReadWrite, FileShare.None)) Click(ButtonNamed("NewGameButton"));
         yield return null;
         Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("main_menu"));
         Assert.That(ButtonNamed("NewGameButton").interactable, Is.True);
         Assert.That(Object.FindObjectsByType<Text>().Single(t => t.name == "Status").text, Is.Not.Empty);
-        Assert.That(File.ReadAllText(store.FilePath), Is.EqualTo(original));
+        Assert.That(File.ReadAllBytes(store.FilePath), Is.EqualTo(original));
+        Click(ButtonNamed("NewGameButton"));
+        yield return WaitForWorkshop();
+        Assert.That(WorkshopProfiles.LastSlot, Is.EqualTo(2));
     }
 
     [TearDown]
-    public void TearDown() => fixture.TearDown();
+    public void TearDown()
+    {
+        if (previousHoldMode < 0) PlayerPrefs.DeleteKey(HoldModeKey);
+        else PlayerPrefs.SetInt(HoldModeKey, previousHoldMode);
+        PlayerPrefs.Save();
+        fixture.TearDown();
+    }
 }

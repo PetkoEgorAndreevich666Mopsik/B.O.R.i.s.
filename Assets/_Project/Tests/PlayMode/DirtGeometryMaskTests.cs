@@ -12,6 +12,80 @@ public sealed class DirtGeometryMaskTests
     const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
 
     [UnityTest]
+    public IEnumerator ShortFlickUsesAn88By12MillimetreEdgeAndReversesWithoutTurningTheHandleOver()
+    {
+        yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/RepairPrototype.unity");
+        var robot = Object.FindAnyObjectByType<RobotRepair>();
+        var brush = Object.FindAnyObjectByType<BrushTool>();
+        // One texel per millimetre, an opaque patch, and no nearby props.
+        GameObject panel = CreatePatchObject("Sweep gauge", false);
+        panel.transform.position = Vector3.up * 20;
+        panel.transform.localScale = new Vector3(.256f, .256f, .01f);
+        panel.transform.SetParent(robot.transform, true);
+        var patch = panel.GetComponent<DirtPatch>();
+        SetPrivate(patch, "maskSize", Vector2.one);
+        SetPrivate(patch, "patternMode", DirtPatternMode.FixedTexture);
+        SetPrivate(patch, "dirtPatterns", new[] { Texture2D.whiteTexture });
+        panel.SetActive(true);
+        var camera = new GameObject("Brush gauge view").AddComponent<Camera>();
+        camera.transform.position = panel.transform.position - Vector3.forward * .6f;
+        Physics.SyncTransforms();
+        Vector2 At(int mm) => camera.WorldToScreenPoint(panel.transform.position
+            + Vector3.right * (mm * .001f) - Vector3.forward * .005f);
+        int rate = Time.captureFramerate;
+        try
+        {
+            Time.captureFramerate = 60;
+            yield return null;
+            Assert.That(brush.Begin(robot, camera, At(-5)), Is.True);
+            brush.Drag(At(-5));
+            Assert.That(patch.Cleanliness, Is.Zero);
+            brush.Drag(At(5));
+            Assert.That(brush.Target, Is.SameAs(patch));
+            bool Clear(int x, int y) => patch.Mask.GetPixel(128 + x, 128 + y).a == 0;
+            // A 10 mm flick reaches 6 mm past each end and 44 mm to either side.
+            Assert.That(Clear(10, 43) && Clear(-11, -44), Is.True);
+            Assert.That(Clear(11, 0) || Clear(-12, 0) || Clear(0, 44) || Clear(0, -45), Is.False);
+            brush.Drag(At(90));
+            Quaternion outbound = brush.transform.rotation;
+            for (int x = 86; x >= -90; x -= 4)
+            {
+                yield return null;
+                brush.Drag(At(x));
+                Assert.That(Quaternion.Angle(brush.transform.rotation, outbound), Is.LessThan(20));
+            }
+            for (int x = -90; x <= 90; x++)
+                Assert.That(Clear(x, 0), Is.True, $"Gap at {x} mm");
+            brush.End();
+
+            // Turn across the two untouched ends of the gauge. The edge
+            // sweeps the same arc even if the OS batches the pointer events.
+            float Crosswise(int y, int samples)
+            {
+                Vector2 Point(float mm) => camera.WorldToScreenPoint(panel.transform.position
+                    + Vector3.up * (mm * .001f) - Vector3.forward * .005f);
+                float before = patch.Cleanliness;
+                Assert.That(brush.Begin(robot, camera, Point(y)), Is.True);
+                for (int i = 1; i <= samples; ++i)
+                    brush.Drag(Point(y + 10f * i / samples));
+                brush.End();
+                return patch.Cleanliness - before;
+            }
+            float batched = Crosswise(-91, 1);
+            float fine = Crosswise(81, 30);
+            Assert.That(fine, Is.Positive);
+            Assert.That(batched / fine, Is.InRange(.96f, 1.04f));
+        }
+        finally
+        {
+            Time.captureFramerate = rate;
+            brush.End();
+            Object.Destroy(camera.gameObject);
+            Object.Destroy(panel);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator DirtIsProjectedOnRobotMeshAndWorldStrokesEraseIt()
     {
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/RepairPrototype.unity");
@@ -64,8 +138,10 @@ public sealed class DirtGeometryMaskTests
         Assert.That(brush, Is.Not.Null);
         var cameraObject = new GameObject("Dirt Brush Test Camera", typeof(Camera));
         Camera view = cameraObject.GetComponent<Camera>();
-        Vector3 worldFrom = outer.transform.TransformPoint(new Vector3(-.25f, 0f, 0f));
-        Vector3 worldTo = outer.transform.TransformPoint(new Vector3(.25f, 0f, 0f));
+        // Cross the strip already cleared with the 100 mm helper. A repeat
+        // along its centre is entirely inside it with the narrower brush.
+        Vector3 worldFrom = outer.transform.TransformPoint(new Vector3(0f, -.25f, 0f));
+        Vector3 worldTo = outer.transform.TransformPoint(new Vector3(0f, .25f, 0f));
         Vector3 outward = outer.transform.TransformDirection(Vector3.back).normalized;
         cameraObject.transform.SetPositionAndRotation(
             Vector3.Lerp(worldFrom, worldTo, .5f) + outward,
@@ -138,6 +214,65 @@ public sealed class DirtGeometryMaskTests
         instance.AddComponent<DirtPatch>();
         instance.SetActive(active);
         return instance;
+    }
+
+    [UnityTest]
+    public IEnumerator WarehouseDustCountsVisibleGrainsAndClearsTheFaintRemainder()
+    {
+        foreach (string name in new[] { "OuterDirt", "InnerDirt", "FrameDirt", "ShoulderSticker", "ShelfDirt", "PlinthDirt" })
+        {
+            // Runtime projectors opt in before Awake, the original three afterwards.
+            bool active = name is "OuterDirt" or "InnerDirt" or "FrameDirt";
+            GameObject instance = CreatePatchObject(name, active);
+            var patch = instance.GetComponent<DirtPatch>();
+            patch.ConfigureWarehouseDust();
+            instance.SetActive(true);
+            var overlay = instance.transform.GetChild(0).GetComponent<MeshRenderer>().sharedMaterial;
+            Assert.That(overlay.GetFloat("_MatteDust"), Is.EqualTo(1), name);
+            Assert.That(overlay.GetTexture("_DirtMask"), Is.SameAs(patch.Mask), name);
+            var original = patch.Mask.GetPixels32();
+            Assert.That(original.Select(p => p.a).Distinct().Count(), Is.GreaterThan(64), name);
+            int total = original.Sum(p => p.a);
+            Assert.That(patch.Cleanliness, Is.Zero, name);
+            var start = new Vector2(.25f, .35f);
+            Assert.That(patch.CleanStroke(start, start, .052f), Is.Zero, name);
+            Assert.That(patch.CleanStroke(start, start + Vector2.up * .00038f, .052f), Is.Positive,
+                name + " should still respond to short swipes at high frame rates");
+
+            // A quarter-width swipe over the deposits must match their visible weight.
+            var from = new Vector2(.25f, 0);
+            var to = new Vector2(.25f, 1);
+            Assert.That(patch.CleanStroke(from, to, .125f), Is.Positive, name);
+            int left = patch.Mask.GetPixels32().Sum(p => p.a);
+            Assert.That(left, Is.GreaterThan(0), name);
+            Assert.That(patch.Cleanliness, Is.EqualTo(1f - (float)left / total).Within(.00001f), name);
+            patch.ConfigureWarehouseDust();
+            Assert.That(patch.CleanStroke(from, to, .125f), Is.Zero, "Reconfiguration restored " + name);
+
+            // Visible deposits between the old and new cutoffs must still require a stroke.
+            int size = patch.Mask.width;
+            int boundary = size;
+            int residual = 0;
+            var after = patch.Mask.GetPixels32();
+            float almostClean = 0;
+            while (residual < total * .075f && boundary > 0)
+            {
+                boundary--;
+                for (int y = 0; y < size; y++) residual += after[y * size + boundary].a;
+                if (residual <= total * .05f) almostClean = .5f * boundary / size;
+            }
+            Assert.That(residual, Is.InRange(total / 20 + 1, total / 10), name);
+            float radius = .5f * boundary / size;
+            patch.CleanStroke(new Vector2(radius, 0), new Vector2(radius, 1), radius);
+            Assert.That(patch.IsClean, Is.False, name);
+            Assert.That(patch.Cleanliness, Is.InRange(.9f, .95f), name);
+            Assert.That(patch.Mask.GetPixels32().Sum(p => p.a), Is.EqualTo(residual), name);
+            patch.CleanStroke(new Vector2(almostClean, 0), new Vector2(almostClean, 1), almostClean);
+            Assert.That(patch.IsClean, Is.True, name);
+            Assert.That(patch.Mask.GetPixels32().All(p => p.a == 0), Is.True, name);
+            Object.Destroy(instance);
+        }
+        yield return null;
     }
 
     static DirtPatch ConfigureRandomPatch(GameObject instance, Texture2D[] patterns, int seed)

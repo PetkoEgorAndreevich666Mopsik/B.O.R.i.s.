@@ -3309,7 +3309,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: cd6eaadc644413c489211c448853535b, type: 2}
+  - {fileID: 2100000, guid: 2eee9fb46e9913d44845f6480d7f1be1, type: 2}
   - {fileID: 2100000, guid: 2c2f55dc8d06e68489dfd0e00432480e, type: 2}
   - {fileID: 2100000, guid: 0bc8c8b9321560b44b5a0e3e422aaf79, type: 2}
   - {fileID: 2100000, guid: 2885a29db0c0fbc46b1d66d0bffa6322, type: 2}
@@ -7606,7 +7606,7 @@ MonoBehaviour:
   colorVariation: 0.25
   edgeNoise: 0.16
   maskResolution: 256
-  patternMode: 0
+  patternMode: 5
   dirtPatterns: []
   fixedPatternIndex: 0
   patternChannel: 0
@@ -12949,7 +12949,7 @@ MonoBehaviour:
   colorVariation: 0.25
   edgeNoise: 0.16
   maskResolution: 256
-  patternMode: 0
+  patternMode: 5
   dirtPatterns: []
   fixedPatternIndex: 0
   patternChannel: 0
@@ -13358,7 +13358,7 @@ MonoBehaviour:
   colorVariation: 0.25
   edgeNoise: 0.16
   maskResolution: 256
-  patternMode: 0
+  patternMode: 5
   dirtPatterns: []
   fixedPatternIndex: 0
   patternChannel: 0

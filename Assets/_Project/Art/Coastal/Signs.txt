@@ -1,0 +1,29 @@
+key	ru	en
+general	СВЕТ	LIGHTS
+parts	СКЛАД	STOCK
+bench	ВЕРСТАК	BENCH
+vent	ВЫТЯЖКА	EXHAUST
+counter	ПРИЁМ	INTAKE
+curtain	ШТОРЫ	BLINDS
+meter	СТЕНД	TEST
+tools	КАЛИБРОВКА	CALIBRATION
+stock	СКЛАД   /   07	STOCK   /   07
+shift	N  ·  КОНЕЦ СМЕНЫ	N  ·  END SHIFT
+workshop	С-07   /   МАСТЕРСКАЯ	C-07   /   WORKSHOP
+exit	ВЫХОД	EXIT
+intake	01   /   ПРИЁМ ЗАКАЗОВ	01   /   INTAKE
+WindowTitleText	БОРИС  /  СЕРВИС	B.O.R.i.S.  /  SERVICE
+left	С 06	C 06
+right	С 08	C 08
+tools.on	Включить подсветку калибровки	Turn on calibration light
+tools.off	Выключить подсветку калибровки	Turn off calibration light
+stock.on	Включить подсветку склада	Turn on storage light
+stock.off	Выключить подсветку склада	Turn off storage light
+main.on	Включить основной свет	Turn on main lights
+main.off	Выключить основной свет	Turn off main lights
+bench.on	Включить лампу верстака	Turn on work light
+bench.off	Выключить лампу верстака	Turn off work light
+window.on	Включить лампу окна	Turn on counter light
+window.off	Выключить лампу окна	Turn off counter light
+curtains.on	Открыть шторы	Open curtains
+curtains.off	Закрыть шторы	Close curtains

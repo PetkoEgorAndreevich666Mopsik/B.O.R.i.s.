@@ -8,8 +8,10 @@ namespace BORis
         [SerializeField] BoxCollider floor;
         [SerializeField] AudioClip impactSound;
         readonly List<Rigidbody> screws = new();
+        readonly Dictionary<Rigidbody, (ScrewFastener source, float pitch)> fittings = new();
         readonly HashSet<Rigidbody> sounded = new();
         AudioSource audioSource;
+        AudioClip traySound;
 
         public int Count => screws.Count;
 
@@ -21,11 +23,16 @@ namespace BORis
             body.useGravity = false;
             audioSource = GetComponent<AudioSource>();
             if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
+            WorkshopMix.Set(audioSource, 1f);
             audioSource.playOnAwake = false;
             audioSource.spatialBlend = .65f;
         }
 
-        public void Collect(ScrewFastener screw)
+        public void Collect(ScrewFastener screw, bool playSound = true) => Collect(screw, playSound, .012f, 0f);
+
+        // A mixed tray keeps the original head and shaft with their socket.
+        // Their order after bouncing in the tray has no bearing on insertion.
+        internal void Collect(ScrewFastener screw, bool playSound, float mass, float pitch)
         {
             if (screw == null) return;
             GameObject visual = screw.CreateLooseVisual(transform);
@@ -48,7 +55,7 @@ namespace BORis
             collider.center = bounds.center;
             collider.size = Vector3.Max(bounds.size, Vector3.one * .01f);
             var body = visual.AddComponent<Rigidbody>();
-            body.mass = .012f;
+            body.mass = mass;
             body.linearDamping = .7f;
             body.angularDamping = 2f;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
@@ -56,15 +63,29 @@ namespace BORis
             body.maxDepenetrationVelocity = 1f;
             body.solverIterations = 10;
             screws.Add(body);
+            if (pitch > 0f) fittings.Add(body, (screw, pitch));
+            // Restored screws settle physically too, but the player already heard them land.
+            if (!playSound) sounded.Add(body);
             Drop(body);
         }
 
-        public bool TryTake()
+        int Find(ScrewFastener socket)
         {
-            if (screws.Count == 0) return false;
-            int last = screws.Count - 1;
-            Rigidbody body = screws[last];
-            screws.RemoveAt(last);
+            for (int i = screws.Count - 1; i >= 0; i--)
+                if (fittings.TryGetValue(screws[i], out var fitting) && fitting.source == socket) return i;
+            return -1;
+        }
+
+        internal bool Contains(ScrewFastener socket) => Find(socket) >= 0;
+        internal bool TryTake(ScrewFastener socket) => Take(Find(socket));
+        public bool TryTake() => Take(screws.Count - 1);
+
+        bool Take(int index)
+        {
+            if (index < 0) return false;
+            Rigidbody body = screws[index];
+            screws.RemoveAt(index);
+            fittings.Remove(body);
             sounded.Remove(body);
             if (body != null)
             {
@@ -81,12 +102,22 @@ namespace BORis
             float radius = Mathf.Min(bounds.extents.x, bounds.extents.z) * .45f;
             Vector3 position = bounds.center + new Vector3(Mathf.Cos(angle) * radius,
                 bounds.extents.y + .18f, Mathf.Sin(angle) * radius);
+            if (GetComponentInParent<RobotRepair>()?.IsMira == true)
+                position += transform.forward * (bounds.extents.z * .2f);
             Quaternion rotation = Quaternion.Euler(70f, angle * Mathf.Rad2Deg, 15f);
             body.transform.SetPositionAndRotation(position, rotation);
             body.position = position;
             body.rotation = rotation;
             body.linearVelocity = Vector3.zero;
             body.angularVelocity = Vector3.zero;
+            if (fittings.ContainsKey(body))
+            {
+                // A short sideways impulse lets the different heads tumble.
+                // Bound the throw by the actual tray width, including on recovery.
+                var tangent = new Vector3(-Mathf.Sin(angle), 0, Mathf.Cos(angle));
+                body.linearVelocity = tangent * (radius * 1.35f);
+                body.angularVelocity = (tangent + Vector3.up * .5f) * (.055f / body.mass);
+            }
             body.WakeUp();
         }
 
@@ -107,7 +138,22 @@ namespace BORis
         void OnCollisionEnter(Collision collision)
         {
             Rigidbody body = collision.rigidbody;
-            if (body == null || !screws.Contains(body) || !sounded.Add(body) || impactSound == null) return;
+            if (body == null || !screws.Contains(body) || !sounded.Add(body)) return;
+            if (fittings.TryGetValue(body, out var fitting))
+            {
+                if (!traySound) traySound = Resources.Load<AudioClip>("WorkshopSounds/ScrewInTray");
+                audioSource.pitch = fitting.pitch;
+                if (traySound)
+                    audioSource.PlayOneShot(traySound, Mathf.Clamp(collision.relativeVelocity.magnitude * .06f, .045f, .14f));
+                return;
+            }
+            if (GetComponentInParent<RobotRepair>()?.IsMira == true)
+            {
+                WorkshopAudio.Play(WorkshopSound.ScrewInTray,
+                    Mathf.Clamp(collision.relativeVelocity.magnitude * .05f, .045f, .13f), body.position);
+                return;
+            }
+            if (impactSound == null) return;
             audioSource.pitch = 1.2f + screws.IndexOf(body) * .07f;
             audioSource.PlayOneShot(impactSound, Mathf.Clamp(collision.relativeVelocity.magnitude * .1f, .1f, .35f));
         }

@@ -42,16 +42,19 @@ namespace BORis
         public void Pulse(Transform target, bool success)
         {
             pulseTarget = target;
-            pulseUntil = Time.unscaledTime + .4f;
+            pulseUntil = Time.time + .4f;
             successful = success;
 
         }
 
         void LateUpdate()
         {
-            if (!interaction.IsAtWorkbench || interaction.IsViewMoving)
+            if (Time.timeScale == 0) return;
+            var bob = interaction.BobStation;
+            if (!interaction.IsAtWorkbench || interaction.AtSpecialBench && !bob || interaction.ReadingJournal || interaction.IsViewMoving
+                || interaction.Robot != null && interaction.Robot.IsProbing)
             { group.alpha = 0f; Highlight(null); previousScrew = null; previousHeld = null; previousConnector = null; return; }
-            var driver = interaction.Screwdriver;
+            var driver = bob ? bob.ActiveDriver : interaction.Screwdriver;
             ScrewFastener screw = driver != null ? driver.Target : null;
             if (previousScrew != null && screw == null && (previousScrew.IsRemoved || previousScrew.IsTight)) Pulse(previousScrew.transform, true);
             previousScrew = screw;
@@ -81,14 +84,14 @@ namespace BORis
                 previousFeedback = interaction.Feedback;
                 if (!allowed && previousFeedback.Length > 0) Pulse(target, false);
             }
-            bool pulse = Time.unscaledTime < pulseUntil && pulseTarget != null;
+            bool pulse = Time.time < pulseUntil && pulseTarget != null;
             bool brushing = interaction.Brush != null && interaction.Brush.IsActive && interaction.Brush.HasContact
                 && interaction.Brush.Target != null && !interaction.Brush.Target.IsClean;
             bool soldering = interaction.Soldering != null && interaction.Soldering.IsActive && interaction.Soldering.HasContact;
             bool visible = pulse || screw != null || brushing || soldering
                 || interaction.HeldPart != null && interaction.StowProgress > 0f;
             Highlight(!interaction.BrushSelected && !interaction.SolderingSelected && allowed ? target : null);
-            group.alpha = Mathf.MoveTowards(group.alpha, visible ? 1f : 0f, Time.unscaledDeltaTime * 12f);
+            group.alpha = Mathf.MoveTowards(group.alpha, visible ? 1f : 0f, Time.deltaTime * 12f);
             if (!visible) return;
             if (pulse) Highlight(null);
             ring.enabled = !pulse;

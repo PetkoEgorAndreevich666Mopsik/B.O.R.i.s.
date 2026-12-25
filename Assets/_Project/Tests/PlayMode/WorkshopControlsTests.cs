@@ -3,7 +3,6 @@ using BORis;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
@@ -21,6 +20,48 @@ public sealed class WorkshopControlsTests
         InputSystem.AddDevice<Mouse>();
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/WorkshopPrototype.unity");
         body = Object.FindAnyObjectByType<PlayerController>().GetComponent<CharacterController>();
+    }
+
+    [UnityTest]
+    public IEnumerator BorisSubtitlesKeepEveryWordAcrossCanvasScales()
+    {
+        var context = body.GetComponentInChildren<ContextHintView>(true);
+        var label = context.GetComponentInChildren<UnityEngine.UI.Text>(true);
+        var canvas = label.canvas.rootCanvas;
+        var scaler = canvas.GetComponent<UnityEngine.UI.CanvasScaler>();
+        float original = canvas.scaleFactor;
+        scaler.enabled = false;
+        try
+        {
+            foreach (var scale in new[] { .625f, .8f, 1f, 1.5f, 2f })
+            foreach (var text in new[] { "Борис · Связь восстановлена.", "Борис · Мастер?.. Это вы?",
+                         "Борис · Приделайте мне ноги, пожалуйста.", "Борис · Ну что, напарник… позовём первого клиента?",
+                         "Мастер · Оставайся.", "Борис · Помню, как мы бегали к последнему парому.",
+                         "Мира · Теперь и обнять можно, и помахать рукой!",
+                         "Мира · Рука не начинает движение, хотя привод недавно заменили. Проверьте, почему питание не доходит до мотора." })
+            {
+                canvas.scaleFactor = scale;
+                context.PresentSpeech(text);
+                Canvas.ForceUpdateCanvases();
+                MainMenuFlowTests.AssertDialogue(label, text);
+                var dialogue = canvas.transform.Find("Dialogue");
+                foreach (var part in dialogue.GetComponentsInChildren<UnityEngine.UI.Text>())
+                {
+                    if (part.text.Length == 0) continue;
+                    Assert.That(part.preferredHeight, Is.LessThanOrEqualTo(part.rectTransform.rect.height), text);
+                    var rt = part.rectTransform;
+                    Assert.That(Mathf.Abs(rt.anchoredPosition.x) + part.preferredWidth * rt.localScale.x / 2,
+                        Is.LessThan(((RectTransform)dialogue).rect.width / 2), text);
+                }
+            }
+        }
+        finally
+        {
+            context.Hide();
+            canvas.scaleFactor = original;
+            scaler.enabled = true;
+        }
+        yield return null;
     }
 
     [UnityTest]
@@ -110,9 +151,9 @@ public sealed class WorkshopControlsTests
         Assert.That(reticle.rectTransform.anchoredPosition, Is.EqualTo(Vector2.zero));
         Assert.That(reticle.raycastTarget, Is.False);
         Assert.That(reticle.canvasRenderer.GetMesh().vertexCount, Is.GreaterThan(0));
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.E));
+        PlayInput.Set(keyboard[Key.E], true);
         yield return null;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        PlayInput.Set(keyboard[Key.E], false);
         yield return null;
         Assert.That(control.IsOn, Is.False);
         yield return PressInteract();
@@ -165,7 +206,8 @@ public sealed class WorkshopControlsTests
 
     IEnumerator PressInteract()
     {
-        yield return WorkshopTestInput.Interact(.65f);
+        yield return PlayInput.Click();
+        yield return new WaitForSeconds(.65f);
         Physics.SyncTransforms();
     }
 
