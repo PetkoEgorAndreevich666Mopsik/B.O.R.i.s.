@@ -34,6 +34,8 @@ namespace BORis
         OrderDefinition displayedOrder;
         Camera view;
         AudioClip bellClip, motorClip;
+        AudioSource gateDrive;
+        AudioClip gateOpen, gateClose, fastGateOpen, fastGateClose;
         float beltOffset, speechUntil, gestureStarted = -10f, nextArrival;
         float retryArrivalSave;
         int dialoguePage;
@@ -157,7 +159,7 @@ namespace BORis
                 return false;
             }
             parcel.Hide();
-            signal.Play();
+            WorkshopAudio.Play(WorkshopSound.BoardOnSupports, .3f, parcel.Root.position);
             lastReceipt = "Станция установлена справа на верстаке.\nПайка доступна.";
             Phase = session.ActiveOrder != null ? ServiceWindowPhase.InRepair :
                 session.UsesIntroductionProfile ? ServiceWindowPhase.WaitingForNext : ServiceWindowPhase.Loading;
@@ -189,6 +191,19 @@ namespace BORis
             WorkshopMix.Set(signal, signal.volume);
             WorkshopMix.Set(motor, motor.volume);
             motor.loop = true;
+            // Fixed overhead drive. Its damped stop can overlap the start of the conveyor.
+            gateDrive = new GameObject("Service gate drive").AddComponent<AudioSource>();
+            gateDrive.transform.SetParent(transform, false);
+            gateDrive.transform.localPosition = Vector3.up * 2.7f;
+            gateDrive.playOnAwake = false;
+            gateDrive.spatialBlend = 1f;
+            gateDrive.minDistance = 2f;
+            gateDrive.maxDistance = 12f;
+            WorkshopMix.Set(gateDrive, .31f);
+            gateOpen = Resources.Load<AudioClip>("WorkshopSounds/ServiceGateOpen");
+            gateClose = Resources.Load<AudioClip>("WorkshopSounds/ServiceGateClose");
+            fastGateOpen = Resources.Load<AudioClip>("WorkshopSounds/ServiceGateOpenFast");
+            fastGateClose = Resources.Load<AudioClip>("WorkshopSounds/ServiceGateCloseFast");
             nextArrival = Time.time + .7f;
         }
 
@@ -205,7 +220,7 @@ namespace BORis
                 && CanStartIntroduction && !introductionSignalPlayed)
             {
                 introductionSignalPlayed = true;
-                signal.Play();
+                Ring();
             }
             if (!HasParcel && Phase != ServiceWindowPhase.Departing && session.ActiveOrder != null && Phase != ServiceWindowPhase.InRepair)
             {
@@ -349,7 +364,6 @@ namespace BORis
             float speed = shortenRepeatArrival && session.CompletedOrders > 0 ? 2f : 1f;
             RobotRepair arriving = Robot;
             workbench.PositionRobot(outside);
-            if (!session.IsIntroductionPending) signal.Play();
             yield return MoveDoor(true, speed);
             if (arriving == null || Robot != arriving)
             {
@@ -462,13 +476,11 @@ namespace BORis
                 motor.Stop();
                 parcel.SetOn(post);
                 WorkshopAudio.Play(WorkshopSound.ModuleOnMat, .43f, post.position);
-                signal.Play();
             }
             else
             {
                 parcel.SetOn(outside);
                 parcel.Hitbox.enabled = false;
-                signal.Play();
                 yield return MoveDoor(true);
                 yield return Convey(outside, platform, parcel.Root);
                 yield return MoveDoor(false);
@@ -481,8 +493,11 @@ namespace BORis
 
         IEnumerator MoveDoor(bool open, float speed = 1f)
         {
-            WorkshopAudio.Play(open ? WorkshopSound.DoorOpen : WorkshopSound.DoorClose, .18f, shutter.position);
-            motor.Play();
+            // Rendered for 0.85 s and 0.425 s travel, each with its own unscaled stop.
+            bool fast = speed == 2f;
+            gateDrive.clip = fast ? (open ? fastGateOpen : fastGateClose) : (open ? gateOpen : gateClose);
+            gateDrive.pitch = (fast ? .425f : .85f) * speed / doorDuration;
+            gateDrive.Play();
             float start = DoorOpenness;
             for (float elapsed = 0f; elapsed < doorDuration; elapsed += Time.deltaTime * speed)
             {
@@ -490,7 +505,6 @@ namespace BORis
                 yield return null;
             }
             SetDoor(open ? 1f : 0f);
-            motor.Stop();
         }
 
         IEnumerator Convey(Transform from, Transform to, Transform cargo = null, float speed = 1f)
@@ -672,6 +686,7 @@ namespace BORis
             sequence = null;
             BeltDirection = 0f;
             if (motor != null) motor.Stop();
+            if (gateDrive != null) gateDrive.Stop();
         }
 
         void OnDisable()

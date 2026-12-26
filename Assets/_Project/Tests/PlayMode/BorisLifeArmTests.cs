@@ -262,7 +262,7 @@ public sealed partial class BorisLifeTests
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var direction = typeof(BorisLife).GetField("side",flags);
         var feed = typeof(BorisLife).GetField("feed",flags);
-        var clock = typeof(BorisLife).GetField("time",flags);
+        var clock = typeof(BorisLife).GetField("sway",flags);
         var phase = typeof(BorisLife).GetField("grip",flags);
         var pose = typeof(BorisLife).GetMethod("Pose",flags);
         foreach (int sign in new[]{-1,1})

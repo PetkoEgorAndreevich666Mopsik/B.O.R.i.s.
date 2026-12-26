@@ -6,7 +6,7 @@ namespace BORis
 {
     public sealed partial class BorisLife
     {
-        Transform serviceDoor;
+        Transform serviceDoor, collarCover;
 
         void BuildShell()
         {
@@ -15,19 +15,29 @@ namespace BORis
             Piece(body, "Back plate", new(0,0,.218f), new(.836f,.598f,.009f), cream);
             Piece(body, "Service rim", new(0,-.012f,-.219f), new(.87f,.59f,.078f), enamel);
             Piece(body, "Bay", new(0,-.012f,-.253f), new(.71f,.45f,.047f), rubber);
-            Piece(body, "Control", new(0,.098f,-.282f), new(.266f,.112f,.04f), jade);
-            for (int j=0; j<4; j++)
-                Piece(body, "Memory", new((j-1.5f)*.058f,.1f,-.305f), new(.039f,.064f,.013f), dark);
-            Disc(body, "Hub", new(0,-.084f,-.28f), .194f,.045f, brass);
-            Disc(body, "Cover", new(0,-.084f,-.31f), .14f,.025f, dark);
-            Disc(body, "Heartbeat", new(0,-.084f,-.33f), .067f,.02f, glow);
+            BuildDistributor();
             BuildDoor();
 
-            // The collar and the lower ferrule stay on the frame when the head turns.
+            // Hollow sleeve. The inspection cut removes only its forward sector.
             float height = drum.bounds.size.y;
-            Piece(body, "Bearing", new(0,.353f,0), new(.287f,.041f/height,.287f), dark, drum);
-            Piece(body, "Throat", new(0,.429f,0), new(.214f,.117f/height,.214f), steel, drum);
-            Piece(body, "Cable clamp", new(0,.292f,-.265f), new(.082f,.039f,.055f), dark);
+            collarCover = Child(body,"Collar shield",default);
+            for (int j=0;j<24;j++)
+            {
+                var rotation = Quaternion.Euler(0,15*j,0);
+                var panel = j<=4 || j>=20 ? collarCover : body;
+                var wall = rotation*Vector3.back;
+                Piece(panel,"Throat",new Vector3(0,.429f,0)+wall*.099f,
+                    new(.029f,.117f,.016f),steel).localRotation = rotation;
+                Piece(panel,"Bearing",new Vector3(0,.353f,0)+wall*.117f,
+                    new(.039f,.041f,.053f),dark).localRotation = rotation;
+            }
+            Piece(inspection,"Neck liner",new(0,.399f,.038f),new(.155f,.132f,.012f),rubber);
+            Piece(inspection,"Cable clamp",new(0,.293f,-.292f),new(.262f,.051f,.042f),dark);
+            for (int j=-1;j<=1;j+=2)
+            {
+                Piece(inspection,"Entry sleeve",new(j*.101f,.293f,-.323f),new(.022f,.05f,.026f),steel);
+                Piece(inspection,"Guide",new(j*.074f,.368f,-.043f),new(.011f,.057f,.038f),brass);
+            }
 
             Piece(head, "Head", default, new(.658f,.426f,.37f), cream);
             Piece(head, "Seal", new(0,0,-.181f), new(.604f,.362f,.043f), dark);
@@ -41,7 +51,8 @@ namespace BORis
             ribbon = Child(body, "Neck flex", default).gameObject.AddComponent<LineRenderer>();
             ribbon.sharedMaterial = flex;
             ribbon.useWorldSpace = false;
-            ribbon.widthMultiplier = .026f;
+            ribbon.widthMultiplier = .021f;
+            ribbon.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             ribbon.positionCount = loop.Length;
             ribbon.numCornerVertices = 3;
         }
@@ -56,12 +67,7 @@ namespace BORis
             Piece(body,"Back runner",new(s*.369f,0,.225f),new(.032f,.481f,.009f),rubber);
             for (int j=-2; j<=2; j++)
                 Piece(body,"Exhaust",new(s*.454f,.063f+j*.03f,.118f),new(.005f,.013f,.095f),dark);
-            Piece(body,"Branch",new(s*.198f,-.084f,-.295f),new(.236f,.034f,.03f),brass);
-            Piece(body,"Riser",new(s*.303f,.023f,-.295f),new(.035f,.23f,.03f),brass);
-            for (int j=0; j<5; j++)
-                Piece(body,"Fins",new(s*(.158f+.024f*j),.089f,-.292f),new(.013f,.122f,.049f),steel);
-            part.sent = Disc(body,"Request",new(s*.169f,-.16f,-.306f),.037f,.022f,dark).GetComponent<Renderer>();
-            part.back = Disc(body,"Return",new(s*.25f,-.16f,-.306f),.037f,.022f,dark).GetComponent<Renderer>();
+            BuildBranch(part,s);
         }
 
         void BuildDoor()

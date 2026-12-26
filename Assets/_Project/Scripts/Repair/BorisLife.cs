@@ -14,15 +14,17 @@ namespace BORis
         int side;
         float time, feed, grip, pickupX, pickupFeed;
         float eyeFocus, neckFocus, eyeTravel, neckTravel;
-        bool dragging, offered, twoClicks, muted;
+        bool dragging, offered, twoClicks, muted, heard;
+        bool Responding => heard && Power.Awake;
         Camera view;
+        float closeUp;
         AudioSource call, answer, servo, contact, slide, step, room;
         Text hint, subtitle, mode, sound, wideLabel, slimLabel, doorLabel;
         RectTransform leftCall, rightCall, restart;
 
         static float Ease(float t, float a, float b) => Mathf.SmoothStep(0, 1, Mathf.InverseLerp(a, b, t));
         bool Clasping => grip > 0;
-        bool CanFeed => side != 0 && !Clasping;
+        bool CanFeed => side != 0 && !Clasping && !TestingHands;
         bool Waiting => side == 0 || grip >= Done;
         float Press => Ease(grip, Touch, Clamp) - .21f * Ease(grip, Clamp, Clamp + .16f);
 
@@ -40,9 +42,14 @@ namespace BORis
             contact = Sound("FrameCatch", .37f);
             slide = Sound("HingeMotion", .22f);
             step = Sound("StepBench", .39f);
+            plugIn = Sound("ConnectorOn", .47f);
+            plugOut = Sound("ConnectorOff", .47f);
+            relay = Sound("LatchSnap", .4f);
+            handMotor = Sound("BorisServo", .19f);
             room = Sound("WorkshopPower", .065f, WorkshopMix.Channel.Ambience);
             room.loop = true;
             room.Play();
+            BuildFanSound();
             ResetStand();
         }
 
@@ -55,12 +62,19 @@ namespace BORis
             return voice;
         }
 
-        void ResetStand()
+        void ResetStand(bool keepIsolation = false)
         {
             foreach (var source in GetComponentsInChildren<AudioSource>())
-                if (source != room) source.Stop();
-            side = 0;
+                if (source != room && source != airflow) source.Stop();
+            side = caller = 0;
+            heard = false;
             time = grip = feed = 0;
+            if (!keepIsolation || AllConnected) sway = 0;
+            checkBoth = false;
+            foreach (var part in limbs)
+                if (!keepIsolation || part.connected) part.probe = 0;
+            head.localRotation = Quaternion.Euler(0,0,-4);
+            encoderTime = 0;
             eyeFocus = neckFocus = eyeTravel = neckTravel = 0;
             dragging = offered = false;
             Pose();
@@ -69,9 +83,21 @@ namespace BORis
 
         void Call(int direction)
         {
-            ResetStand();
-            side = direction;
-            call.panStereo = side * .78f;
+            // A new caller may redirect the head while the chassis is held.
+            // Only start a fresh demonstration if the loaded path can reset.
+            if (Power.Awake)
+            {
+                bool held = Clasping && (!Power.DrivePowered || !LegsConnected);
+                if (!TestingHands && !held) ResetStand(keepIsolation:true);
+                if (!Clasping) side = direction;
+                caller = direction;
+                heard = true;
+                time = 0;
+                answer.Stop();
+                servo.Stop();
+                callFrom = head.localRotation;
+            }
+            call.panStereo = direction * .78f;
             call.Play();
         }
 
@@ -108,14 +134,20 @@ namespace BORis
                 CancelDrag();
                 twoClicks = !twoClicks;
             }
-            else if (CanFeed && mouse != null && !wideHit && !slimHit && !doorHit)
+            else
             {
-                var ray = view.ScreenPointToRay(cursor);
-                var point = ray.GetPoint((PanelZ - ray.origin.z) / ray.direction.z);
-                Drag(point, down, mouse.leftButton.isPressed, mouse.rightButton.wasPressedThisFrame);
+                bool handled = PowerInput(keys, cursor, down);
+                if (CanFeed && closeUp == 0 && mouse != null && !handled && !wideHit && !slimHit && !doorHit)
+                {
+                    var ray = view.ScreenPointToRay(cursor);
+                    var point = ray.GetPoint((PanelZ - ray.origin.z) / ray.direction.z);
+                    Drag(point, down, mouse.leftButton.isPressed, mouse.rightButton.wasPressedThisFrame);
+                }
             }
-            view.orthographicSize = Mathf.Max(1.23f, 2.10f / view.aspect);
+            bool inspect = !serviceDoor.gameObject.activeSelf && !dragging && keys?.shiftKey.isPressed == true;
+            AimInspection(cursor,inspect);
             Tick(Mathf.Min(Time.deltaTime, .08f));
+            FollowInspection();
         }
 
         void OnApplicationFocus(bool focused)
@@ -162,23 +194,29 @@ namespace BORis
         void Tick(float delta)
         {
             float previous = time;
-            time += delta;
-            if (side != 0)
+            AdvancePower(delta);
+            var power = Power;
+            if (power.Awake) time += delta;
+            if (power.Awake && AllConnected) sway += delta;
+            if (power.Awake && caller != 0)
             {
-                if (previous < Turn && time >= Turn) servo.Play();
-                if (previous < Reply && time >= Reply) answer.Play();
-                // Only a panel at the mechanical stop is within reach.
-                if (time >= Ready && offered)
+                if (heard && previous < Turn && time >= Turn) servo.Play();
+                if (heard && previous < Reply && time >= Reply) answer.Play();
+                // A second call restarts recognition, not an existing grip.
+                if ((time >= Ready || Clasping) && offered && power.DrivePowered && !TestingHands)
                 {
                     float before = grip;
-                    grip += delta;
-                    if (before == 0) servo.Play();
+                    // The fingers can take the edge independently. Keep the last
+                    // supported pose until both leg drives can carry the transfer.
+                    if (LegsConnected) grip += delta;
+                    else if (grip < Clamp) grip = Mathf.Min(Clamp,grip+delta);
+                    if (before == 0) handMotor.Play();
                     if (before < Touch && grip >= Touch) contact.Play();
                     if (before < Land && grip >= Land) step.Play();
                 }
                 // Finish recognising the caller even if the master offers the panel early.
                 // Follow the carriage, including a reversal or a pause against the stop.
-                bool follow = time >= Reply && (dragging || offered) && grip < Land;
+                bool follow = caller == side && time >= Reply && (dragging || offered) && grip < Land;
                 float eyes = 1 - Mathf.Exp(-delta * 19);
                 float neck = 1 - Mathf.Exp(-delta * 7);
                 eyeFocus = Mathf.Lerp(eyeFocus, follow ? 1 : 0, eyes);
@@ -197,15 +235,16 @@ namespace BORis
             doorLabel.text = serviceDoor.gameObject.activeSelf ? "C   Под крышкой" : "C   Вернуть крышку";
             mode.text = twoClicks ? "Tab   Два нажатия" : "Tab   Удержание";
             sound.text = muted ? "M   Без звука" : "M   Со звуком";
-            subtitle.text = side == 0 ? "" : time < 1.0f ? "Борис!" :
+            subtitle.text = !Responding ? "" : time < 1.0f ? "Борис!" :
                 time >= Reply && time < Ready ? "Мастер?.. Это вы?" : "";
-            subtitle.rectTransform.anchoredPosition = new Vector2((time < Reply ? side : -side) * 380, 140);
+            subtitle.rectTransform.anchoredPosition = new Vector2((time < Reply ? caller : -caller) * 380, 138);
             hint.text = Waiting ? "Окликните Бориса слева или справа" :
                 Clasping ? "" : offered ? "Панель у упора" :
                 dragging ? (feed < .97f ? "Ведите к упору" : twoClicks ? "ЛКМ   Отдать край" : "Отпустите ЛКМ") +
                     "     ПКМ   Вернуть" :
                 (twoClicks ? "ЛКМ   Выберите" : "ЛКМ   Ведите") +
                 (side < 0 ? " левую панель" : " правую панель") + (twoClicks ? " и подведите к Борису" : " к Борису");
+            PowerCaptions();
         }
     }
 }

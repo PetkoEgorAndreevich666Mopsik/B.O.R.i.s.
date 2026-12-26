@@ -31,11 +31,12 @@ namespace BORis
                     solderJoint.Segment(i).enabled = solderJoint.IsSegmentRepaired(i);
             }
 
-            bool powered = HasDrivePower;
+            // This bar measures the local drive, downstream of the branch and plug.
+            var power = Power;
             float t = IsProbing ? Time.time - signalStart : float.PositiveInfinity;
-            supplyLamp.enabled = powered;
-            sendLamp.enabled = powered && t < .65f;
-            receiveLamp.enabled = powered && signalReturns && t >= .32f && t < .98f;
+            supplyLamp.enabled = power.DrivePowered;
+            sendLamp.enabled = power.DrivePowered && t < .65f;
+            receiveLamp.enabled = power.DrivePowered && signalReturns && t >= .32f && t < .98f;
         }
 
         void BuildSignalPath()

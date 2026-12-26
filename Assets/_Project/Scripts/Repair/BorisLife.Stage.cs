@@ -12,6 +12,7 @@ namespace BORis
         Material cream, dark, rubber, steel, enamel, jade, brass, flex, lens, glow, amber;
         Mesh box, ball, drum, rounded, fingerShell;
         Font font;
+        static readonly Vector3 CameraRest = new(0,1.64f,-5);
 
         static Transform Child(Transform parent, string label, Vector3 position)
         {
@@ -121,9 +122,10 @@ namespace BORis
             glow = Paint("39E9F2", .1f, .44f, 1.5f);
             amber = Paint("FFAA48", .1f, .4f, 1.3f);
 
-            view = Child(transform, "Working camera", new(0, 1.64f, -5)).gameObject.AddComponent<Camera>();
+            view = Child(transform, "Working camera", CameraRest).gameObject.AddComponent<Camera>();
             view.tag = "MainCamera";
             view.transform.LookAt(new Vector3(0, 1.043f, 0));
+            frontView = view.transform.localRotation;
             view.orthographic = true;
             view.orthographicSize = 1.23f;
             view.clearFlags = CameraClearFlags.SolidColor;
@@ -198,10 +200,33 @@ namespace BORis
             }
 
             var root = hud.transform;
-            leftCall = Label(root, "←   Окликнуть слева", -402, 241, 250, 21, true).rectTransform.parent as RectTransform;
-            rightCall = Label(root, "Окликнуть справа   →", 402, 241, 250, 21, true).rectTransform.parent as RectTransform;
-            subtitle = Label(root, "Voice", 0, 140, 370, 26);
+            leftPlug = Label(root, "Left plug", -424, 196, 264, 19, true);
+            rightPlug = Label(root, "Right plug", 424, 196, 264, 19, true);
+            inputPlug = Label(root, "Main plug", -270, 320, 250, 19, true);
+            serviceSwitch = Label(root, "Service", 270, 320, 250, 19, true);
+            handTest = Label(root, "Test hands", 0, 320, 270, 19, true);
+            leftCall = Label(root, "←   Окликнуть слева", -424, 245, 264, 20, true).rectTransform.parent as RectTransform;
+            rightCall = Label(root, "Окликнуть справа   →", 424, 245, 264, 20, true).rectTransform.parent as RectTransform;
+            subtitle = Label(root, "Voice", 0, 140, 370, 25);
+            keyLeft = Label(root, "Pack and controller", -444, 74, 340, 17, true);
+            keyRight = Label(root, "Lines", 444, 74, 340, 17, true);
+            foreach (var text in new[] {keyLeft,keyRight})
+            {
+                text.rectTransform.sizeDelta = new(334,82);
+                ((RectTransform)text.transform.parent).sizeDelta = new(340,82);
+            }
+            detailHint = Label(root, "Inspect", 444, 14, 390, 17);
+            keyLeft.color = keyRight.color = new(.77f,.92f,.87f);
             hint = Label(root, "Action", 0, -321, 586, 20);
+            var back = new GameObject("Inspection caption",typeof(RectTransform),typeof(Image));
+            back.transform.SetParent(root,false);
+            back.transform.SetSiblingIndex(hint.transform.GetSiblingIndex());
+            var rect = (RectTransform)back.transform;
+            rect.sizeDelta = new(358,40);
+            rect.anchoredPosition = hint.rectTransform.anchoredPosition;
+            inspectionBackdrop = back.GetComponent<Image>();
+            inspectionBackdrop.color = new(.04f,.11f,.13f,.9f);
+            inspectionBackdrop.raycastTarget = false;
             mode = Label(root, "Input", -485, -321, 210, 18, true);
             wideLabel = Label(root, "1  Кисть А", -540, -269, 100, 17, true);
             slimLabel = Label(root, "2  Кисть Б", -430, -269, 100, 17, true);

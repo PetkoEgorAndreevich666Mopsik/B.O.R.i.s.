@@ -55,6 +55,49 @@ public sealed class ConsoleDocumentTests
 
 
     [UnityTest]
+    public IEnumerator OrdinaryCallPlaysOnlyTheGateDuringTravel() =>
+        CheckGateAudio(new WorkshopProgress { version = 2, nextOrder = "A-001", hasSolderingStation = true }, false);
+
+    [UnityTest]
+    public IEnumerator RepeatCallUsesShortGateCuesAtNormalPitch() =>
+        CheckGateAudio(new WorkshopProgress { version = 2, nextOrder = "B-001", hasSolderingStation = true,
+            completedOrders = 1, completedOrderIds = new[] { "A-001" }, balance = 100 }, true);
+
+    IEnumerator CheckGateAudio(WorkshopProgress save, bool fast)
+    {
+        yield return Load(save);
+        var window = session.Window;
+        var voices = window.GetComponentsInChildren<AudioSource>();
+        var drive = window.transform.Find("Service gate drive").GetComponent<AudioSource>();
+        var bell = System.Array.Find(voices, a => a.clip && a.clip.name == "Window bell");
+        var belt = System.Array.Find(voices, a => a.clip && a.clip.name == "Window motor");
+        Assert.That(bell && belt, Is.True);
+        Assert.That(window.TrySend(out string reason), Is.True, reason);
+        bool opened = false, conveyed = false, closed = false;
+        float deadline = Time.realtimeSinceStartup + 15;
+        while (window.IsBusy && Time.realtimeSinceStartup < deadline)
+        {
+            Assert.That(bell.isPlaying, Is.False, "Ordinary arrival rang the special-visit bell");
+            if (window.BeltDirection != 0) conveyed |= belt.isPlaying;
+            if (window.DoorOpenness > .1f && window.DoorOpenness < .9f)
+            {
+                Assert.That(belt.isPlaying, Is.False, "Conveyor motor doubled the gate drive");
+                var expected = (conveyed ? "ServiceGateClose" : "ServiceGateOpen") + (fast ? "Fast" : "");
+                Assert.That(drive.clip.name, Is.EqualTo(expected));
+                Assert.That(drive.pitch, Is.EqualTo(1f).Within(.01f));
+                Assert.That(drive.clip.length, Is.EqualTo(fast ? .605f : 1.03f).Within(.01f));
+                if (conveyed) closed |= drive.isPlaying;
+                else opened |= drive.isPlaying;
+            }
+            yield return null;
+        }
+        Assert.That(window.IsBusy, Is.False);
+        Assert.That(opened && conveyed && closed, Is.True, "Missing gate or conveyor sound");
+        yield return new WaitForSeconds(.35f);
+        Assert.That(drive.isPlaying || belt.isPlaying, Is.False);
+    }
+
+    [UnityTest]
     public IEnumerator TwoDeliveryRoutesAndLowArchiveKeepTheEntranceClear()
     {
         yield return Load(new WorkshopProgress { version = 2, nextOrder = "Z-001",

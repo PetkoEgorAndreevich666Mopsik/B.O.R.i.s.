@@ -107,7 +107,8 @@ namespace BORis
         {
             var from = body.TransformPoint(s*ShoulderX,.17f,0);
             var to = part.wrist.position;
-            var centre = BendPoint(from,to,new Vector3(s*.23f,-1,.42f),ArmLength);
+            var pole = body.TransformDirection(s*.23f,-1,.42f);
+            var centre = BendPoint(from,to,pole,ArmLength);
             var up = from-centre;
             var forward = to-centre;
             // Keep a continuous hinge axis even when it turns edge-on to the camera.

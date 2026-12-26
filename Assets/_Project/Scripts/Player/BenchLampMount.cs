@@ -24,8 +24,8 @@ namespace BORis
             Paint(Finish.Rubber, new(43, 42, 39, 255), 0, .22f);
             Paint(Finish.Brass, new(219, 156, 72, 255), .37f, .42f);
 
-            // Leave the drive stand and the loose parts tray clear in the overhead view.
-            var drop = table.TransformPoint(-1.36f, 1.68f, -.78f);
+            // Keep the switch between the left rim and the parts tray, above the tool HUD.
+            var drop = table.TransformPoint(-1.08f, 1.68f, -.68f);
             var rotation = table.rotation * Quaternion.Euler(-25, 149, 0);
             // Project the tip of the angled gland straight up onto the ceiling.
             var inlet = drop + rotation * Vector3.up * .151f;

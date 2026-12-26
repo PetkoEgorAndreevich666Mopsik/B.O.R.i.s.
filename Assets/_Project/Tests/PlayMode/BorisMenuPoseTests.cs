@@ -28,9 +28,12 @@ public sealed class BorisMenuPoseTests
         var feet = body.GetComponentsInChildren<Transform>().Where(f => f.name == "Foot").ToArray();
         Assert.That(feet.Length, Is.EqualTo(2));
         var planted = feet.Select(f => new Pose(f.position, f.rotation)).ToArray();
-        float edge = session.Window.GetComponentsInChildren<Renderer>()
-            .Where(r => r.name is "SideRail" or "ConveyorCabinet" or "FrontPanelInset" or "CabinetVent")
-            .Max(r => r.bounds.max.x);
+        // C-07 hides the old conveyor cabinet. Measure the active counter's
+        // collision boundary at Boris's station, not the previous window mesh.
+        var counter = GameObject.Find("Рабочее место приёмщика").GetComponent<BoxCollider>();
+        Assert.That(counter.enabled, Is.True);
+        Assert.That(arm.position.z, Is.InRange(counter.bounds.min.z, counter.bounds.max.z));
+        float edge = counter.bounds.max.x;
 
         // Sample both looks, including the greeting, without waiting on real frame timing.
         var sample = (System.Action<float>)typeof(BorisWalk)
@@ -69,7 +72,7 @@ public sealed class BorisMenuPoseTests
                 MainMenuFlowTests.SaveFrame(view, label, "boris-grip", true);
             }
         }
-        Debug.Log($"Minimum clearance from Boris to the conveyor in the menu: {gap * 100:F1} cm.");
+        Debug.Log($"Minimum clearance from Boris to the C-07 counter collider: {gap * 100:F1} cm.");
         Assert.That(gap, Is.GreaterThan(.05f));
         Assert.That(Vector3.Distance(body.position, start.position), Is.LessThan(.0001f));
         Assert.That(Quaternion.Angle(body.rotation, start.rotation), Is.LessThan(.1f));

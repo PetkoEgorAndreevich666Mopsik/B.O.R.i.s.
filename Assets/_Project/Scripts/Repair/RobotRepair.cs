@@ -24,8 +24,19 @@ namespace BORis
         public bool IsTesting => testRoutine != null;
         public bool IsIntroduction { get; internal set; }
         public bool PowerObserved { get; private set; }
-        public bool HasDrivePower => connector != null && connector.IsConnected
-            && InstalledDrive != null && !InstalledDrive.Faulty && FullyTightened(InstalledDrive);
+        public RobotPower Power
+        {
+            get
+            {
+                // Workshop supply stays on. The yellow plug isolates the arm only.
+                var drive = InstalledDrive;
+                return new RobotPower(inputConnected: true,
+                    armConnected: connector != null && connector.IsConnected,
+                    driveReady: drive != null && !drive.Faulty && FullyTightened(drive),
+                    service: IsIntroduction && TestResult != RobotTestResult.Passed);
+            }
+        }
+        public bool HasDrivePower => Power.DrivePowered;
         public string PowerStatus => !connector.IsConnected ? "Питание отключено"
             : !HasDrivePower ? "На приводе нет питания" : "Питание есть";
         public DriveTestStand ActiveDriveStand { get; internal set; }

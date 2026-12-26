@@ -234,7 +234,9 @@ public sealed partial class BorisLifeTests
         yield return new WaitUntil(()=>response.sharedMaterial==cyan,System.TimeSpan.FromSeconds(10),
             ()=>Assert.Fail("Missing return"));
         Assert.That(Marker("Return",-1).sharedMaterial,Is.SameAs(off));
-        Assert.That(Marker("Request",-1).sharedMaterial,Is.SameAs(off));
+        // The free arm counterbalances the grip without claiming contact.
+        Assert.That(Marker("Request",-1).sharedMaterial,Is.SameAs(Trace("Grip command",-1).sharedMaterial));
+        Assert.That(Marker("Request",-1).sharedMaterial,Is.Not.SameAs(off));
         Frame("feedback");
         var contact = hand.position-panel.position;
         yield return PlayInput.Click(stand.Find("Bench controls/C   Под крышкой").position);
