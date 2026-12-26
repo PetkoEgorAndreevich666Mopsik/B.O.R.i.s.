@@ -59,7 +59,7 @@ namespace BORis
                     part.name is "Bottom" or "FrontRim" or "BackRim" or "LeftRim" or "RightRim";
                 part.forceRenderingOff = !fastenerTray && !part.transform.IsChildOf(tray);
             }
-            discs.Find("CoverTrayModel/BlenderMesh").GetComponent<MeshRenderer>().enabled = true;
+            WorkbenchCarry.ShowSteelTray(discs);
 
             // Match walking-mode clicks to the short chassis, including the front discs.
             // On the bench the picker intersects the actual meshes down to the screw slot.

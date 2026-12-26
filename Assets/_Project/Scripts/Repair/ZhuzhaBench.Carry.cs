@@ -65,7 +65,7 @@ namespace BORis
             return new Pose(Root.TransformPoint(part.origin), Root.rotation * spin * part.rotation);
         }
 
-        // Both caps fit in front of the two discs in the wide lined tray.
+        // Both caps fit in front of the two discs in the wide steel tray.
         // Reserve the smaller metal tray for loose rolling screws.
         internal Pose PartTray(string name)
         {
@@ -94,6 +94,7 @@ namespace BORis
         BoxCollider[] carryObstacles;
 
         internal bool CarryingPart => partHand != null && partHand.Active;
+        internal Vector3? CarryContact => partHand?.Contact;
         internal string HeldPartName => CarryingPart ? inHand.name : null;
         internal bool HoldingDisc => HeldPartName is "BrushL" or "BrushR";
 
@@ -186,8 +187,9 @@ namespace BORis
                     stage == 3 ? "Сначала установите щётку." : "Сначала затяните винт.");
             SetObstacles(true);
             // Lift clear of the keyed shaft before allowing sideways drag.
-            if (stage < releasedAt) inHand.position -= rig.Root.up * (disc ? .075f : .045f);
-            partHand.Begin(inHand, pointer, Mouse.current.leftButton.isPressed);
+            var lift = stage < releasedAt ? -rig.Root.up * (disc ? .075f : .045f) : Vector3.zero;
+            inHand.position += lift;
+            partHand.Begin(inHand, pointer, contact + lift, Mouse.current.leftButton.isPressed);
         }
 
         void MovePart(Mouse mouse)
@@ -234,8 +236,10 @@ namespace BORis
             {
                 float u = Ease(Mathf.InverseLerp(.18f, .78f, t));
                 landing.position = Vector3.Lerp(start.position, target.position, u);
+                float fall = Mathf.Max(0, t * 2 - 1);
                 landing.position.y = t < .5f ? Mathf.SmoothStep(start.position.y, height, t * 2)
-                    : Mathf.SmoothStep(height, target.position.y, t * 2 - 1);
+                    : destination == PartDestination.Tray ? Mathf.Lerp(height, target.position.y, fall * fall)
+                    : Mathf.SmoothStep(height, target.position.y, fall);
                 landing.rotation = Quaternion.Slerp(start.rotation, target.rotation, u);
                 inHand.SetPositionAndRotation(landing.position, landing.rotation);
                 yield return null;
@@ -248,9 +252,8 @@ namespace BORis
             State.Parts.Park(part, destination == PartDestination.Mat
                 ? transform.InverseTransformPoint(target.position) : Vector3.zero);
             Commit();
-            WorkshopAudio.Play(installing ? WorkshopSound.PartInstall :
-                destination == PartDestination.Tray ? WorkshopSound.LidInTray : WorkshopSound.ModuleOnMat,
-                .22f, target.position);
+            if (installing) WorkshopAudio.Play(WorkshopSound.PartInstall, .22f, target.position);
+            else WorkbenchCarry.Land(target.position, destination == PartDestination.Tray);
         }
     }
 }

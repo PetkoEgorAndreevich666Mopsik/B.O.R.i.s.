@@ -17,15 +17,42 @@ namespace BORis
         Bounds shape;
         Pose rest, current, socket;
         Quaternion rotation;
-        Vector3 velocity;
-        Vector2 pointer, down, grip;
+        readonly MeshPicker picker = new();
+        Vector3 velocity, grip;
+        Vector2 pointer, down;
         Ray ray;
         bool armed, dragging, rotating, twoClicks, returnOnClick;
         float distance, initialDistance, carryDepth, best;
         int shown, selectedZone;
 
         public bool Active => held;
+        Vector3? blockedDrop;
+        float blockedUntil;
+        internal Vector3? Contact => Active ? (dragging ? volume.Contact : null)
+            : Time.time < blockedUntil ? blockedDrop : null;
         public int Selected { get; private set; } = -1;
+
+        // Only the two service rigs use the steel insert. Keep the lined
+        // tray in the introductory and Mira orders and in the shared prefab.
+        internal static void ShowSteelTray(Transform tray)
+        {
+            var face = tray.Find("CoverTrayModel/BlenderMesh").GetComponent<MeshRenderer>();
+            var materials = face.sharedMaterials;
+            var steel = System.Array.Find(materials, m => m && m.name == "Steel");
+            int liner = System.Array.FindIndex(materials, m => m && m.name == "WB_Dark");
+            if (steel && liner >= 0)
+            {
+                materials[liner] = steel;
+                face.sharedMaterials = materials;
+            }
+            face.enabled = true;
+        }
+
+        internal static void Land(Vector3 point, bool steel)
+        {
+            if (steel) WorkshopAudio.Play(WorkshopSound.LidInTray, .22f, point);
+            else WorkshopAudio.Play(WorkshopSound.ModuleOnMat, .12f, point);
+        }
 
         public WorkbenchCarry(Transform bench, Camera view)
         {
@@ -35,10 +62,11 @@ namespace BORis
             canvas = view.GetComponentInParent<PlayerController>()?.GetComponentInChildren<Canvas>();
         }
 
-        public void Begin(Transform item, Vector2 pointer, bool heldDown = true)
+        public void Begin(Transform item, Vector2 pointer, Vector3? contact = null, bool buttonHeld = true)
         {
             if (Active) Cancel();
             held = item;
+            blockedDrop = null;
             rest = current = new Pose(item.position, item.rotation);
             rotation = rest.rotation;
             velocity = Vector3.zero;
@@ -49,20 +77,27 @@ namespace BORis
             shape = volume.Bounds;
             initialDistance = distance = Workbench.InspectionDistance(shape.extents.magnitude,
                 view.fieldOfView, view.aspect);
-            Arm(pointer);
-            // A mechanism may distinguish a click from a turn only on release.
-            // In that case the first click has already finished.
-            armed = heldDown;
+            // The first Tick runs next frame. A short click may already be over.
+            Arm(pointer, contact, buttonHeld);
             WorkshopAudio.Play(WorkshopSound.PartPickUp, .22f, item.position);
         }
 
-        void Arm(Vector2 at)
+        void Arm(Vector2 at, Vector3? contact = null, bool buttonHeld = true)
         {
             down = at;
-            armed = true;
-            Vector3 center = view.WorldToScreenPoint(current.position + current.rotation * shape.center);
-            grip = (Vector2)center - at;
-            carryDepth = Mathf.Max(distance, center.z - .45f);
+            armed = buttonHeld;
+            var pick = view.ScreenPointToRay(at);
+            // Store a material point in metres, not a screen offset. For forgiving
+            // edge hits in a gap use the silhouette at the depth of the centre.
+            Vector3 point;
+            if (contact.HasValue) point = contact.Value;
+            else if (picker.Pick(held.GetComponentsInChildren<MeshRenderer>(), pick, out point) == null)
+            {
+                float depth = view.WorldToScreenPoint(current.position + current.rotation * shape.center).z;
+                point = view.ScreenToWorldPoint(new Vector3(at.x, at.y, depth));
+            }
+            grip = Quaternion.Inverse(current.rotation) * (point - current.position);
+            carryDepth = Mathf.Max(distance, view.WorldToScreenPoint(point).z - .45f);
         }
 
         public void Align()
@@ -86,7 +121,7 @@ namespace BORis
                 rotation = bench.InspectionTurn(view.transform, bench.InspectionDelta(delta)) * rotation;
                 if (!dragging && (armed || twoClicks)) down = pointer;
             }
-            else if (!twoClicks && armed && MovedFromGrab) dragging = true;
+            else if ((armed || twoClicks) && MovedFromGrab) dragging = true;
             if (scroll != 0f)
                 distance = bench.InspectionZoom(distance, scroll, initialDistance * .65f, initialDistance + .55f);
         }
@@ -138,12 +173,12 @@ namespace BORis
             if (released && armed)
             {
                 armed = false;
-                if (dragging) return true;
+                if (dragging && !twoClicks) return true;
                 // A second short click on the inspected part returns it to
                 // its rest pose, even if the mat is visible behind it.
                 if (returnOnClick) { Selected = -1; return true; }
             }
-            if (!armed || dragging || rotating || twoClicks && MovedFromGrab) Move();
+            if (!armed || dragging || rotating) Move();
             return false;
         }
 
@@ -158,16 +193,15 @@ namespace BORis
         void Move()
         {
             var eye = view.transform;
-            if (dragging || twoClicks && MovedFromGrab && !rotating)
+            if (dragging)
             {
-                var aim = pointer + grip;
                 float depth = Mathf.Max(distance, carryDepth + distance - initialDistance);
-                Vector3 center = view.ScreenToWorldPoint(new Vector3(aim.x, aim.y, depth));
+                Vector3 point = view.ScreenToWorldPoint(new Vector3(pointer.x, pointer.y, depth));
                 Pose goal = Selected >= 0
                     ? new Pose(socket.position - eye.forward * .085f, socket.rotation)
-                    : new Pose(center - rotation * shape.center, rotation);
+                    : new Pose(point - rotation * grip, rotation);
                 Apply();
-                volume.Follow(goal, 24f, .6f);
+                volume.Follow(goal, 24f, .6f, Selected < 0 ? ray.direction : Vector3.zero);
                 current = new Pose(held.position, held.rotation);
                 velocity = Vector3.zero;
             }
@@ -191,6 +225,7 @@ namespace BORis
 
         public bool TryTable(Quaternion worldRotation, out Pose worldPose, Transform robotRoot = null)
         {
+            blockedDrop = null;
             worldPose = default;
             if (returnOnClick && !dragging || !mat || !mat.Raycast(ray, out var hit, float.MaxValue)) return false;
             Vector3 half = shape.extents;
@@ -207,28 +242,39 @@ namespace BORis
                 Vector3 extents = Vector3.Scale(table.size * .5f - Abs(local), Abs(table.transform.lossyScale));
                 var inverse = Quaternion.Inverse(worldRotation);
                 if (Vector3.Dot(Abs(inverse * table.transform.right), half) > extents.x ||
-                    Vector3.Dot(Abs(inverse * table.transform.forward), half) > extents.z) return false;
+                    Vector3.Dot(Abs(inverse * table.transform.forward), half) > extents.z) return BlockDrop(hit.point);
             }
             foreach (var hitObject in Physics.OverlapBox(center, half, worldRotation, ~0, QueryTriggerInteraction.Ignore))
             {
                 if (hitObject == mat || hitObject is CharacterController || hitObject.transform.IsChildOf(held)) continue;
                 if (hitObject.TryGetComponent<Renderer>(out var mesh) && mesh.forceRenderingOff) continue;
-                return false;
+                return BlockDrop(hitObject.bounds.ClosestPoint(center));
             }
             // Some articulated models have no physical colliders on loose
             // parts. Keep the mat usable without allowing two pieces to stack.
             if (robotRoot)
                 foreach (var mesh in robotRoot.GetComponentsInChildren<MeshRenderer>())
                     if (mesh.enabled && !mesh.forceRenderingOff && !mesh.transform.IsChildOf(held)
-                        && mesh.bounds.Intersects(footprint) && Occupied(mesh, footprint)) return false;
+                        && mesh.bounds.Intersects(footprint) && Occupied(mesh, footprint, out var at))
+                        return BlockDrop(at);
             worldPose = new Pose(center - worldRotation * shape.center, worldRotation);
             return true;
         }
 
+        // A rejected drop restores the part immediately. Keep the point that
+        // prevented it from landing visible until the next grab or a short timeout.
+        bool BlockDrop(Vector3 at)
+        {
+            blockedDrop = at;
+            blockedUntil = Time.time + .75f;
+            return false;
+        }
+
         // A single fixture mesh may include both the left and right stations.
         // Its bounding box alone would forbid placing anything between them.
-        static bool Occupied(MeshRenderer renderer, Bounds footprint)
+        static bool Occupied(MeshRenderer renderer, Bounds footprint, out Vector3 at)
         {
+            at = renderer.bounds.ClosestPoint(footprint.center);
             var mesh = renderer.GetComponent<MeshFilter>()?.sharedMesh;
             if (!mesh || !mesh.isReadable) return true;
             var points = mesh.vertices;
@@ -240,7 +286,9 @@ namespace BORis
                 Bounds face = new(points[indices[i]], Vector3.zero);
                 face.Encapsulate(points[indices[i + 1]]);
                 face.Encapsulate(points[indices[i + 2]]);
-                if (face.Intersects(footprint)) return true;
+                if (!face.Intersects(footprint)) continue;
+                at = face.ClosestPoint(footprint.center);
+                return true;
             }
             return false;
         }

@@ -69,7 +69,9 @@ namespace BORis
             sealedWheel.name = "Заводской вал ПР-2";
         }
 
-        internal static readonly Vector3 StockPlace = new(-1.388f,1.164f,-.625f);
+        // Leave the centre of the spare clear of the hanging light switch
+        // in the service view. The drawer also uses this pose for delivery.
+        internal static readonly Vector3 StockPlace = new(-1.388f,1.164f,-.325f);
 
         internal static readonly Vector3 SpareGearPlace = new(-.47f,1.124f,-.118f);
 

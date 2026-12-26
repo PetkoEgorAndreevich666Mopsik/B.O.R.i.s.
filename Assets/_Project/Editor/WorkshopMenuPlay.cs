@@ -10,6 +10,8 @@ public static class WorkshopMenuPlay
 {
     const string Three = "BORis/Меню/Три мастерские";
     const string First = "BORis/Меню/Первый запуск";
+    const string Grip = "BORis/Меню/Панель и жилет";
+    const string Cover = "BORis/Борис/Последний винт";
     const string Menu = "Assets/_Project/Scenes/main_menu.unity";
     const string Previous = "BORis.MenuTrial.PreviousScene";
 
@@ -24,15 +26,33 @@ public static class WorkshopMenuPlay
 
     [MenuItem(Three, true)]
     [MenuItem(First, true)]
+    [MenuItem(Grip, true)]
+    [MenuItem(Cover, true)]
     static bool CanPlay() => !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling;
 
     [MenuItem(Three)]
-    public static void ThreeWorkshops() => Launch(true);
+    public static void ThreeWorkshops() => Launch(Populate);
 
     [MenuItem(First)]
-    public static void FirstLaunch() => Launch(false);
+    public static void FirstLaunch() => Launch(null);
 
-    static void Launch(bool populate)
+    [MenuItem(Grip)]
+    public static void GripTrial() => Launch(PopulateGrip);
+
+    [MenuItem(Cover)]
+    public static void CoverTrial() => Launch(() =>
+    {
+        Seed(1, new WorkshopProgress
+        {
+            version = 2, day = 1, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
+            activeInstance = Guid.NewGuid().ToString("N"), hasSolderingStation = true,
+            arrival = Arrived(), introductionAtWorkbench = true, introductionCleanZones = 7,
+            introductionRepair = new IntroductionRepair { removed = 7 }
+        });
+        if (!WorkshopProfiles.TrySelect(1, out var reason)) throw new IOException(reason);
+    });
+
+    static void Launch(Action populate)
     {
         if (!CanPlay()) return;
         var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(Menu);
@@ -48,7 +68,7 @@ public static class WorkshopMenuPlay
             // Fail closed if the save root has not switched. Never seed the player's slots.
             if (WorkshopProgressStore.DefaultPath != path)
                 throw new IOException("Не удалось открыть отдельную папку для пробы.");
-            if (populate) Populate();
+            populate?.Invoke();
             var previous = EditorSceneManager.playModeStartScene;
             SessionState.SetString(Previous, previous ? AssetDatabase.GetAssetPath(previous) : "-");
             EditorSceneManager.playModeStartScene = scene;
@@ -79,15 +99,17 @@ public static class WorkshopMenuPlay
         RestoreScene();
     }
 
+    static FirstArrival.State Arrived() => new FirstArrival.State
+    {
+        visited = true, packedByHand = true, photoTaken = true, leaseTaken = true, keyTaken = true,
+        unlocked = true, casePlaced = true, caseOpen = true, tabletTaken = true, connected = true,
+        messageRead = true, messageSeen = true
+    };
+
     static void Populate()
     {
         const string intro = "boris-introduction";
-        var arrival = new FirstArrival.State
-        {
-            visited = true, packedByHand = true, photoTaken = true, leaseTaken = true, keyTaken = true,
-            unlocked = true, casePlaced = true, caseOpen = true, tabletTaken = true, connected = true,
-            messageRead = true, messageSeen = true
-        };
+        var arrival = Arrived();
         Seed(1, new WorkshopProgress { version = 2, day = 1, nextOrder = intro, hasSolderingStation = true });
         Seed(2, new WorkshopProgress
         {
@@ -107,6 +129,31 @@ public static class WorkshopMenuPlay
             customer = new CustomerRepair { location = CustomerLocation.Workbench, stickerLifted = true }
         });
         if (!WorkshopProfiles.TrySelect(3, out var reason)) throw new IOException(reason);
+    }
+
+    static void PopulateGrip()
+    {
+        static WorkshopProgress AtBench(string order, int reward) => new WorkshopProgress
+        {
+            version = 2, day = 1, hasSolderingStation = true, nextOrder = order, activeOrder = order,
+            activeInstance = Guid.NewGuid().ToString("N"), activeReward = reward,
+            customer = new CustomerRepair { location = CustomerLocation.Workbench }
+        };
+
+        var mira = AtBench("A-001", 100);
+        mira.customer.warehouseDust = true;
+        mira.customer.coverParked = true;
+        mira.customer.assembly.disconnected = true;
+        Seed(1, mira);
+
+        var bob = AtBench("B-001", 120);
+        var state = new BobBenchState();
+        state.table.greeted = true;
+        foreach (var part in new[] { BobBenchState.Part.StudTop, BobBenchState.Part.StudLow, BobBenchState.Part.Vest })
+            if (state.Toggle(part) is string error) throw new InvalidOperationException(error);
+        bob.customer.bob = state.Save();
+        Seed(2, bob);
+        if (!WorkshopProfiles.TrySelect(1, out var reason)) throw new IOException(reason);
     }
 
     static void Seed(int slot, WorkshopProgress progress)

@@ -14,7 +14,6 @@ public sealed class WorkshopProgressTests
 {
     readonly InputTestFixture fixture = new();
     Keyboard keyboard;
-    Mouse mouse;
     WorkshopSession session;
     InteractionController interaction;
     OrderDefinition solderingOrder;
@@ -24,7 +23,7 @@ public sealed class WorkshopProgressTests
     {
         fixture.Setup();
         keyboard = InputSystem.AddDevice<Keyboard>();
-        mouse = InputSystem.AddDevice<Mouse>();
+        InputSystem.AddDevice<Mouse>();
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/WorkshopPrototype.unity");
         session = Object.FindFirstObjectByType<WorkshopSession>();
         interaction = Object.FindFirstObjectByType<InteractionController>();
@@ -75,10 +74,10 @@ public sealed class WorkshopProgressTests
 
     IEnumerator Press(Key key)
     {
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+        PlayInput.Set(keyboard[key], true);
         yield return null;
         yield return null;
-        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        PlayInput.Set(keyboard[key], false);
         yield return null;
         yield return null;
         if (key == Key.Escape) yield return new WaitForSeconds(.5f);
@@ -92,12 +91,7 @@ public sealed class WorkshopProgressTests
         Button button = Object.FindObjectsByType<Button>(FindObjectsSortMode.None).Single(b => b.name == name);
         var rect = (RectTransform)button.transform;
         Vector2 position = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = position, buttons = 1 });
-        yield return null;
-        yield return null;
-        InputSystem.QueueStateEvent(mouse, new MouseState { position = position });
-        yield return null;
-        yield return null;
+        yield return PlayInput.Click(position);
     }
 
     [UnityTest]

@@ -10,7 +10,7 @@ namespace BORis
         Vector2 pointer, press, last;
         Vector3 contact;
         int hand, beltSide;
-        bool moved, orbiting, flipping, holdingTufts;
+        bool moved, orbiting, flipping;
         string grabbed, hover;
         float flipAmount, turned, study;
         bool stationary;
@@ -19,6 +19,18 @@ namespace BORis
         bool Hints => guiding || RepairHUD.ShowControlHints;
         Ray PointerRay => view.ScreenPointToRay(pointer);
         bool GripTarget => !State.Finished && (State.Inverted ? hover is "WheelL" or "WheelR" or "Handle" : hover == "Handle");
+        string RollBlock => !State.Complete ? "Сначала соберите обе щётки." :
+            leftCover + rightCover > 0 ? "Закройте крышки ремней." : !CanFlipSand ? SandGoal : null;
+
+        // Decide on contact. Crossing the hub with a tuft already in hand never
+        // starts a second action, even when the retaining screw has been removed.
+        bool LiftsDisc(string name)
+        {
+            int stage = name == "BrushL" ? State.Left : State.Right;
+            if (stage != 2) return stage == 3;
+            var radial = Vector3.ProjectOnPlane(contact - rig.Node(name).position, rig.Root.up);
+            return radial.sqrMagnitude <= .086f * .086f;
+        }
 
         void Update()
         {
@@ -73,18 +85,8 @@ namespace BORis
             if (beltSide != 0) { if (end) beltSide = 0; return; }
             if (hand != 0)
             {
-                // In two-click mode the tuft ring is a grip for turning, even
-                // with the fastener out. A click on the rigid plate lifts it.
-                bool liftable = (grabbed is "BrushL" or "BrushR") && (hand == 1 ? State.Left : State.Right)==2 &&
-                    !(SettingsMenu.ToggleHoldEnabled && holdingTufts);
-                if (!end && !(liftable && !moved && mouse.leftButton.wasReleasedThisFrame)) Drag();
-                else
-                {
-                    var part = grabbed;
-                    bool lift = !moved && liftable;
-                    ReleaseGrip();
-                    if (lift) TakePart(part);
-                }
+                if (end) ReleaseGrip();
+                else Drag();
                 return;
             }
             orbiting = mouse.rightButton.isPressed && !ToolActive;
@@ -129,9 +131,7 @@ namespace BORis
             if (!click) return;
             if (GripTarget)
             {
-                if (!State.Complete) { Say("Сначала соберите обе щётки."); return; }
-                if (leftCover + rightCover > 0) { Say("Закройте крышки ремней."); return; }
-                if (!CanFlipSand) { Say(SandGoal); return; }
+                if (RollBlock is string reason) { Say(reason); return; }
                 flipping = true;
                 press = pointer;
                 flipAmount = 0;
@@ -197,8 +197,7 @@ namespace BORis
                 case "MotorL": case "MotorR": if (!open) return; break;
                 case "SpindleL": case "SpindleR": if (stage!=3) return; break;
                 case "BrushL": case "BrushR":
-                    if (stage==3) { TakePart(name); return; }
-                    holdingTufts = Vector3.ProjectOnPlane(contact-rig.Node(name).position,rig.Root.up).magnitude > .086f;
+                    if (LiftsDisc(name)) { TakePart(name); return; }
                     rig.Touch(name,contact);
                     pressure = 1;
                     break;

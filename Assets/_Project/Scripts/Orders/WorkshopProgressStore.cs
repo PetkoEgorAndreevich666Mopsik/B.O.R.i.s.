@@ -20,11 +20,17 @@ namespace BORis
         public DriveTestResult originalTest, replacementTest;
         // Bits 0–3 are the cover, 4–5 the installed drive. Detached parts have no screws.
         public int removed, inserted;
+        // Version 0 infers release from the screws. Version 1 distinguishes a seated,
+        // unfastened lid from one just released or partway along Boris's guides.
+        public int coverGuideVersion;
+        public float coverGuideDepth;
+        public bool coverReleased;
         // Bits 0–2 are the second arm, left leg and right leg, in that order.
         public int seatedLimbs, weldedLimbs;
         internal const int AllLimbs = 7;
         internal const int DriveOffset = 4;
         const int CoverMask = 15, DriveMask = 48;
+        internal bool AllCoverScrewsRemoved => (removed & CoverMask) == CoverMask;
 
         internal bool Matches(IntroductionRepair other) =>
             drive == other.drive && disconnected == other.disconnected && powerObserved == other.powerObserved
@@ -33,13 +39,24 @@ namespace BORis
             && originalInspected == other.originalInspected && replacementInspected == other.replacementInspected
             && originalTest == other.originalTest && replacementTest == other.replacementTest
             && removed == other.removed && inserted == other.inserted
+            && coverGuideVersion == other.coverGuideVersion && coverGuideDepth == other.coverGuideDepth
+            && coverReleased == other.coverReleased
             && seatedLimbs == other.seatedLimbs && weldedLimbs == other.weldedLimbs;
+
+        bool ValidGuide(bool customer) => coverGuideVersion switch
+        {
+            0 => coverGuideDepth == 0f && !coverReleased,
+            1 => !customer && AllCoverScrewsRemoved && coverGuideDepth is >= 0f and < 1f
+                && (coverReleased || coverGuideDepth == 0f),
+            _ => false
+        };
 
         internal bool IsValid(bool coverParked, bool customer = false)
         {
             int unsecured = removed | inserted;
             if ((removed & inserted) != 0 || (unsecured & ~(CoverMask | DriveMask)) != 0) return false;
             if (coverParked && (unsecured & CoverMask) != 0 || !coverParked && disconnected) return false;
+            if (!ValidGuide(customer)) return false;
             if (drive == IntroductionDrive.Empty)
             {
                 if (!disconnected || (unsecured & DriveMask) != 0) return false;

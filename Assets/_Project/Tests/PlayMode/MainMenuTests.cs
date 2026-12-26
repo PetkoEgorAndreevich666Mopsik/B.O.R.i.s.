@@ -60,7 +60,7 @@ public sealed class NewGameProgressTests
     }
 }
 
-public sealed class MainMenuFlowTests
+public sealed partial class MainMenuFlowTests
 {
     readonly InputTestFixture fixture = new();
     Mouse mouse;
@@ -561,7 +561,11 @@ public sealed class MainMenuFlowTests
             Assert.That(screw.IsRemoved, Is.True, screw.name);
         }
         Vector2 coverScreen = player.View.WorldToScreenPoint(outer.transform.position);
-        yield return PlayInput.Click(coverScreen);
+        yield return PlayInput.Gesture(true, coverScreen);
+        yield return DragTo(player.View.WorldToScreenPoint(outer.transform.position - robot.Cover.transform.up * .24f));
+        Assert.That(interaction.HeldPart, Is.SameAs(robot.Cover));
+        Assert.That(robot.Cover.IsInstalled, Is.False);
+        yield return PlayInput.Gesture(false);
         yield return new WaitForSecondsRealtime(.4f);
         Assert.That(robot.Cover.IsSupported, Is.True);
         Assert.That(robot.CanClean(inner, out _), Is.True);
@@ -1100,8 +1104,23 @@ public sealed class MainMenuFlowTests
             Vector3 to = miss ? robot.TalkAnchor.position : part.InstallationAnchor.position;
             yield return Move(from);
             Assert.That(input.PointedPart, Is.SameAs(part), $"Blocked by {input.PointedObject}");
+            Vector3 grip = part == robot.Cover ? SurfaceGrip(view, part) : default;
             yield return Move(from, true);
             if (twoClicks) yield return Move(from);
+            if (part == robot.Cover)
+            {
+                var a = part.InstallationAnchor;
+                yield return DragTo(view.WorldToScreenPoint(a.TransformPoint(grip + new Vector3(0, -.14f, -.082f))), 12);
+                yield return new WaitUntil(() => Vector3.Distance(part.transform.position, a.TransformPoint(0, -.14f, -.082f)) < .002f
+                    && Quaternion.Angle(part.transform.rotation, a.rotation) < .1f,
+                    TimeSpan.FromSeconds(2), () => Assert.Fail($"Cover at {a.InverseTransformPoint(part.transform.position)} " +
+                        $"angle {Quaternion.Angle(part.transform.rotation, a.rotation)} grip {grip} held {input.HeldPart}"));
+                yield return null;
+                to = a.TransformPoint(grip + new Vector3(0, .01f, -.082f));
+                yield return DragTo(view.WorldToScreenPoint(to), 10);
+                yield return new WaitUntil(() => input.DropAnchor == a, TimeSpan.FromSeconds(1),
+                    () => Assert.Fail($"Slide ended at {a.InverseTransformPoint(part.transform.position)}"));
+            }
             yield return Move(to, !twoClicks);
             Assert.That(input.DropAnchor, Is.EqualTo(miss ? null : part.InstallationAnchor), part.name);
             if (twoClicks)

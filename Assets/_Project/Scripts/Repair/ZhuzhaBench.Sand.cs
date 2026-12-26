@@ -144,7 +144,7 @@ namespace BORis
                 sandItem = drawerGrip;
             }
             drawnStage = null;
-            sandHand.Begin(sandItem,pointer);
+            sandHand.Begin(sandItem, pointer, buttonHeld: Mouse.current.leftButton.isPressed);
             return true;
         }
 

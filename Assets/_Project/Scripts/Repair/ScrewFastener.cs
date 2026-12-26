@@ -18,6 +18,13 @@ namespace BORis
         MaterialPropertyBlock ghostProperties;
         MeshRenderer headDust;
         bool hovered;
+        bool hoverOnly;
+
+        internal void ShowGhostOnHoverOnly()
+        {
+            hoverOnly = true;
+            UpdateGhostColor();
+        }
 
         public float Tightness => tightness;
         internal Material GhostMaterial => ghostMaterial;
@@ -158,6 +165,8 @@ namespace BORis
 
         void UpdateGhostColor()
         {
+            if (hoverOnly)
+                foreach (var renderer in renderers) renderer.enabled = !IsRemoved || hovered;
             if (!IsRemoved || ghostMaterial == null) return;
             ghostProperties ??= new MaterialPropertyBlock();
             TintGhost(ghostProperties, hovered);

@@ -18,8 +18,7 @@ namespace BORis
         readonly Transform[] pads = new Transform[2];
 
         readonly MeshRenderer[] parts;
-        readonly List<Vector3> vertices = new();
-        readonly List<int> indices = new();
+        readonly MeshPicker picker = new();
 
         public ZhuzhaDisplay(Transform root)
         {
@@ -144,7 +143,24 @@ namespace BORis
 
         // Test only the model. A cast against the workshop physics scene would also
         // hit its props, and a convex brush proxy would hide the fastener in its hub.
-        public string Pick(Ray ray, out Vector3 point)
+        public string Pick(Ray ray, out Vector3 point) => picker.Pick(parts, ray, out point);
+
+        public void Dispose()
+        {
+            foreach (var pad in pads) if (pad) Release(pad.gameObject);
+            if (shade) Release(shade.gameObject);
+            if (contact) Release(contact);
+            foreach (var m in materials.Values) Release(m);
+            materials.Clear();
+        }
+    }
+
+    internal sealed class MeshPicker
+    {
+        readonly List<Vector3> vertices = new();
+        readonly List<int> indices = new();
+
+        internal string Pick(MeshRenderer[] parts, Ray ray, out Vector3 point)
         {
             float nearest = float.MaxValue;
             string picked = null;
@@ -153,7 +169,7 @@ namespace BORis
                 if (!part.enabled || part.forceRenderingOff || !part.gameObject.activeInHierarchy ||
                     !part.bounds.IntersectRay(ray, out float entry) || entry > nearest) continue;
                 var mesh = part.GetComponent<MeshFilter>().sharedMesh;
-                if (!mesh) continue;
+                if (!mesh || !mesh.isReadable) continue;
                 var local = part.worldToLocalMatrix;
                 var origin = local.MultiplyPoint3x4(ray.origin);
                 // Keep the direction unnormalised to compare world distances even on scaled parts.
@@ -187,13 +203,5 @@ namespace BORis
             return picked;
         }
 
-        public void Dispose()
-        {
-            foreach (var pad in pads) if (pad) Release(pad.gameObject);
-            if (shade) Release(shade.gameObject);
-            Release(contact);
-            foreach (var m in materials.Values) Release(m);
-            materials.Clear();
-        }
     }
 }

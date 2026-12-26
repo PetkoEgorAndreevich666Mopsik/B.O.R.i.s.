@@ -179,6 +179,9 @@ public sealed partial class BobWorkshopInteractionTests
         var spindle = wheel.position;
         var right = bench.transform.right*.041f;
         var forward = bench.transform.forward*.041f;
+        yield return PlayInput.Click(BenchPoint(spindle+right,"tap a tooth"));
+        yield return new WaitForSeconds(.3f);
+        Assert.Less(Vector3.Distance(wheel.position, spindle), .002f, "A tap on a tooth cannot lift the gear");
         yield return PlayInput.Gesture(true,BenchPoint(spindle+right,"gear"));
         for (int i=1;i<=18;i++)
         {

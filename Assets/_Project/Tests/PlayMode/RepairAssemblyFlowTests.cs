@@ -348,13 +348,11 @@ public sealed class RepairAssemblyFlowTests
         OpenCover();
         robot.Cover.RecoverToTable();
         yield return new WaitForSeconds(.4f);
-        yield return Pointer(VisiblePartScreen(robot.Cover),true);
-        yield return Pointer(Vector2.zero,false);
+        yield return PlayInput.Click(VisiblePartScreen(robot.Cover));
         Assert.That(interaction.HeldPart,Is.SameAs(robot.Cover));
         yield return KeyPress(Key.Escape);
         Assert.That(interaction.HeldPart,Is.Null);
-        yield return Pointer(VisiblePartScreen(robot.Cover),true);
-        yield return Pointer(Vector2.zero,false);
+        yield return PlayInput.Click(VisiblePartScreen(robot.Cover));
         yield return KeyPress(Key.Digit1);
         Assert.That(interaction.HeldPart,Is.SameAs(robot.Cover));
         Assert.That(interaction.BrushSelected,Is.True);

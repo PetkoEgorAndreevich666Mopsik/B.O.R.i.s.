@@ -23,6 +23,7 @@ namespace BORis
         float ceiling;
         Vector3 separation;
         public Collider Obstacle { get; private set; }
+        public Vector3 Contact { get; private set; }
 
         public PartPlacement(RepairPart part)
         {
@@ -47,7 +48,6 @@ namespace BORis
             // the robot at the depth of the tray, even on a single-frame flick.
             carryHeight = part.InstallationAnchor != null
                 ? part.InstallationAnchor.position.y + radius + .08f : root.position.y + radius;
-            if (root.position.y < carryHeight - .15f) liftHeight = carryHeight;
         }
 
         public void DrawTarget(Transform socket, bool blocked = false)
@@ -97,6 +97,8 @@ namespace BORis
                     if (escaping.HasValue && depth < Depth(offset.GetTransformedBy(escaping.Value), out _)) continue;
                     separation = push * (depth + .001f);
                     Obstacle = other;
+                    Contact = other is MeshCollider { convex: false }
+                        ? other.bounds.ClosestPoint(at.position) : other.ClosestPoint(at.position);
                     return false;
                 }
             }
@@ -196,17 +198,59 @@ namespace BORis
             return Move(target, anchor, confirmed);
         }
 
-        public void Follow(Vector3 point, Quaternion rotation)
+        public void Follow(Vector3 grip, Quaternion rotation, Vector3 offset)
         {
             if (!Withdraw(null)) return;
             approach = null;
-            // Keep the grab under the pointer. Changing only Y would move it
-            // across the screen as the player approaches the bottom of the mat.
-            if (view != null && point.y < carryHeight && view.position.y > carryHeight)
-                point = Vector3.Lerp(point, view.position, (carryHeight - point.y) / (view.position.y - point.y));
+            // Lift along the ray through the picked surface. The pivot can be
+            // several centimetres off that ray, especially on the edge of a lid.
+            float height = carryHeight + offset.y;
+            if (view != null && grip.y < height && view.position.y > height)
+                grip = Vector3.Lerp(grip, view.position, (height - grip.y) / (view.position.y - grip.y));
+            Vector3 point = grip - offset;
             ceiling = point.y + .65f;
-            if (!Lift()) return;
-            Move(new Pose(point, rotation));
+            Move(new Pose(point, rotation), pickedOffset: offset);
+        }
+
+        // A cover enters the ways from their open ends. Test the actual offset,
+        // including any skew, instead of attracting it to the socket collider.
+        internal bool ApproachCover(Pose pose)
+        {
+            ceiling = pose.position.y + .45f;
+            var a = part.InstallationAnchor;
+            // Boris parks the dirty side up. Roll the plate in free space,
+            // before lowering either corner into the opening.
+            if (Quaternion.Angle(part.transform.rotation, pose.rotation) > 20f)
+            {
+                float clearance = Vector3.Dot(a.position - part.transform.position, a.forward);
+                if (clearance < .53f)
+                {
+                    var lift = part.transform.position;
+                    lift += (a.forward.y < -.45f ? Vector3.up : -a.forward) * (.56f - clearance);
+                    Move(new Pose(lift, part.transform.rotation));
+                }
+                else
+                {
+                    // Make lateral progress during the turn without letting the
+                    // leading corner dive through the case.
+                    Vector3 above = pose.position - a.forward * (.56f - RepairPart.RailGap);
+                    Move(new Pose(above, pose.rotation));
+                }
+                return false;
+            }
+            return Move(pose, part.InstallationAnchor);
+        }
+
+        internal bool ClearRail(float from, float to, bool released)
+        {
+            Obstacle = null;
+            var a = part.InstallationAnchor;
+            Pose At(float t) => new(a.position + a.rotation * RepairPart.RailOffset(t, released), a.rotation);
+            Query(At(from).position, At(to).position);
+            int steps = Mathf.Max(1, Mathf.CeilToInt(Mathf.Abs(to - from) * 32));
+            for (int i = 1; i <= steps; i++)
+                if (!Clear(At(Mathf.Lerp(from, to, i / (float)steps)), a)) return false;
+            return true;
         }
 
         // The tray can sit below a raised arm. Clear its overhang toward
@@ -224,14 +268,26 @@ namespace BORis
             return safe.position != start;
         }
 
-        bool Move(Pose target, Transform docking = null, bool seating = false)
+        bool Move(Pose target, Transform docking = null, bool seating = false, Vector3? pickedOffset = null)
         {
             Obstacle = null;
             var start = new Pose(part.transform.position, part.transform.rotation);
             float dt = Mathf.Min(Time.deltaTime, .05f);
-            float speed = seating ? 1.05f : 6.8f;
-            var end = new Pose(Vector3.MoveTowards(start.position, target.position, speed * dt),
+            float speed = seating ? 1.05f : owner.IsIntroduction && part.Kind == RepairPartKind.Drive ? 4.6f : 6.8f;
+            float stepLength = speed * dt;
+            var end = new Pose(Vector3.MoveTowards(start.position, target.position, stepLength),
                 Quaternion.RotateTowards(start.rotation, target.rotation, 760f * dt));
+            if (pickedOffset is Vector3 offset && view && start.rotation == target.rotation)
+            {
+                // Spend the step on following the pointer first. Use the remaining
+                // travel for depth so a slow drag need not wait for the whole lift.
+                Vector3 eye = view.position - offset;
+                Vector3 ray = (target.position - eye).normalized;
+                Vector3 closest = eye + Vector3.Project(start.position - eye, ray);
+                float remaining = stepLength * stepLength - (closest - start.position).sqrMagnitude;
+                if (remaining >= 0f)
+                    end.position = Vector3.MoveTowards(closest, target.position, Mathf.Sqrt(remaining));
+            }
             Query(start.position, end.position);
             // Limit both linear and angular travel of the furthest corner, including
             // a large mouse jump or a 180-degree flip from the filter side.
@@ -295,8 +351,18 @@ namespace BORis
                                 slid = Slide(ref safe, direction.normalized, along.magnitude);
                             }
                         }
-                        if (!slid && safe.position.y < ceiling && !Slide(ref safe, Vector3.up, dt * 3f))
-                            Slide(ref safe, towardPlayer, dt * 3f);
+                        if (!slid && safe.position.y < ceiling && !Slide(ref safe, Vector3.up, dt * 3f)
+                            && !Slide(ref safe, towardPlayer, dt * 3f) && pickedOffset.HasValue
+                            && safe.position.y < carryHeight)
+                        {
+                            // A fast pickup can catch between a hand and a forearm.
+                            // Back off the lip only if the same step can lift clear.
+                            var outside = safe;
+                            var away = Vector3.ProjectOnPlane(safe.position - Contact, Vector3.up);
+                            if (Slide(ref outside, away.normalized, dt * 1.5f)
+                                && Slide(ref outside, Vector3.up, dt * 3f))
+                                safe = outside;
+                        }
                     }
                     break;
                 }

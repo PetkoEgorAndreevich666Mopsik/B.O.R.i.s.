@@ -38,6 +38,8 @@ namespace BORis
             Mount(0, "Left shoulder mount", "Second arm", "Вторая рука");
             Mount(1, "Left hip mount", "Left leg", "Левая нога");
             Mount(2, "Right hip mount", "Right leg", "Правая нога");
+            // Open-ended ways are fixed to the case. Only the two brass shoes travel with the lid.
+            mounts[0].BuildCoverGuides(cover);
             Walk = gameObject.AddComponent<BorisWalk>();
             Walk.Initialize(this, kit, parts);
 

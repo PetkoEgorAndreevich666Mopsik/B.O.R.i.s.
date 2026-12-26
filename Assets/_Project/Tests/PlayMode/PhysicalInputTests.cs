@@ -84,6 +84,24 @@ public sealed class PhysicalInputTests
     }
 
     [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator TwoClicksCanChooseTheBrushHandleWhileInspectingADrive()
+    {
+        PlayerPrefs.SetInt(HoldMode, 1);
+        var start = spare.transform.position;
+        yield return Click(Screen(start));
+        yield return new WaitForSeconds(.6f);
+        yield return Click(Screen(interaction.Brush.transform.Find("Handle").position));
+        Assert.That(interaction.BrushSelected && interaction.IsInspecting, Is.True);
+        Assert.That(interaction.HeldPart, Is.SameAs(spare));
+        yield return Press(Key.Digit1);
+        Assert.That(interaction.IsPlacingPart, Is.False);
+        yield return Press(Key.Escape);
+        Assert.That(Vector3.Distance(spare.transform.position, start), Is.LessThan(.002f));
+        yield return Click(Screen(start));
+        Assert.That(interaction.HeldPart, Is.SameAs(spare));
+    }
+
+    [UnityTest, Category("WorkbenchRepair")]
     public IEnumerator ClickRemovesUnlockedCoverAndPutsItOnTray()
     {
         foreach (var screw in robot.Cover.Screws) robot.Turn(screw, -10000f);
@@ -340,6 +358,38 @@ public sealed class PhysicalInputTests
         yield return DragTo(spare, target);
         Assert.That(interaction.DropAnchor, Is.Not.SameAs(spare.InstallationAnchor));
         yield return Pointer(target, 0);
+        Assert.That(spare.IsInstalled, Is.False);
+    }
+
+    [UnityTest, Category("WorkbenchRepair")]
+    public IEnumerator DragAcrossAnObstructedRimKeepsThePickedEdgeFree()
+    {
+        yield return EmptyDriveSocket();
+        var socket = spare.InstallationAnchor;
+        wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        wall.transform.SetPositionAndRotation(socket.position + socket.right * .16f + socket.forward * .025f, socket.rotation);
+        wall.transform.localScale = Vector3.one * .025f;
+        Physics.SyncTransforms();
+
+        var view = player.View;
+        Vector2 grab = Screen(spare.transform.position + spare.transform.right * .09f);
+        Assert.That(Physics.Raycast(view.ScreenPointToRay(grab), out var hit, 10f,
+            ~(1 << player.gameObject.layer), QueryTriggerInteraction.Ignore), Is.True);
+        Assert.That(hit.collider.GetComponentInParent<RepairPart>(), Is.SameAs(spare));
+        var edge = spare.transform.InverseTransformPoint(hit.point);
+        yield return PlayInput.Gesture(true, grab);
+        foreach (int offset in new[] { -120, 0, 12, 0, -120 })
+        {
+            var pointer = Screen(socket.position) + Vector2.right * offset;
+            PlayInput.Move(mouse, pointer);
+            yield return new WaitForSeconds(.55f);
+            Assert.That(interaction.HeldPart, Is.SameAs(spare));
+            Assert.That(interaction.DropAnchor, Is.Null);
+            Assert.That(Vector2.Distance(Screen(spare.transform.TransformPoint(edge)), pointer),
+                Is.LessThan(1f), $"Offset {offset} px");
+        }
+        yield return Press(Key.Escape);
+        yield return PlayInput.Gesture(false);
         Assert.That(spare.IsInstalled, Is.False);
     }
 

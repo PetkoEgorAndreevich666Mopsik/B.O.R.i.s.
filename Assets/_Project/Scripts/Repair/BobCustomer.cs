@@ -85,8 +85,8 @@ namespace BORis
                     r.name is "Bottom" or "FrontRim" or "BackRim" or "LeftRim" or "RightRim";
                 r.forceRenderingOff = !fixedTray && !(tray && r.transform.IsChildOf(tray));
             }
-            if (tray && tray.Find("BlenderTray/CoverTrayModel/BlenderMesh") is Transform coverMesh)
-                coverMesh.GetComponent<MeshRenderer>().enabled = true;
+            if (tray && tray.Find("BlenderTray") is Transform wideTray)
+                WorkbenchCarry.ShowSteelTray(wideTray);
             bob.dirty = true;
         }
 

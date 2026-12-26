@@ -200,6 +200,7 @@ namespace BORis
             {
                 RepairPart part = screw.GetComponentInParent<RepairPart>();
                 if (part != null && !part.IsInstalled) reason = "Сначала установите деталь в робота";
+                else if (part != null && part.GuideDepth > 0f) reason = "Совместите отверстия крышки";
                 else if (part != null && part.Kind == RepairPartKind.Drive && cover != null && cover.IsInstalled)
                     reason = "Сначала снимите крышку";
                 else if (IsIntroduction && part != null && part.Kind == RepairPartKind.Drive && connector.IsConnected)
@@ -285,6 +286,19 @@ namespace BORis
             && (part == cover || System.Array.IndexOf(drives, part) >= 0)
             && part.InstallationAnchor != null && part.TrayAnchor != null;
 
+        internal ScrewFastener LastCoverScrew()
+        {
+            if (!IsIntroduction || !Owns(cover) || !cover.IsInstalled || IsTesting || IsOnDriveStand || SeatedLimbs != 0) return null;
+            ScrewFastener last = null;
+            foreach (var screw in cover.Screws)
+            {
+                if (screw.IsRemoved) continue;
+                if (last != null) return null;
+                last = screw;
+            }
+            return last;
+        }
+
         public bool CanMove(RepairPart part, out string reason)
         {
             reason = "";
@@ -325,11 +339,14 @@ namespace BORis
         }
 
         public bool TryPlace(RepairPart part, bool inRobot, out string reason)
+            => TryPlace(part, inRobot, out reason, false);
+
+        internal bool TryPlace(RepairPart part, bool inRobot, out string reason, bool guided)
         {
             if (!CanPlace(part, inRobot, out reason)) return false;
             if (part.IsInstalled != inRobot) InvalidateTest();
             if (IsIntroduction && part.Kind == RepairPartKind.Drive && !inRobot) PowerObserved = false;
-            part.Place(inRobot);
+            part.Place(inRobot, playSound: !guided, guided: guided);
             return true;
         }
 

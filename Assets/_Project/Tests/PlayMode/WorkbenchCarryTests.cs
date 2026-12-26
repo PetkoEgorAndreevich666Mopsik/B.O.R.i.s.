@@ -70,6 +70,28 @@ public sealed class WorkbenchCarryTests
         Assert.That(hand.Selected, Is.EqualTo(-1));
     }
 
+    static readonly int[] HoldModes = { 0, 1 };
+
+    [UnityTest]
+    public IEnumerator GripFollowsTheSamePointThroughLiftAndReturn([ValueSource(nameof(HoldModes))] int mode)
+    {
+        PlayerPrefs.SetInt(Toggle, mode);
+        var corner = new Vector3(.45f, .5f, 0);
+        Vector2 Grip() => eye.WorldToScreenPoint(item.TransformPoint(corner));
+        hand.Begin(item, Grip());
+        if (mode == 1) hand.Released(false, true);
+        foreach (var to in new[] { Pixel(.32f), Pixel(-.31f) })
+        {
+            for (float elapsed = 0; elapsed < .5f; elapsed += Time.deltaTime)
+            {
+                hand.Tick(to, false, Vector2.zero, 0);
+                Assert.IsFalse(hand.Released(false, false));
+                yield return null;
+            }
+            Assert.Less(Vector2.Distance(Grip(), to), 1f);
+        }
+    }
+
     [UnityTest]
     public IEnumerator SecondClickModeFollowsPointerBetweenSockets()
     {

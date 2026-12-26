@@ -133,6 +133,36 @@ namespace BORis
             surface.SetPropertyBlock(tint);
         }
 
+        internal void BuildCoverGuides(RepairPart lid)
+        {
+            const float top = .14f;
+            const float length = RepairPart.RailLength;
+            foreach (var screw in lid.Screws)
+            {
+                // Empty holes are smaller than the head. The insertion ghost appears on hover.
+                Vector3 centre = screw.transform.localPosition;
+                var rim = Piece(lid.transform, "Eyelet", centre, new(.06f, .002f, .06f), Cooled, PrimitiveType.Cylinder);
+                var hole = Piece(lid.transform, "Bore", centre + Vector3.back * .003f,
+                    new(.031f, .002f, .031f), Recess, PrimitiveType.Cylinder);
+                rim.transform.localRotation = hole.transform.localRotation = Quaternion.Euler(90, 0, 0);
+                screw.ShowGhostOnHoverOnly();
+            }
+            foreach (int side in new[] { -1, 1 })
+            {
+                float x = side * .406f;
+                var socket = lid.InstallationAnchor;
+                Piece(socket, "Slide channel", new(x, top - length * .5f, -.02f),
+                    new(.054f, length + .04f, .052f), Cooled);
+                Piece(socket, "Open slot", new(x, top - length * .5f - .009f, -.048f),
+                    new(.022f, length + .026f, .006f), Recess);
+                Piece(socket, "Upper stop", new(x, top + .023f, -.048f), new(.044f, .014f, .022f), Cooled);
+                Piece(lid.transform, "Slide shoe", new(side * .383f, top, -.054f),
+                    new(.066f, .032f, .028f), Brass);
+                Piece(lid.transform, "Shoe rivet", new(side * .37f, top, -.069f),
+                    new(.016f, .003f, .016f), Steel, PrimitiveType.Cylinder).transform.localRotation = Quaternion.Euler(90,0,0);
+            }
+        }
+
         void BuildArm()
         {
             Piece(Part, "Bearing", new(0, 0, 0), new(.184f, .084f, .184f), Steel, PrimitiveType.Cylinder)

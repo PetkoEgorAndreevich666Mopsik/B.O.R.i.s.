@@ -11,7 +11,20 @@ namespace BORis
         bool OverPaper => GuideHud && GuideHud.OverGuide(pointer);
         internal bool Reading => journal;
         internal bool HidePointer => Busy || TurningDriver || ToolSelected && !OverPaper || hand != 0 || flipping || orbiting;
-        internal bool CanPoint => CarryingPart || CarryingSand || !string.IsNullOrEmpty(Caption());
+        internal WorkbenchPointerMode PointerMode
+        {
+            get
+            {
+                if (HidePointer) return WorkbenchPointerMode.Hidden;
+                if (CarryingPart || CarryingSand) return WorkbenchPointerMode.Hand;
+                if (string.IsNullOrEmpty(Caption())) return WorkbenchPointerMode.Dot;
+                if (GripTarget) return RollBlock == null ? WorkbenchPointerMode.Flip : WorkbenchPointerMode.Dot;
+                if (hover is "BrushL" or "BrushR" && !LiftsDisc(hover) ||
+                    hover is "SpindleL" or "SpindleR" or "MotorL" or "MotorR")
+                    return WorkbenchPointerMode.Turn;
+                return WorkbenchPointerMode.Hand;
+            }
+        }
 
         void RestoreCamera(ZhuzhaProgress saved)
         {
@@ -124,20 +137,19 @@ namespace BORis
             if (hover == "Lamp") return "Рабочая лампа";
             if (hover == "Test") return motor ? "Остановить" : State.Inverted ? "Проверить вращение" : "Проверить уборку";
             if (motor) return null;
-            if (GripTarget) return Hints ? "Потяните в сторону, чтобы перевернуть" : "Перевернуть";
+            if (GripTarget) return RollBlock ?? (Hints ? "Потяните в сторону, чтобы перевернуть" : "Перевернуть Жужу");
             if (!State.Inverted) return null;
             return hover switch
             {
                 "Driver" => "Отвёртка",
                 "BoltL" or "BoltR" => (hover=="BoltL" ? State.Left : State.Right)==2 ? "Установить винт" : "Винт щётки",
-                "CapL" or "CapR" => "Колпачок ступицы",
-                "BrushL" or "BrushR" => Hints && (hover=="BrushL" ? State.Left : State.Right)==2
-                    ? "За пластину · взять   За ворс · повернуть" : "Дисковая щётка",
+                "CapL" or "CapR" => "Взять колпачок",
+                "BrushL" or "BrushR" => LiftsDisc(hover) ? "Поднять диск" : "Повернуть щётку",
                 "CoverL" or "CoverR" => "Крышка ремня",
-                "MotorL" or "MotorR" => "Шкив",
+                "MotorL" or "MotorR" => (hover == "MotorL" ? leftCover : rightCover) == 1 ? "Повернуть шкив" : null,
                 "TensionerL" or "TensionerR" => "Натяжной ролик",
                 "BeltL" or "BeltR" => "Ремень",
-                "SpindleL" or "SpindleR" => "Вал",
+                "SpindleL" or "SpindleR" => (hover == "SpindleL" ? State.Left : State.Right) == 3 ? "Повернуть вал" : null,
                 "LineL" when State.LineSeen => "Леска",
                 _ => null
             };

@@ -23,6 +23,7 @@ namespace BORis
         readonly float ceiling = float.PositiveInfinity;
         float clearance = float.NegativeInfinity;
         Collider obstacle;
+        internal Vector3? Contact { get; private set; }
         Vector3 detourSide;
         float detour = float.NegativeInfinity;
         public readonly Bounds Bounds;
@@ -165,9 +166,11 @@ namespace BORis
             return true;
         }
 
-        internal void Follow(Pose goal, float speed, float lift)
+        internal void Follow(Pose goal, float speed, float lift, Vector3 gripRay = default)
         {
             Pose from = new(held.position, held.rotation);
+            Contact = null;
+            obstacle = null;
             float dt = Mathf.Min(.05f, Time.deltaTime);
             float t = 1 - Mathf.Exp(-speed * dt);
             float limit = Mathf.Min(goal.position.y + lift, ceiling - Bounds.max.y);
@@ -183,14 +186,21 @@ namespace BORis
             // Forget an earlier climb as soon as a clear path opens. Otherwise the
             // hand can get stranded high above a low obstacle after turning away.
             if (clearance > goal.position.y && Path(from,goal,out _)) clearance = float.NegativeInfinity;
-            goal.position.y = Mathf.Max(goal.position.y, Mathf.Min(clearance, limit));
+            // A vertical offset breaks the projected grip. On the workbench
+            // climb towards the eye, bounded at shallow viewing angles. The
+            // swept boxes below still decide which part of the step is safe.
+            float rise = Mathf.Max(0, Mathf.Min(clearance, limit) - goal.position.y);
+            if (gripRay.y < -.3f) goal.position += gripRay * (rise / gripRay.y);
+            else goal.position.y += rise;
             Pose next = new(Vector3.Lerp(from.position, goal.position, t), Quaternion.Slerp(from.rotation, goal.rotation, t));
+            var blocking = obstacle;
             obstacle = null;
             if (!Path(from, next, out Pose free))
             {
                 // A hanging switch or a tall wall cannot be crossed by repeatedly
                 // lifting. Slide along its near side, keeping the whole route clear.
                 var hit = obstacle;
+                blocking = hit;
                 Pose higher = new(free.position, free.rotation);
                 higher.position.y = Mathf.Min(limit, Mathf.Max(from.position.y, free.position.y) + dt * 3f);
                 if ((limb || !hit || hit.bounds.max.y - Bounds.min.y <= limit + .01f)
@@ -243,6 +253,12 @@ namespace BORis
                         }
                     }
                 }
+            }
+            if (blocking && gripRay != Vector3.zero)
+            {
+                var center = free.position + free.rotation * Bounds.center;
+                Contact = blocking is MeshCollider { convex: false } ? blocking.bounds.ClosestPoint(center)
+                    : blocking.ClosestPoint(center);
             }
             held.SetPositionAndRotation(free.position, free.rotation);
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Linq;
 using BORis;
 using NUnit.Framework;
 using UnityEngine;
@@ -172,6 +173,136 @@ public sealed partial class MiraServiceTests
         yield return null;
         Assert.That(store.TryLoad(out saved, out reason), Is.True, reason);
         Assert.That(saved.customer.stickerLifted, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator TwoClickBrushReturnsToTheSamePanelWithoutStartingAnotherDrag()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        var controls = player.GetComponent<InteractionController>();
+        var cover = mira.Cover;
+        foreach (var screw in cover.Screws) mira.Turn(screw, -10000f);
+        Assert.That(mira.TryPlace(cover, false, out var reason), Is.True, reason);
+        Assert.That(cover.StowOnTray(), Is.True);
+        yield return new WaitForSeconds(.9f);
+
+        Vector2 Screen(Vector3 position) => player.View.WorldToScreenPoint(position);
+        var home = cover.transform.position;
+        var mat = Screen(bench.transform.TransformPoint(-.51f, 1.105f, -.25f));
+        yield return PlayInput.Click(Screen(home));
+        yield return new WaitForSeconds(.6f);
+        PlayInput.Move(Mouse.current, mat);
+        yield return null;
+        Assert.That(controls.IsPlacingPart, Is.True);
+        var slot = GameObject.Find("ToolSlot3").transform;
+        yield return PlayInput.Click(RectTransformUtility.WorldToScreenPoint(null, slot.position));
+        Assert.That(controls.BrushSelected, Is.True);
+        Assert.That(controls.HeldPart, Is.SameAs(cover));
+        Assert.That(controls.IsInspecting, Is.True);
+        yield return new WaitForSeconds(.8f);
+
+        PlayInput.Move(Mouse.current, Screen(mira.FilterDirt.transform.position));
+        yield return null;
+        PlayInput.Set(Keyboard.current.digit1Key, true);
+        yield return null;
+        PlayInput.Set(Keyboard.current.digit1Key, false);
+        yield return null;
+        Assert.That(controls.BrushSelected || controls.IsPlacingPart, Is.False);
+        Assert.That(controls.HeldPart, Is.SameAs(cover));
+        var rotation = cover.transform.rotation;
+        bench.UpdateView(new Vector2(38, 0), 0);
+        Assert.That(Quaternion.Angle(rotation, cover.transform.rotation), Is.GreaterThan(1));
+        PlayInput.Move(Mouse.current, mat);
+        yield return null;
+        Assert.That(controls.IsPlacingPart, Is.True);
+        PlayInput.Set(Keyboard.current.digit1Key, true);
+        yield return null;
+        PlayInput.Set(Keyboard.current.digit1Key, false);
+        yield return null;
+        Assert.That(controls.HeldPart, Is.Null);
+        Assert.That(Vector3.Distance(home, cover.transform.position), Is.LessThan(.002f));
+        Assert.That(mira.GetComponentsInChildren<RepairPart>().Count(p => p.Kind == RepairPartKind.Cover), Is.EqualTo(1));
+    }
+
+    [UnityTest]
+    public IEnumerator MiraPanelKeepsTheSameEdgeOnTheWayBackInBothInputModes()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        var input = player.GetComponent<InteractionController>();
+        var cover = mira.Cover;
+        foreach (var screw in cover.Screws) mira.Turn(screw, -10000f);
+        Assert.That(mira.TryPlace(cover, false, out var reason), Is.True, reason);
+        Assert.That(cover.StowOnTray(), Is.True);
+        yield return new WaitForSeconds(.9f);
+        Assert.That(mira.ToggleConnection(mira.Connector, out reason), Is.True, reason);
+        Assert.That(mira.CanPlace(cover, true, out _), Is.False);
+
+        var view = player.View;
+        Vector2 Screen(Vector3 world) => view.WorldToScreenPoint(world);
+        Vector3 parked = cover.transform.position;
+        foreach (int toggle in new[] { 0, 1 })
+        {
+            PlayerPrefs.SetInt(HoldModeKey, toggle);
+            var grab = Screen(parked + bench.transform.right * .23f);
+            Assert.That(Physics.Raycast(view.ScreenPointToRay(grab), out var hit, 10f,
+                ~(1 << player.gameObject.layer), QueryTriggerInteraction.Ignore), Is.True);
+            Assert.That(hit.collider.GetComponentInParent<RepairPart>(), Is.SameAs(cover));
+            var local = cover.transform.InverseTransformPoint(hit.point);
+            var mat = Screen(bench.transform.TransformPoint(-.51f, 1.105f, -.25f));
+            // Four frames from the tray can wedge the lid between wrist and forearm.
+            var previousRate = Time.captureFramerate;
+            try
+            {
+                Time.captureFramerate = 30;
+                yield return PlayInput.Gesture(true, grab);
+                for (int i = 1; i <= 4; i++)
+                {
+                    PlayInput.Move(Mouse.current, Vector2.Lerp(grab, mat, i / 4f));
+                    yield return null;
+                }
+                yield return new WaitForSeconds(.5f);
+                Assert.That(Vector2.Distance(Screen(cover.transform.TransformPoint(local)), mat), Is.LessThan(1f));
+            }
+            finally { Time.captureFramerate = previousRate; }
+            var brushSlot = RectTransformUtility.WorldToScreenPoint(null, GameObject.Find("ToolSlot3").transform.position);
+            foreach (var pointer in new[] { grab, mat, Screen(cover.InstallationAnchor.position), mat, brushSlot, mat })
+            {
+                PlayInput.Move(Mouse.current, pointer);
+                yield return new WaitForSeconds(.6f);
+                Assert.That(input.HeldPart, Is.SameAs(cover));
+                Assert.That(input.IsPlacingPart && !input.BrushSelected, Is.True);
+                Assert.That(input.DropAnchor, Is.Null);
+                Assert.That(Vector2.Distance(Screen(cover.transform.TransformPoint(local)), pointer),
+                    Is.LessThan(1f), $"Toggle {toggle}, pointer {pointer}");
+            }
+            input.SendMessage("OnApplicationFocus", false);
+            if (toggle == 0) yield return PlayInput.Gesture(false);
+            Assert.That(input.HeldPart, Is.Null);
+            Assert.That(Vector3.Distance(cover.transform.position, parked), Is.LessThan(.002f));
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator PanelReachesSocketWhenMotionAndReleaseShareAFrame()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        PlayerPrefs.SetInt(HoldModeKey, 0);
+        var cover = mira.Cover;
+        foreach (var screw in cover.Screws) mira.Turn(screw, -10000f);
+        Assert.IsTrue(mira.TryPlace(cover, false, out var reason), reason);
+        Assert.IsTrue(cover.StowOnTray());
+        yield return new WaitForSeconds(.9f);
+        yield return PlayInput.Gesture(true, player.View.WorldToScreenPoint(cover.transform.position));
+        PlayInput.Move(Mouse.current, player.View.WorldToScreenPoint(cover.InstallationAnchor.position));
+        PlayInput.Set(Mouse.current.leftButton, false);
+        yield return null;
+        var controls = player.GetComponent<InteractionController>();
+        yield return PlayInput.WaitForPlacement(controls);
+        Assert.IsTrue(cover.IsInstalled, controls.Feedback);
+        Assert.IsNull(controls.HeldPart);
     }
 
     [UnityTest]

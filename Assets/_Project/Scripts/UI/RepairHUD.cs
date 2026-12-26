@@ -286,10 +286,12 @@ namespace BORis
                         contextText = SettingsMenu.ToggleHoldEnabled ? "ЛКМ · Начать вращение, повторное нажатие остановит"
                             : "Удерживайте ЛКМ, пока винт не окажется в лотке";
                     }
-                    if (!working && !interaction.BrushSelected && interaction.PointedPart == robot.Cover && robot.Cover.IsReleased)
+                    if (!working && !interaction.BrushSelected && interaction.PointedPart == robot.Cover
+                        && interaction.PointedScrew == null && (robot.Cover.IsReleased || robot.LastCoverScrew()))
                     {
                         cleaningTarget = robot.Cover.transform;
-                        contextText = "ЛКМ · Снять крышку на опору";
+                        contextText = SettingsMenu.ToggleHoldEnabled ? "ЛКМ · Взять за край, ещё раз — отпустить"
+                            : "ЛКМ · Потяните за край крышки";
                     }
                     if (!working && contextText.Length == 0 && !clean && (interaction.BrushSelected || guide))
                     {
@@ -455,6 +457,10 @@ namespace BORis
             }
         }
 
+        internal bool OverBrush(Vector2 point) => brushButton && brushButton.isActiveAndEnabled
+            && brushButton.interactable && RectTransformUtility.RectangleContainsScreenPoint(
+                brushButton.image.rectTransform, point);
+
         internal bool OverGuide(Vector2 point)
         {
             if (checklist != null && checklist.OverGuide(point)) return true;
@@ -548,6 +554,8 @@ namespace BORis
                 if (hints) keys = "Esc  Встать из-за верстака";
             }
             else if (input.SeatingPart) task = "Деталь встаёт на место";
+            else if (unit.IsIntroduction && input.HeldPart == cover)
+                task = input.DropAnchor ? "Отверстия совпали" : cover.IsInstalled ? "Проверьте ход крышки" : "Совместите полозья с пазами";
             else if (input.HeldPart != null) task = input.DropAnchor == null ? "Подведите деталь к гнезду или лотку"
                 : SettingsMenu.ToggleHoldEnabled ? "Нажмите ещё раз для установки" : "Отпустите деталь";
             else if (!clean)
@@ -902,6 +910,10 @@ namespace BORis
             {
                 if (input.SeatingPart) return "";
                 var part = input.HeldPart;
+                if (part == robot.Cover && part.IsInstalled)
+                    return robot.LastCoverScrew() ? "Край удерживает винт" : "Крышка в пазах";
+                if (part == robot.Cover && input.DropAnchor == null && robot.CanPlace(part, true, out _))
+                    return input.PlacementContact.HasValue ? "Край упирается" : "Латунные полозья · вход в пазы";
                 if (input.DropAnchor != null && input.DriveStand != null && input.DropAnchor == input.DriveStand.Socket)
                     return !ShowControlHints ? "Стенд привода" : SettingsMenu.ToggleHoldEnabled
                         ? "ЛКМ · Поставить на стенд" : "Отпустите ЛКМ · поставить на стенд";

@@ -41,6 +41,7 @@ namespace BORis
                 return wheel == State.Installed ? name : wheel == GearKind.New ? "Запасная шестерня" : "Родная шестерня";
             if (hover == Part.Tension) return off ? "Прижать ролик" : "Отвести ролик";
             if (hover == Part.Plug) return off ? "Подключить вилку" : "Отсоединить вилку";
+            if (hover == Part.Vest) return CanPoint ? "Взять жилет" : State.Blocked(hover);
             return name;
         }
 

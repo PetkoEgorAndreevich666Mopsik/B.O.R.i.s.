@@ -49,6 +49,62 @@ public sealed partial class BobWorkshopInteractionTests
     }
 
     [UnityTest]
+    public IEnumerator VestNeedsOnlyTwoClicksWhenTheFirstEndsInOneFrame()
+    {
+        yield return EnterWithFasteners(Part.StudTop, Part.StudLow);
+        var vest = session.ActiveRobot.GetComponent<BobCustomer>().Rig.Node("Vest");
+        var start = BenchPoint(vest.TransformPoint(-.062f, -.078f, 0), "grip");
+        var mat = BenchPoint(bench.transform.TransformPoint(.51f, 1.101f, .55f), "mat");
+        PlayerPrefs.SetInt(HoldMode, 1);
+        PlayInput.Move(Mouse.current, start);
+        yield return null;
+        PlayInput.Set(Mouse.current.leftButton, true);
+        PlayInput.Set(Mouse.current.leftButton, false);
+        yield return null;
+        PlayInput.Move(Mouse.current, mat);
+        yield return new WaitForSeconds(.5f);
+        Assert.IsFalse(session.BobState.Off(Part.Vest));
+        yield return PlayInput.Click();
+        yield return new WaitUntil(() => !repair.Busy, System.TimeSpan.FromSeconds(3),
+            () => Assert.Fail("Vest did not settle"));
+        Assert.IsTrue(session.BobState.table.Parked(Part.Vest));
+    }
+
+    [UnityTest]
+    public IEnumerator VestSoundsAtItsSupportAndReturnsAfterInterruptedCarry()
+    {
+        yield return EnterWithFasteners(Part.StudTop, Part.StudLow);
+        var vest = session.ActiveRobot.GetComponent<BobCustomer>().Rig.Node("Vest");
+        var tray = bench.transform.TransformPoint(-1.278f,1.207f,.321f);
+        Vector3 Edge() => vest.TransformPoint(-.062f,-.078f,0);
+        void Heard(string cue)
+        {
+            var voice = GameObject.Find("Workshop audio/" + cue);
+            Assert.IsNotNull(voice, cue);
+            Assert.Less(Vector3.Distance(voice.transform.position, vest.position), .002f, cue);
+        }
+        yield return PlaceWithMouse(Edge(), tray, "metal");
+        Heard("LidInTray");
+        yield return PlayInput.Gesture(true, BenchPoint(Edge(), "grip"));
+        // Leave clearance for the whole vest beside the forearm.
+        var mat = bench.transform.TransformPoint(.51f,1.101f,.55f);
+        PlayInput.Move(Mouse.current, BenchPoint(mat, "mat"));
+        yield return new WaitForSeconds(.35f);
+        Assert.Greater(Vector3.Distance(vest.position, tray), .2f);
+        interaction.SendMessage("OnApplicationFocus", false);
+        yield return PlayInput.Gesture(false);
+        Assert.Less(Vector3.Distance(vest.position, tray), .002f);
+        yield return PlayInput.Gesture(true, BenchPoint(Edge(), "regrip"));
+        PlayInput.Move(Mouse.current, BenchPoint(mat, "mat"));
+        yield return new WaitForSeconds(.35f);
+        yield return PlayInput.Gesture(false);
+        yield return new WaitUntil(() => !repair.Busy, System.TimeSpan.FromSeconds(3),
+            () => Assert.Fail("Vest did not settle on the mat"));
+        Assert.IsTrue(session.BobState.table.Parked(Part.Vest));
+        Heard("ModuleOnMat");
+    }
+
+    [UnityTest]
     public IEnumerator BothPanelsLeaveTheChassisDuringDragBeforeReachingTheTray()
     {
         yield return EnterWithFasteners(Part.StudTop,Part.StudLow);

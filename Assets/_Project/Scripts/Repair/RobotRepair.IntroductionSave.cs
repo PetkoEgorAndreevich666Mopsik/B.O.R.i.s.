@@ -38,7 +38,16 @@ namespace BORis
             state.spoken = state.tested && HasSpoken;
             state.seatedLimbs = SeatedLimbs;
             state.weldedLimbs = WeldedLimbs;
-            if (cover.IsInstalled) CaptureScrews(cover, 0, ref state);
+            if (cover.IsInstalled)
+            {
+                CaptureScrews(cover, 0, ref state);
+                if (IsIntroduction && state.AllCoverScrewsRemoved)
+                {
+                    state.coverGuideVersion = 1;
+                    state.coverGuideDepth = cover.GuideDepth;
+                    state.coverReleased = cover.IsReleased;
+                }
+            }
             if (drive != null) CaptureScrews(drive, IntroductionRepair.DriveOffset, ref state);
             return true;
         }
@@ -62,6 +71,8 @@ namespace BORis
             {
                 RestoreScrews(cover, 0, state);
                 cover.RefreshRelease(playSound: false);
+                if (IsIntroduction && state.coverGuideVersion == 1)
+                    cover.RestoreGuide(state.coverGuideDepth, state.coverReleased);
             }
             foreach (var part in drives)
             {

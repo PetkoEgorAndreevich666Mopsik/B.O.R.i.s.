@@ -23,6 +23,7 @@ namespace BORis
         Vector3 holdPosition;
         Quaternion holdRotation;
         AudioSource audioSource;
+        AudioSource railAudio;
         float nextImpact;
 
         public RepairPartKind Kind => kind;
@@ -35,6 +36,65 @@ namespace BORis
         public Transform TrayAnchor => trayAnchor;
         public ScrewFastener[] Screws => screws;
         public bool IsReleased { get; private set; }
+        internal float GuideDepth { get; private set; }
+        float slide;
+        bool springGap;
+        Vector3 pivot;
+        Quaternion tilt = Quaternion.identity;
+        internal const float RailLength = .14f;
+        internal const float RailGap = .082f;
+        internal const float SeatingTolerance = .006f;
+        internal static Vector3 RailOffset(float depth, bool spring = false)
+        {
+            // Only the screw pops the lid out. Both directions and all regrips
+            // use the same ramp once the tab has entered the guide.
+            float stroke = depth * RailLength;
+            float gap = stroke < SeatingTolerance && !spring
+                ? .035f * (stroke / SeatingTolerance)
+                : Mathf.Lerp(.035f, RailGap, Mathf.InverseLerp(SeatingTolerance, .035f, stroke));
+            return new Vector3(0f, -stroke, -gap);
+        }
+
+        internal void RestoreGuide(float depth, bool released)
+        {
+            RailMotion(0);
+            GuideDepth = depth;
+            IsReleased = released;
+            PreviewGuide(depth, default, Quaternion.identity, released && depth == 0f);
+        }
+
+        // Sliding is a process, not a one-shot that continues after the hand stops.
+        internal void RailMotion(float distance)
+        {
+            if (distance < .0001f)
+            {
+                if (railAudio && railAudio.isPlaying) railAudio.Stop();
+                return;
+            }
+            if (!railAudio)
+            {
+                railAudio = gameObject.AddComponent<AudioSource>();
+                railAudio.playOnAwake = false;
+                railAudio.loop = true;
+                railAudio.spatialBlend = .8f;
+                railAudio.clip = Resources.Load<AudioClip>("WorkshopSounds/HingeMotion");
+            }
+            float speed = Mathf.Clamp01(distance / Mathf.Max(.001f, Time.deltaTime) / .55f);
+            WorkshopMix.Set(railAudio, .06f + .11f * speed);
+            railAudio.pitch = .82f + .4f * speed;
+            if (!railAudio.isPlaying) railAudio.Play();
+        }
+
+        // Preview poses follow the socket even when the workbench turns the robot.
+        // Only the last supported position belongs in the save.
+        internal void PreviewGuide(float depth, Vector3 pin, Quaternion rotation, bool spring = false)
+        {
+            slide = depth;
+            springGap = spring;
+            pivot = pin;
+            tilt = rotation;
+            SynchronizePhysicsPose();
+        }
         public bool IsDragging { get; private set; }
         public bool IsSupported { get; private set; }
         public bool IsStowing { get; private set; }
@@ -275,6 +335,11 @@ namespace BORis
             SynchronizePhysicsPose();
             SetSupported(keepSupported);
             IsStowing = false;
+            if (keepSupported && GetComponentInParent<RobotRepair>().IsIntroduction)
+            {
+                WorkshopAudio.Play(Landing, .22f, transform.position);
+                yield break;
+            }
             if (OnMira)
             {
                 // A loose part will make its own contact during the final short fall.
@@ -288,6 +353,7 @@ namespace BORis
 
         void OnDisable()
         {
+            RailMotion(0);
             if (!IsStowing) return;
             StopAllCoroutines();
             IsStowing = false;
@@ -315,13 +381,16 @@ namespace BORis
             nextImpact = Time.unscaledTime + .15f;
         }
 
-        internal void Place(bool inRobot, bool playSound = true)
+        internal void Place(bool inRobot, bool playSound = true, bool guided = false)
         {
             bool extracted = installed && !inRobot;
             bool inserted = !installed && inRobot;
             installed = inRobot;
+            GuideDepth = slide = 0f;
+            springGap = false;
+            tilt = Quaternion.identity;
             IsReleased = false;
-            if (extracted && installationAnchor != null)
+            if (extracted && installationAnchor != null && !guided)
             {
                 // Clear the service platform so the released panel cannot remain standing in front of the opening.
                 transform.position -= installationAnchor.forward * ExtractionDistance;
@@ -346,6 +415,7 @@ namespace BORis
             foreach (ScrewFastener screw in screws) released &= screw.IsLoose;
             if (released == IsReleased) return;
             IsReleased = released;
+            springGap = released;
             RestorePose();
             if (released && playSound && releaseSound != null)
             {
@@ -379,8 +449,9 @@ namespace BORis
         internal void AlignWithAnchor()
         {
             Transform anchor = installed ? installationAnchor : null;
-            if (anchor != null) transform.SetPositionAndRotation(
-                anchor.position + (installed && IsReleased ? anchor.rotation * Vector3.back * .035f : Vector3.zero), anchor.rotation);
+            if (anchor == null) return;
+            Vector3 offset = RailOffset(slide, springGap) + pivot - tilt * pivot;
+            transform.SetPositionAndRotation(anchor.position + anchor.rotation * offset, anchor.rotation * tilt);
         }
     }
 }

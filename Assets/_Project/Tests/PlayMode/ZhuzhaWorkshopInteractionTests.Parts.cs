@@ -51,6 +51,80 @@ public sealed partial class ZhuzhaWorkshopInteractionTests
     }
 
     [UnityTest]
+    public IEnumerator FreedDiscOnlyLiftsFromPlateEvenOnTheFirstFrame()
+    {
+        yield return Enter();
+        yield return Flip();
+        yield return Transfer("CapR", 1);
+        yield return Transfer("BoltR", 2);
+        var disc = rig.Node("BrushR");
+        var seated = disc.position;
+        bool OnShaft() => Vector3.Distance(disc.position, seated) < .005f;
+        Vector2 Tufts(Vector3 axis) => ScreenPoint(disc.position - rig.Root.up * .05f + axis * .11f);
+        foreach (int mode in new[] { 0, 1 })
+        {
+            PlayerPrefs.SetInt("BORis.Input.ToggleHold", mode);
+            yield return PlayInput.Click(Tufts(bench.transform.right));
+            Assert.IsTrue(OnShaft(), "A tap on the tufts must never lift the plate");
+            if (mode == 0) yield return PlayInput.Gesture(true, Tufts(bench.transform.right));
+            var initial = disc.rotation;
+            PlayInput.Move(Mouse.current, Tufts(bench.transform.forward));
+            yield return null;
+            yield return null;
+            Assert.Greater(Quaternion.Angle(initial, disc.rotation), 10);
+            if (mode == 0) yield return PlayInput.Gesture(false);
+            else yield return PlayInput.Click();
+            Assert.IsTrue(OnShaft());
+            yield return PlayInput.Gesture(true, PartGrip("BrushR"));
+            Assert.IsFalse(OnShaft(), "Plate must lift on press without a click/turn race");
+            PlayInput.Move(Mouse.current, Tufts(bench.transform.forward));
+            yield return null;
+            yield return Press(Key.Escape);
+            if (mode == 0) yield return PlayInput.Gesture(false);
+            Assert.IsTrue(OnShaft());
+            Assert.AreEqual(2, repair.State.Right);
+            Assert.IsTrue(repair.State.Inverted);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator HandleAndTuftsAdvertiseTheirGestureBeforePressInBothModes()
+    {
+        yield return Enter();
+        var cursor = player.GetComponentInChildren<WorkbenchPointer>();
+        IEnumerator Hover(Vector2 point, WorkbenchPointerMode mode)
+        {
+            PlayInput.Move(Mouse.current, point);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(mode, cursor.Mode);
+        }
+        var grip = ScreenPoint(rig.Root.TransformPoint(0, .457f, -.027f));
+        var initial = rig.Root.rotation;
+        yield return Hover(grip, WorkbenchPointerMode.Flip);
+        yield return PlayInput.Gesture(true);
+        PlayInput.Move(Mouse.current, grip + Vector2.right * (.1f * Screen.height));
+        yield return null;
+        yield return null;
+        Assert.Greater(Quaternion.Angle(initial, rig.Root.rotation), 40);
+        yield return PlayInput.Gesture(false);
+        yield return Until(() => !repair.Busy, "partial roll");
+        Assert.IsFalse(repair.State.Inverted);
+        Assert.Less(Quaternion.Angle(initial, rig.Root.rotation), .1f);
+        PlayerPrefs.SetInt("BORis.Input.ToggleHold", 1);
+        yield return Flip();
+        yield return Transfer("CapR", 1);
+        yield return Transfer("BoltR", 2);
+        var rim = rig.Node("BrushR").position - rig.Root.up * .05f + bench.transform.right * .11f;
+        yield return Hover(ScreenPoint(rim), WorkbenchPointerMode.Turn);
+        yield return Hover(PartGrip("BrushR"), WorkbenchPointerMode.Hand);
+        yield return Hover(ScreenPoint(rig.Root.TransformPoint(.22f, 0, .114f)), WorkbenchPointerMode.Dot);
+        yield return Flip(blocked: true);
+        Assert.IsTrue(repair.State.Inverted);
+        Assert.AreEqual(2, repair.State.Right);
+    }
+
+    [UnityTest]
     public IEnumerator HubThreadResumesInBothDirectionsAndReturnsFromThePhysicalTray()
     {
         yield return Enter();

@@ -17,11 +17,15 @@ namespace BORis
         GearKind wheel;
         internal System.Func<bool> HandleJournal;
         bool journal, turningWheel;
+        bool overTeeth;
         Vector2 first, previous;
         internal bool CanPoint => carry.Active || fixture != Fixture.None ||
             hover != Part.None && (State.Blocked(hover) == null ||
             State.Off(hover) && !rig.Fasteners.ContainsKey(hover) && hover is not (Part.Plug or Part.Tension));
         internal bool HidePointer => TurningDriver || Busy || turningWheel;
+        internal WorkbenchPointerMode PointerMode => HidePointer ? WorkbenchPointerMode.Hidden :
+            !CanPoint ? WorkbenchPointerMode.Dot : overTeeth && !carry.Active ?
+            WorkbenchPointerMode.Turn : WorkbenchPointerMode.Hand;
         internal bool Reading => journal;
 
         internal void InterruptGesture()
@@ -88,6 +92,7 @@ namespace BORis
         void Pick()
         {
             hover = Part.None;
+            overTeeth = false;
             fixture = Fixture.None;
             wheel = GearKind.Empty;
             contextHint = null;
@@ -132,7 +137,14 @@ namespace BORis
                     || !Hit(ray,rig.Wheel(kind))) continue;
                 wheel = kind;
                 hover = Part.Gear;
-                if (seated) contextHint = "Потянуть за зубья или снять с оси";
+                if (seated)
+                {
+                    var hub = rig.Wheel(kind).position;
+                    var plane = new Plane(transform.up, hub);
+                    overTeeth = plane.Raycast(ray, out float distance) &&
+                        (ray.GetPoint(distance) - hub).sqrMagnitude > .029f * .029f;
+                    contextHint = overTeeth ? "Повернуть шестерню" : "Снять шестерню с оси";
+                }
                 return;
             }
             if (OnPad)
@@ -208,7 +220,7 @@ namespace BORis
             if (!loose && reason != null)
             { Say(reason); return; }
             if (hover is Part.Plug or Part.Tension) Run(Shift(hover));
-            else if (hover == Part.Gear && !State.Replacement && State.Installed == wheel)
+            else if (overTeeth)
             {
                 first = previous = pointer;
                 turningWheel = true;
@@ -222,8 +234,7 @@ namespace BORis
             if (!held)
             {
                 turningWheel = false;
-                if ((pointer-first).sqrMagnitude <= 36 && !rotated) TakePart(Part.Gear,State.Installed);
-                else Commit();
+                if (rotated) Commit();
                 rotated = false;
                 return;
             }
@@ -255,17 +266,17 @@ namespace BORis
             if (mouse == null || keys == null || Busy) return;
             bool pressed = mouse.leftButton.wasPressedThisFrame, held = mouse.leftButton.isPressed;
             pointer = mouse.position.ReadValue();
-            if (turningWheel) { TurnWheel(held); return; }
+            if (turningWheel && keys.escapeKey.wasPressedThisFrame) { InterruptGesture(); return; }
             if (TurningDriver && keys.escapeKey.wasPressedThisFrame) { DropDriver(); return; }
             if (TurningDriver) { HandleFasteners(hover,pressed,held,false); return; }
             if (keys.escapeKey.wasPressedThisFrame && carry.Active) { CancelCarry(); return; }
             journal = HandleJournal?.Invoke() == true;
             if (journal)
             {
-                if (carry.Active) CancelCarry();
-                DropDriver();
+                InterruptGesture();
                 return;
             }
+            if (turningWheel) { TurnWheel(SettingsMenu.ToggleHoldEnabled ? !pressed : held); return; }
             if (keys.f1Key.wasPressedThisFrame)
             {
                 guiding = !guiding;

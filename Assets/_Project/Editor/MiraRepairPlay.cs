@@ -13,6 +13,7 @@ public static class MiraRepairPlay
 {
     const string Command = "BORis/Мира/Ремонт в мастерской";
     const string Trial = "BORis/Мира/Первый заказ A-001";
+    const string BrushTrial = "BORis/Мира/Проба щётки";
     const string Workshop = "Assets/_Project/Scenes/CoastalWorkshop.unity";
     const string Pending = "BORis.MiraRepair.PreviousScene";
 
@@ -27,16 +28,20 @@ public static class MiraRepairPlay
     }
 
     [MenuItem(Trial, true)]
+    [MenuItem(BrushTrial, true)]
     [MenuItem(Command, true)]
     static bool CanPlay() => !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling;
 
     [MenuItem(Trial)]
     public static void PlayOrder() => Launch(true);
 
+    [MenuItem(BrushTrial)]
+    public static void PlayBrush() => Launch(true, atBench: true);
+
     [MenuItem(Command)]
     public static void Play() => Launch(false);
 
-    static void Launch(bool order)
+    static void Launch(bool order, bool atBench = false)
     {
         if (!CanPlay()) return;
         var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(Workshop);
@@ -51,7 +56,7 @@ public static class MiraRepairPlay
         }
         try
         {
-            if (order) PrepareTrial();
+            if (order) PrepareTrial(atBench);
             EditorSceneManager.playModeStartScene = scene;
             EditorApplication.EnterPlaymode();
             EditorApplication.delayCall += () =>
@@ -66,7 +71,7 @@ public static class MiraRepairPlay
         }
     }
 
-    static void PrepareTrial()
+    static void PrepareTrial(bool atBench)
     {
         string documents = System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments);
         if (string.IsNullOrEmpty(documents)) throw new IOException("Папка документов недоступна.");
@@ -78,7 +83,7 @@ public static class MiraRepairPlay
         if (WorkshopProgressStore.DefaultPath != path)
             throw new IOException("Не удалось открыть отдельную папку для пробы.");
         var store = new WorkshopProgressStore(WorkshopProfiles.PathFor(1), 2);
-        if (!store.TryReset(new WorkshopProgress
+        var progress = new WorkshopProgress
         {
             version = 2, day = 1, nextOrder = "A-001", hasSolderingStation = true,
             lastDeliveredInstance = System.Guid.NewGuid().ToString("N"),
@@ -88,7 +93,15 @@ public static class MiraRepairPlay
                 unlocked = true, casePlaced = true, caseOpen = true, tabletTaken = true, connected = true,
                 messageRead = true, messageSeen = true
             }
-        }, out string reason)) throw new IOException(reason);
+        };
+        if (atBench)
+        {
+            progress.activeOrder = progress.nextOrder;
+            progress.activeInstance = System.Guid.NewGuid().ToString("N");
+            progress.activeReward = 100;
+            progress.customer = new CustomerRepair { location = CustomerLocation.Workbench, warehouseDust = true };
+        }
+        if (!store.TryReset(progress, out string reason)) throw new IOException(reason);
     }
 
     static void Restore()

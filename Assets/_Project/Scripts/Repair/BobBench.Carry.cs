@@ -1,5 +1,6 @@
 using System.Collections;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using Part = BORis.BobBenchState.Part;
 using GearKind = BORis.BobBenchState.GearKind;
 using Cue = BORis.BobBenchAudio.Cue;
@@ -15,6 +16,7 @@ namespace BORis
         GearKind heldWheel;
         Pose mount, rest;
         bool canMount, canRest;
+        internal Vector3? CarryContact => carry?.Contact;
 
         static Pose Location(Transform node) => new(node.position,node.rotation);
 
@@ -73,7 +75,7 @@ namespace BORis
             heldDish = fixture;
             heldPart = part;
             heldWheel = kind;
-            carry.Begin(node,pointer,UnityEngine.InputSystem.Mouse.current.leftButton.isPressed);
+            carry.Begin(node, pointer, buttonHeld: Mouse.current.leftButton.isPressed);
         }
 
         void CancelCarry()
@@ -101,7 +103,12 @@ namespace BORis
             else if (where == Destination.Rest) target = rest;
             else if (heldPart is Part.Vest or Part.Skirt or Part.Low or Part.Belt or Part.Drive or Part.DriveLid or Part.Gear
                 && carry.TryTable(rest.rotation,out target,rig.Root)) where = Destination.Mat;
-            else { CancelCarry(); return; }
+            else
+            {
+                CancelCarry();
+                if (carry.Contact.HasValue) Say("Здесь не хватает места для детали", 1.5f);
+                return;
+            }
             carry.Finish();
             buyingGear = false;
             Run(Place(where,target));
@@ -111,13 +118,16 @@ namespace BORis
         {
             var start = Location(item);
             bool install = where == Destination.Mount;
+            bool steel = where == Destination.Rest && heldPart is Part.Vest or Part.Skirt;
             float length = Vector3.Distance(start.position,target.position);
             float duration = Mathf.Clamp(.13f+length*.12f,.14f,.42f);
             var other = rig.Node("Drive");
             for (float t=0;t<1;t+=Dt/duration)
             {
                 float u = Ease(t);
-                var arc = Vector3.up*(Mathf.Min(.14f,length*.22f)*Mathf.Sin(u*Mathf.PI));
+                // The steel seat arrests the drop sharply. On the mat the
+                // last millimetres ease out with the rest of the movement.
+                var arc = Vector3.up*(Mathf.Min(.14f,length*.22f)*Mathf.Sin((steel ? t : u)*Mathf.PI));
                 item.SetPositionAndRotation(Vector3.Lerp(start.position,target.position,u)+arc,
                     Quaternion.Slerp(start.rotation,target.rotation,u));
                 if (heldDish == Fixture.Spare)
@@ -163,8 +173,10 @@ namespace BORis
             else if (heldDish == Fixture.Meal) sound.Play(Cue.Meal);
             else if (heldPart == Part.Gear) sound.Play(Cue.Gear);
             else if (heldPart == Part.Belt) sound.Play(Cue.Belt);
-            else WorkshopAudio.Play(install ? WorkshopSound.PartInstall :
-                heldPart == Part.Drive ? WorkshopSound.ModuleOnMat : WorkshopSound.LidInTray,.23f,target.position);
+            else if (install) WorkshopAudio.Play(WorkshopSound.PartInstall,.23f,target.position);
+            else if (where == Destination.Mat || steel) WorkbenchCarry.Land(target.position,steel);
+            else WorkshopAudio.Play(heldPart == Part.Drive ? WorkshopSound.ModuleOnMat : WorkshopSound.LidInTray,
+                .23f,target.position);
             if (heldPart == Part.Drive && OnPad)
             {
                 WorkshopAudio.Play(WorkshopSound.LatchSnap,.16f,target.position);

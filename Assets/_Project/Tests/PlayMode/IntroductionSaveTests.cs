@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Linq;
+using System.Reflection;
 using BORis;
 using NUnit.Framework;
 using UnityEngine;
@@ -62,17 +63,103 @@ public sealed class IntroductionSaveTests
         }
     }
 
-    IEnumerator LoadOpenRobot(IntroductionRepair repair = default)
+    IEnumerator LoadOpenRobot(IntroductionRepair repair = default) => LoadAtBench(repair, coverParked: true);
+
+    static WorkshopProgress AtBench(IntroductionRepair repair, bool coverParked = false) => new()
     {
-        instance = Guid.NewGuid().ToString("N");
+        version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
+        activeInstance = Guid.NewGuid().ToString("N"), hasSolderingStation = true, introductionAtWorkbench = true,
+        introductionCoverParked = coverParked, introductionCleanZones = 7, introductionRepair = repair
+    };
+
+    IEnumerator LoadAtBench(IntroductionRepair repair, bool coverParked)
+    {
+        var snapshot = AtBench(repair, coverParked);
+        instance = snapshot.activeInstance;
         var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
-        Assert.That(store.TryReset(new WorkshopProgress
-        {
-            version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
-            activeInstance = instance, hasSolderingStation = true, introductionAtWorkbench = true,
-            introductionCoverParked = true, introductionCleanZones = 7, introductionRepair = repair
-        }, out string reason), Is.True, reason);
+        Assert.That(store.TryReset(snapshot, out string reason), Is.True, reason);
         yield return Continue();
+    }
+
+    [Test]
+    public void GuideRequiresFourRemovedScrewsAndOnlyAcceptsStableBorisPositions()
+    {
+        var legacy = JsonUtility.FromJson<IntroductionRepair>("{\"removed\":15}");
+        var seated = legacy;
+        seated.coverGuideVersion = 1;
+        var released = seated;
+        released.coverReleased = true;
+        var sliding = released;
+        sliding.coverGuideDepth = .42f;
+        var compare = typeof(IntroductionRepair).GetMethod("Matches", BindingFlags.Instance | BindingFlags.NonPublic);
+        bool Matches(IntroductionRepair a, IntroductionRepair b) => (bool)compare.Invoke(a, new object[] { b });
+        Assert.That(Matches(legacy, seated), Is.False);
+        Assert.That(Matches(seated, released), Is.False);
+        Assert.That(Matches(released, sliding), Is.False);
+        Assert.That(Matches(sliding, JsonUtility.FromJson<IntroductionRepair>(JsonUtility.ToJson(sliding))), Is.True);
+        Assert.That(AtBench(sliding).IsValid, Is.True);
+        Assert.That(AtBench(sliding, coverParked: true).IsValid, Is.False);
+        var mira = AtBench(default);
+        mira.introductionAtWorkbench = false;
+        mira.introductionCleanZones = 0;
+        mira.activeOrder = mira.nextOrder = "A-001";
+        mira.customer.location = CustomerLocation.Workbench;
+        mira.customer.assembly = legacy;
+        Assert.That(mira.IsValid, Is.True);
+        mira.customer.assembly = sliding;
+        Assert.That(mira.IsValid, Is.False);
+        foreach (float invalid in new[] { -.01f, 1f, float.NaN, float.PositiveInfinity })
+        {
+            released.coverGuideDepth = invalid;
+            Assert.That(AtBench(released).IsValid, Is.False);
+        }
+        seated.coverGuideDepth = .1f;
+        Assert.That(AtBench(seated).IsValid, Is.False);
+        legacy.coverReleased = true;
+        Assert.That(AtBench(legacy).IsValid, Is.False);
+        sliding.coverGuideVersion = 2;
+        Assert.That(AtBench(sliding).IsValid, Is.False);
+        sliding.coverGuideVersion = 1;
+        sliding.removed = 7;
+        Assert.That(AtBench(sliding).IsValid, Is.False);
+        sliding.inserted = 8;
+        Assert.That(AtBench(sliding).IsValid, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator ContinueRestoresLegacyReleasePartialTravelAndSeatingBeforeTheFirstScrew()
+    {
+        yield return LoadAtBench(new IntroductionRepair { removed = 15 }, coverParked: false);
+        Assert.That(robot.Cover.IsReleased, Is.True);
+        var restore = typeof(RepairPart).GetMethod("RestoreGuide", BindingFlags.Instance | BindingFlags.NonPublic);
+        restore.Invoke(robot.Cover, new object[] { .42f, true });
+        yield return null;
+        var anchor = robot.Cover.InstallationAnchor;
+        var position = anchor.InverseTransformPoint(robot.Cover.transform.position);
+        Assert.That(session.TrySaveNow(out string reason), Is.True, reason);
+        var store = new WorkshopProgressStore(WorkshopProgressStore.CoastalPath, 2);
+        Assert.That(store.TryLoad(out var saved, out reason), Is.True, reason);
+        Assert.That(saved.introductionRepair.coverGuideDepth, Is.EqualTo(.42f).Within(.0001f));
+        yield return Continue();
+        var cover = robot.Cover;
+        Assert.That(cover.IsInstalled && cover.IsReleased, Is.True);
+        Assert.That(Vector3.Distance(cover.InstallationAnchor.InverseTransformPoint(cover.transform.position), position),
+            Is.LessThan(.001f));
+        Assert.That(robot.ScrewTray.Count, Is.EqualTo(4));
+        Assert.That(robot.CanInsertScrew(cover.Screws[0], out _), Is.False);
+        Assert.That(robot.CanToggleConnection(robot.Connector, out _), Is.False);
+        Assert.That(robot.CanRunTest(out _), Is.False);
+
+        restore.Invoke(cover, new object[] { 0f, false });
+        yield return null;
+        yield return Continue();
+        cover = robot.Cover;
+        Assert.That(cover.IsInstalled && !cover.IsReleased, Is.True);
+        Assert.That(Vector3.Distance(cover.transform.position, cover.InstallationAnchor.position), Is.LessThan(.001f));
+        Assert.That(robot.ScrewTray.Count, Is.EqualTo(4));
+        Assert.That(robot.TryInsertScrew(cover.Screws[0], out reason), Is.True, reason);
+        Assert.That(robot.ScrewTray.Count, Is.EqualTo(3));
+        Assert.That(robot.CanRunTest(out _), Is.False);
     }
 
     [UnityTest]

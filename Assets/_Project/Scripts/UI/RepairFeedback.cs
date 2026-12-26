@@ -51,7 +51,9 @@ namespace BORis
         {
             if (Time.timeScale == 0) return;
             var bob = interaction.BobStation;
-            if (!interaction.IsAtWorkbench || interaction.AtSpecialBench && !bob || interaction.ReadingJournal || interaction.IsViewMoving
+            var cleaner = interaction.ZhuzhaStation;
+            var obstruction = bob ? bob.CarryContact : cleaner ? cleaner.CarryContact : interaction.PlacementContact;
+            if (!interaction.IsAtWorkbench || interaction.AtSpecialBench && !bob && !obstruction.HasValue || interaction.ReadingJournal || interaction.IsViewMoving
                 || interaction.Robot != null && interaction.Robot.IsProbing)
             { group.alpha = 0f; Highlight(null); previousScrew = null; previousHeld = null; previousConnector = null; return; }
             var driver = bob ? bob.ActiveDriver : interaction.Screwdriver;
@@ -60,9 +62,23 @@ namespace BORis
             previousScrew = screw;
             if (interaction.Brush != null && interaction.Brush.Target != null && interaction.Brush.Target.IsClean
                 && completedPatches.Add(interaction.Brush.Target)) Pulse(interaction.Brush.Target.transform, true);
-            if (previousHeld == null && interaction.HeldPart != null)
+            if (previousHeld == null && interaction.HeldPart != null && !interaction.HeldPart.IsInstalled)
             { WorkshopAudio.Play(WorkshopSound.PartPickUp, .16f); }
             previousHeld = interaction.HeldPart;
+            if (obstruction is Vector3 contact)
+            {
+                // Mark the obstruction itself, even when it is behind the carried part.
+                Vector3 screenContact = interaction.View.WorldToScreenPoint(contact);
+                group.alpha = screenContact.z > 0f ? 1f : 0f;
+                ring.enabled = true;
+                ring.color = Blocked;
+                ring.Progress = 1f;
+                icon.gameObject.SetActive(false);
+                result.gameObject.SetActive(false);
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(canvas, screenContact, null, out var point);
+                ring.rectTransform.anchoredPosition = point;
+                return;
+            }
             var connector = interaction.PointedConnector;
             if (connector != null && previousConnector == connector && connectorConnected != connector.IsConnected) Pulse(connector.transform, true);
             previousConnector = connector;
@@ -117,6 +133,9 @@ namespace BORis
 
         void Highlight(Transform target)
         {
+            // Keep the original enamel and the contrast between brass shoes and dark steel.
+            if (target && interaction.Robot is { IsIntroduction: true } boris && target == boris.Cover.transform)
+                target = null;
             if (highlighted == target) return;
             for (int i = 0; i < renderers.Count; i++) if (renderers[i] != null) renderers[i].SetPropertyBlock(originals[i]);
             renderers.Clear(); originals.Clear(); highlighted = target;

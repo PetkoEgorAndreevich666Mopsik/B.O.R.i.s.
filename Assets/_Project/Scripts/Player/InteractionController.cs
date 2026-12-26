@@ -7,7 +7,7 @@ using UnityEngine.UI;
 namespace BORis
 {
     [RequireComponent(typeof(PlayerController))]
-    public sealed class InteractionController : MonoBehaviour
+    public sealed partial class InteractionController : MonoBehaviour
     {
         [SerializeField] InputActionAsset input;
         [SerializeField] float reach = 3f;
@@ -62,7 +62,8 @@ namespace BORis
         Vector2 placementPointer;
         Pose placementRestPose;
         Plane placementPlane;
-        Vector3 placementOffset;
+        Vector3 localGrip, gripOffset;
+        Vector3 guideDirection;
         Quaternion placementRotation;
         PartPlacement placement;
         bool placementConfirmed;
@@ -111,6 +112,7 @@ namespace BORis
             || brush != null && brush.IsActive || soldering != null && soldering.IsActive;
         public RepairPart HeldPart { get; private set; }
         public bool IsPlacingPart => placementDragging;
+        internal Vector3? PlacementContact { get; private set; }
         internal bool SeatingPart => placementConfirmed;
         public float StowProgress => 0f;
         public RepairPart PointedPart { get; private set; }
@@ -262,6 +264,10 @@ namespace BORis
                         else ExitWorkbench();
                     }
                 }
+                else if (HeldPart != null && !placementConfirmed && selectedTool == null
+                    && Keyboard.current?.tabKey.wasPressedThisFrame == true && repairHUD != null
+                    && (session == null || session.TabletConnected))
+                    CancelPart();
                 else if (activeWorkbench.LeavingBench)
                 {
                     if (move.ReadValue<Vector2>().sqrMagnitude > .01f || Keyboard.current?.wKey.wasPressedThisFrame == true
@@ -937,6 +943,12 @@ namespace BORis
                 }
                 else if (PointedPart != null)
                 {
+                    if (robot.IsIntroduction && PointedPart == robot.Cover && PointedPart.IsInstalled
+                        && (robot.LastCoverScrew() != null || robot.CanMove(PointedPart, out _)))
+                    {
+                        BeginCoverPull(pointer, hit.point, robot.LastCoverScrew());
+                        return;
+                    }
                     if (!robot.CanMove(PointedPart, out string reason)) { Say(reason); return; }
                     if (PointedPart.IsInstalled)
                     {
@@ -947,7 +959,7 @@ namespace BORis
                     {
                         HeldPart = PointedPart;
                         activeWorkbench.Focus(HeldPart);
-                        ArmPlacement(pointer, false);
+                        ArmPlacement(pointer, hit.point, false);
                     }
                     Say("");
                 }
@@ -1039,6 +1051,7 @@ namespace BORis
             if (PointedScrew != null) PointedScrew.SetHovered(false);
             if (selectedTool != null) selectedTool.Select(null);
             selectedTool = tool;
+            if (HeldPart != null && tool == null) placementPointer = point.ReadValue<Vector2>();
             if (selectedTool != null)
             {
                 selectedTool.Select(player.View);
@@ -1140,6 +1153,7 @@ namespace BORis
 
         void ShowPlacementTargets()
         {
+            if (IsBorisLid) return;
             if (placementZones.Count > 0) return;
             ShowPlacementTarget(HeldPart.InstallationAnchor);
             if (HeldPart.Kind == RepairPartKind.Drive && DriveStand != null) ShowPlacementTarget(DriveStand.Socket);
@@ -1149,35 +1163,43 @@ namespace BORis
         {
             SetDropAnchor(null);
             placement = null;
+            PlacementContact = null;
             placementConfirmed = false;
             foreach (var zone in placementZones)
                 if (zone != null) { zone.Hide(); Destroy(zone.gameObject); }
             placementZones.Clear();
         }
 
-        void ArmPlacement(Vector2 pointer, bool returnOnClick)
+        void ArmPlacement(Vector2 pointer, Vector3 contact, bool returnOnClick)
         {
             placementArmed = true;
             placementReturnOnClick = returnOnClick;
             placementPointer = pointer;
+            localGrip = HeldPart.transform.InverseTransformPoint(contact);
         }
 
         void BeginPartMotion()
         {
+            clearOfRail = true;
+            coverEngaged = false;
             placementRestPose = activeWorkbench.BeginPlacement(HeldPart);
             placementDragging = true;
             placementArmed = false;
             placementRotation = HeldPart.transform.rotation;
-            placementPlane = new Plane(player.View.transform.forward, HeldPart.transform.position);
-            Ray start = player.View.ScreenPointToRay(placementPointer);
-            placementOffset = placementPlane.Raycast(start, out float distance)
-                ? HeldPart.transform.position - start.GetPoint(distance) : Vector3.zero;
+            gripOffset = HeldPart.transform.TransformVector(localGrip);
+            placementPlane = new Plane(player.View.transform.forward, HeldPart.transform.position + gripOffset);
+            guideDirection = Vector3.zero;
             ShowPlacementTargets();
             placement ??= new PartPlacement(HeldPart);
         }
 
         void MoveSelectedPart(Ray ray, bool confirm)
         {
+            if (IsBorisLid)
+            {
+                MoveLooseCover(ray, confirm);
+                return;
+            }
             Transform target = placementConfirmed ? DropAnchor : FindDropAnchor(ray);
             bool blocked = target != null && (!CanPlaceHeld(target) || !placement.Fits(target));
             SetDropAnchor(blocked ? null : target);
@@ -1187,18 +1209,26 @@ namespace BORis
                     : zone.SnapReady ? new Color(.36f, 1f, .65f) : new Color(1f, .76f, .3f);
                 placement.DrawTarget(zone.Target, zone.Target == target && blocked);
             }
+            PlacementContact = null;
             if (blocked)
             {
-                if (confirm || placementConfirmed) RejectPlacement();
-                return;
+                if (confirm || placementConfirmed) { RejectPlacement(); return; }
+                if (placement.Obstacle) PlacementContact = placement.Contact;
+                // A newly obstructed seat must not kick a stationary hand out of hover.
+                if (ray.direction == guideDirection) return;
             }
-            if (target == null)
+            if (target == null || blocked)
             {
+                guideDirection = Vector3.zero;
                 if (confirm) PutPartDown(ray);
                 else if (placementPlane.Raycast(ray, out float distance))
-                    placement.Follow(ray.GetPoint(distance) + placementOffset, placementRotation);
+                {
+                    placement.Follow(ray.GetPoint(distance), placementRotation, gripOffset);
+                    if (placement.Obstacle) PlacementContact = placement.Contact;
+                }
                 return;
             }
+            guideDirection = ray.direction;
             if (confirm && !placementConfirmed)
             {
                 placementConfirmed = true;
@@ -1206,6 +1236,7 @@ namespace BORis
             }
             if (placement.Guide(target, placementConfirmed) && placementConfirmed) FinishPlacement(ray);
             else if (placementConfirmed && (seatingTime += Time.deltaTime) > 1.2f) RejectPlacement();
+            else if (placement.Obstacle) PlacementContact = placement.Contact;
         }
 
         void RejectPlacement()
@@ -1216,25 +1247,53 @@ namespace BORis
             Say("Освободите место у гнезда");
         }
 
+        bool PointsAtBrush(Ray ray) => brush != null && RaycastWithoutHeld(ray, out var hit)
+            && hit.collider.GetComponentInParent<BrushTool>() == brush;
+
         void TickSelectedPart(Vector2 pointer, bool overUI)
         {
             ClearObservation();
             Ray ray = player.View.ScreenPointToRay(pointer);
             bool twoClicks = SettingsMenu.ToggleHoldEnabled;
+            // Crossing a tool slot is still part of the drag. Only an actual
+            // press on the brush hands the part back to inspection.
+            bool pressed = primary.WasPressedThisFrame();
+            bool confirm = twoClicks ? pressed : !primary.IsPressed();
+            if (twoClicks && pressed && !placementConfirmed && !placementArmed &&
+                (overUI ? repairHUD && repairHUD.OverBrush(pointer)
+                        : PointsAtBrush(ray)))
+            {
+                if (placementDragging)
+                {
+                    var part = HeldPart;
+                    CancelPart();
+                    if (!part.IsInstalled)
+                    {
+                        HeldPart = part;
+                        activeWorkbench.Focus(part);
+                    }
+                }
+                placementPointer = pointer;
+                if (!overUI) ToggleBrush();
+                return;
+            }
             if (placementDragging)
             {
-                if (overUI && !placementConfirmed) { CancelPart(); return; }
+                if (overUI && confirm && !placementConfirmed) { CancelPart(); return; }
+                if (HeldPart.IsInstalled) { TickCoverPull(ray, confirm); return; }
                 IsViewMoving = activeWorkbench.UpdateView(Vector2.zero, 0f);
-                MoveSelectedPart(ray, twoClicks ? primary.WasPressedThisFrame() : !primary.IsPressed());
+                MoveSelectedPart(ray, confirm);
                 return;
             }
             if (placementArmed)
             {
-                if (overUI) { CancelPart(); return; }
-                if (!twoClicks && primary.IsPressed() && Vector2.Distance(pointer, placementPointer) > 12f)
+                if (overUI && confirm) { CancelPart(); return; }
+                // The last movement and button-up can arrive together.
+                if (!twoClicks && (primary.IsPressed() || primary.WasReleasedThisFrame())
+                    && Vector2.Distance(pointer, placementPointer) > 12f)
                 {
                     BeginPartMotion();
-                    MoveSelectedPart(ray, false);
+                    MoveSelectedPart(ray, confirm);
                     return;
                 }
                 if (primary.IsPressed())
@@ -1252,18 +1311,22 @@ namespace BORis
                 return;
             }
             bool rotating = !overUI && orbit.IsPressed();
+            if (twoClicks && !overUI && !rotating && Vector2.Distance(pointer, placementPointer) > 12f)
+            {
+                BeginPartMotion();
+                MoveSelectedPart(ray, primary.WasPressedThisFrame());
+                return;
+            }
             IsViewMoving = activeWorkbench.UpdateView(rotating ? orbitDelta.ReadValue<Vector2>() : Vector2.zero,
                 !overUI ? scroll.ReadValue<Vector2>().y : 0f) || rotating;
             if (twoClicks)
             {
-                // Keep inspection and brushing available until the player aims at a socket.
+                if (rotating) placementPointer = pointer;
                 ShowPlacementTargets();
                 placement ??= new PartPlacement(HeldPart);
-                if (!overUI && !rotating && FindDropAnchor(ray) != null)
+                if (!overUI && !rotating && pointer != placementPointer && FindDropAnchor(ray) != null)
                 {
-                    placementPointer = pointer;
                     BeginPartMotion();
-                    placementOffset = Vector3.zero;
                     MoveSelectedPart(ray, primary.WasPressedThisFrame());
                     return;
                 }
@@ -1273,11 +1336,10 @@ namespace BORis
             if (!twoClicks && Physics.Raycast(ray, out RaycastHit front, RepairReach, ~(1 << gameObject.layer), QueryTriggerInteraction.Ignore)
                 && front.collider.GetComponentInParent<RepairPart>() == HeldPart)
             {
-                ArmPlacement(pointer, true);
+                ArmPlacement(pointer, front.point, true);
                 return;
             }
-            if (RaycastWithoutHeld(ray, out RaycastHit toolHit)
-                && brush != null && toolHit.collider.GetComponentInParent<BrushTool>() == brush)
+            if (!twoClicks && PointsAtBrush(ray))
             {
                 ToggleBrush();
                 return;
@@ -1335,6 +1397,14 @@ namespace BORis
 
         void CancelPart()
         {
+            if (HeldPart != null && HeldPart.IsInstalled) { EndCoverPull(); return; }
+            if (IsBorisLid && placementDragging)
+            {
+                HeldPart.RailMotion(0);
+                HeldPart.ParkOnTray();
+                coverEngaged = false;
+                placementDragging = false;
+            }
             if (HeldPart != null)
             {
                 if (placementDragging)
