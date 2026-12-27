@@ -1,0 +1,18 @@
+BORis / CoastPBR
+
+These texture maps are dedicated to the public domain under CC0 1.0.
+Commercial use and modification are allowed. Attribution is optional.
+https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Concrete — Concrete Wall 008 by Charlotte Baglioni and Dario Barresi
+https://polyhaven.com/a/concrete_wall_008
+
+Rock — Seaside Rock by Dimitrios Savva
+https://polyhaven.com/a/seaside_rock
+
+Metal — Metal Plate 02 by Rob Tuytel
+https://polyhaven.com/a/metal_plate_02
+
+Each set uses Poly Haven's original 1K diffuse (Color), OpenGL tangent
+space normal (Normal) and linear roughness (Roughness) maps.

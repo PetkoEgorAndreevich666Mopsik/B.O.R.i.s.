@@ -128,9 +128,15 @@ public sealed class SolderingFlowTests
         yield return new WaitForSeconds(.2f);
         Assert.That(label.text, Does.Contain("разъём"));
         Assert.That(robot.ToggleConnection(robot.Connector, out _), Is.True);
-        yield return Pointer(ScreenPosition(.02f));
-        yield return new WaitForSeconds(.2f);
-        Assert.That(label.text, Does.Contain("Зажмите ЛКМ"));
+        bool hints = RepairHUD.ShowControlHints;
+        try
+        {
+            if (!hints) RepairHUD.ShowControlHints = true;
+            yield return Pointer(ScreenPosition(.02f));
+            yield return new WaitForSeconds(.2f);
+            Assert.That(label.text, Does.Contain("Зажмите ЛКМ"));
+        }
+        finally { if (!hints) RepairHUD.ShowControlHints = false; }
         yield return Pointer(ScreenPosition(.02f), true);
         yield return Pointer(ScreenPosition(.25f), true);
         Assert.That(joint.Progress, Is.GreaterThan(0f).And.LessThan(1f));
@@ -141,6 +147,7 @@ public sealed class SolderingFlowTests
         var smoke = tool.GetComponentInChildren<ParticleSystem>(true);
         Assert.That(smoke, Is.Not.Null);
         Assert.That(smoke.isPlaying, Is.True);
+        MainMenuFlowTests.SaveFrame(interaction.View, label, "master-soldering", true);
         yield return Pointer(ScreenPosition(.25f));
         Assert.That(audio.isPlaying, Is.False);
         Assert.That(tool.IsActive, Is.False);

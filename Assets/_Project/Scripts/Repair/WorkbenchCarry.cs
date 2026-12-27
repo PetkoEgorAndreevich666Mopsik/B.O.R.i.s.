@@ -26,6 +26,7 @@ namespace BORis
         int shown, selectedZone;
 
         public bool Active => held;
+        internal Vector3? GripPosition => held ? held.position + held.rotation * grip : null;
         Vector3? blockedDrop;
         float blockedUntil;
         internal Vector3? Contact => Active ? (dragging ? volume.Contact : null)

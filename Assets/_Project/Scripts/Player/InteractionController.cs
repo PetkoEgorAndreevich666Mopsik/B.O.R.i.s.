@@ -111,6 +111,23 @@ namespace BORis
             || Welder != null && Welder.IsActive || screwdriver != null && screwdriver.IsTurning
             || brush != null && brush.IsActive || soldering != null && soldering.IsActive;
         public RepairPart HeldPart { get; private set; }
+        internal Vector3? GripPosition => bobBench ? bobBench.GripPosition : zhuzhaBench ? zhuzhaBench.GripPosition
+            : HeldLimb ? HeldLimb.Handle
+            : HeldPart && (placementArmed || placementDragging || placementConfirmed)
+                ? HeldPart.transform.TransformPoint(localGrip) : null;
+
+        internal RepairTool HeldTool
+        {
+            get
+            {
+                if (Welder && Welder.IsActive) return Welder;
+                if (soldering && soldering.IsActive) return soldering;
+                var driver = bobBench ? bobBench.ActiveDriver : zhuzhaBench ? zhuzhaBench.ActiveDriver : screwdriver;
+                if (driver && (driver.IsTurning || driver.IsSelected)) return driver;
+                if (zhuzhaBench) return zhuzhaBench.HeldTool;
+                return selectedTool && selectedTool.IsSelected ? selectedTool : null;
+            }
+        }
         public bool IsPlacingPart => placementDragging;
         internal Vector3? PlacementContact { get; private set; }
         internal bool SeatingPart => placementConfirmed;
@@ -401,6 +418,14 @@ namespace BORis
                         CanInteract = true;
                         if (interact.WasPressedThisFrame()) hatch.Interact();
                         if (repairHUD) repairHUD.ShowRoom(this,hatch.Prompt);
+                        return;
+                    }
+                    var fittings = hit.collider.GetComponentInParent<CoastFittings>();
+                    if (fittings && carryCandidate == null && fittings.TryUse(hit.collider, session, player.View,
+                        interact.WasPressedThisFrame(), out bool available, out string fittingsText))
+                    {
+                        CanInteract = available;
+                        if (repairHUD) repairHUD.ShowRoom(this, fittingsText);
                         return;
                     }
                     var reception = hit.collider.GetComponentInParent<C07Workshop>();

@@ -19,6 +19,8 @@ namespace BORis
         private float entranceGain = 1f;
         internal void FadeInFromMenu() => entranceGain = 0;
         internal bool BorisSpeaking { get; set; }
+        internal float CoastalGain { get; private set; }
+        internal float Clarity { get; private set; }
         internal float InteriorGain => (1f - outdoorMix) * speechGain * pauseGain * entranceGain;
 
         private void OnEnable()
@@ -61,6 +63,17 @@ namespace BORis
             float mix = Mathf.Lerp(outside ? 1f : 0f, outdoorMix, aperture);
             float streetGain = outside ? 1f : aperture;
             float gain = speechGain * pauseGain * entranceGain;
+            // Ref. 10.10: -19/-15/-6/0 dB. A physical aperture and the last
+            // metre across the sill are independent parts of the transition.
+            float window = Mathf.SmoothStep(0,1,Mathf.InverseLerp(-7,-.4f,distance));
+            float through = Mathf.Lerp(.112f,.178f,window);
+            float doorway = Mathf.Lerp(.19f,.5f,window);
+            float exposure = Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.02f,1.18f,distance));
+            float outsideDoor = Mathf.Lerp(.5f,1f,exposure);
+            float approach = Mathf.Lerp(through,doorway,aperture);
+            CoastalGain = gain * (outside ? Mathf.Lerp(1f,outsideDoor,aperture) : approach);
+            Clarity = outside ? Mathf.Lerp(1f,.68f+.32f*exposure,aperture)
+                              : Mathf.Lerp(.04f+.12f*window,.38f+.3f*window,aperture);
             WorkshopMix.Set(ventilation, Mathf.Lerp(.025f, .004f, mix) * gain, WorkshopMix.Channel.Ambience);
             WorkshopMix.Set(wind, Mathf.Lerp(.012f, .22f, mix) * streetGain * gain, WorkshopMix.Channel.Ambience);
             WorkshopMix.Set(traffic, Mathf.Lerp(.025f, .14f, mix) * streetGain * gain, WorkshopMix.Channel.Ambience);

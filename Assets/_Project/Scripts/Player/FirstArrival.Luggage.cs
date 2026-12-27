@@ -31,6 +31,38 @@ namespace BORis
             : !state.unlocked ? session.Opening.EntryDoor.transform : !session.Opening.HasStartedShift ? session.Opening.MainSwitch.transform
             : state.caseCarried ? placement.transform : !state.tabletTaken ? Suitcase : null;
         Transform Suitcase => caseHandle.transform;
+        Transform inFingers;
+        static readonly Vector3 Handle = new(0, .082f, -.254f);
+
+        Pose CarriedCase()
+        {
+            var camera = player.View;
+            // Anchor the actual handle. Leave the centre free for the lock and the door.
+            var grip = camera.ViewportToWorldPoint(new(.81f, .14f, .5f));
+            var rotation = camera.transform.rotation * Quaternion.Euler(81, -37, -4);
+            return new Pose(grip - rotation * Handle, rotation);
+        }
+
+        // The left hand stays available for the key while the right carries the case.
+        internal bool TryHandContact(bool right, out Pose contact, out bool pinch)
+        {
+            contact = default;
+            pinch = false;
+            if (right && state.caseCarried && caseHandle && caseHandle.gameObject.activeInHierarchy)
+            {
+                contact = new Pose(Suitcase.TransformPoint(Handle), Suitcase.rotation *
+                    Quaternion.LookRotation(Vector3.up, Vector3.back));
+                return true;
+            }
+            var prop = CarryingPhoto ? photoHit.transform : inFingers;
+            if (!prop || !prop.gameObject.activeInHierarchy || right == (prop == keyHit.transform)) return false;
+            var edge = right ? new Vector3(.095f, 0, prop == leaseHit.transform ? -.104f : -.056f)
+                : new Vector3(-.053f, 0, -.006f);
+            var fingers = new Vector3(right ? -1 : 1, 0, .32f);
+            contact = new Pose(prop.TransformPoint(edge), prop.rotation * Quaternion.LookRotation(fingers, Vector3.down));
+            pinch = true;
+            return true;
+        }
 
         static BoxCollider Pickup(Transform item, float width, float depth)
         {
@@ -89,10 +121,8 @@ namespace BORis
             UpdateInterior();
             if (CarryingPhoto && !handling) FollowPhoto();
             if (!state.caseCarried || handling) return;
-            var camera = player.View;
-            // Keep a little leather and the handle in the lower right, clear of the reticle.
-            Suitcase.position = camera.ViewportToWorldPoint(new(1.02f, -.21f, .49f));
-            Suitcase.rotation = camera.transform.rotation * Quaternion.Euler(-74, -19, -8);
+            var pose = CarriedCase();
+            Suitcase.SetPositionAndRotation(pose.position, pose.rotation);
         }
 
         void TickLuggage()
@@ -182,10 +212,9 @@ namespace BORis
             HoldByHandle();
             WorkshopAudio.Play(WorkshopSound.ToolPickUp, .21f, Suitcase.position);
             Save();
-            var camera = player.View;
+            var pose = CarriedCase();
             WorkshopAudio.Play(WorkshopSound.LiftBrake, .24f, session.Opening.CorridorStart.position);
-            yield return MoveProp(Suitcase, camera.ViewportToWorldPoint(new(1.02f, -.21f, .49f)),
-                camera.transform.rotation * Quaternion.Euler(-74, -19, -8), .56f, .17f);
+            yield return MoveProp(Suitcase, pose.position, pose.rotation, .56f, .17f);
             handling = false;
         }
 
@@ -206,6 +235,7 @@ namespace BORis
             bool key = item == keyHit, photo = item == photoHit;
             var camera = player.View;
             var prop = item.transform;
+            inFingers = prop;
             var spin = camera.transform.rotation * Quaternion.Euler(-90, photo ? 4 : key ? -9 : -2, 0);
             float depth = Mathf.Max(camera.nearClipPlane + .052f,
                 (key ? .13f : photo ? .17f : .222f) / Mathf.Tan(camera.fieldOfView * Mathf.Deg2Rad / 2));
@@ -233,6 +263,7 @@ namespace BORis
             if (key) state.keyTaken = true;
             else if (photo) state.photoTaken = true;
             else state.leaseTaken = true;
+            inFingers = null;
             ApplyPockets();
             Save();
             changedFrame = Time.frameCount;
@@ -245,6 +276,7 @@ namespace BORis
             handling = true;
             var door = session.Opening.EntryDoor;
             var key = keyHit.transform;
+            inFingers = key;
             keyHit.enabled = false;
             key.gameObject.SetActive(true);
             var axis = door.transform.right;
@@ -261,6 +293,7 @@ namespace BORis
             yield return MoveProp(key, insert, up, .16f, 0);
             yield return MoveProp(key, insert - axis * .2f - Vector3.up * .34f, up, .25f, 0);
             key.gameObject.SetActive(false);
+            inFingers = null;
             state.unlocked = true;
             door.TryToggle(player.GetComponent<CharacterController>());
             Save();

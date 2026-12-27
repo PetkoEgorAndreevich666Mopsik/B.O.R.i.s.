@@ -104,6 +104,9 @@ public sealed class FirstArrivalTests
         yield return Press(Mouse.current.leftButton);
         yield return new WaitForSeconds(.72f);
         Assert.That(Arrival.Progress.caseCarried, Is.True);
+        var palm = player.transform.Find("Master · walking/Glove.R").TransformPoint(0, -.034f, .08617f);
+        var handle = Case.transform.TransformPoint(0, .082f, -.254f);
+        Assert.That(Vector3.Distance(palm, handle), Is.LessThan(.003f));
         var gates = session.Opening.CorridorStart.Find("Lift gate");
         Assert.That(gates.gameObject.activeSelf, Is.True);
         var pocket = GameObject.Find("Lift jamb").GetComponent<BoxCollider>().bounds;
@@ -146,6 +149,35 @@ public sealed class FirstArrivalTests
             .SetValue(player, 0f);
         yield return null;
         yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator MasterReturnsAfterLiftDial() => CheckMasterAtArrival(false);
+
+    [UnityTest]
+    public IEnumerator MasterReturnsAfterLiftSkip() => CheckMasterAtArrival(true);
+
+    IEnumerator CheckMasterAtArrival(bool skip)
+    {
+        var body = player.transform.Find("Master · walking").gameObject;
+        var hands = player.transform.Find("Master · workbench").gameObject;
+        yield return new WaitForSeconds(skip ? .3f : 2.8f);
+        Assert.That(Arrival.InPrelude, Is.True);
+        Assert.That(body.activeInHierarchy || hands.activeInHierarchy, Is.False);
+        if (skip) yield return Press(Keyboard.current.spaceKey);
+        else
+        {
+            Capture("master-dial");
+            yield return new WaitUntil(() => !Arrival.InPrelude, System.TimeSpan.FromSeconds(6),
+                () => Assert.Fail("The lift camera did not return to the player."));
+        }
+        Assert.That(Arrival.InPrelude, Is.False);
+        MainMenuFlowTests.LookAt(player, player.View.transform.position + player.transform.forward * .18f - Vector3.up);
+        yield return null;
+        yield return null;
+        Assert.That(body.activeInHierarchy, Is.True);
+        Assert.That(hands.activeInHierarchy, Is.False);
+        Capture(skip ? "master-skip" : "master-arrival");
     }
 
     [UnityTest]
@@ -454,6 +486,7 @@ public sealed class FirstArrivalTests
         yield return new WaitForSeconds(.4f);
         Assert.That(print.transform.parent, Is.EqualTo(Arrival.transform));
         Assert.That(Arrival.Progress.photoHanging, Is.False);
+        Capture("master-print");
         MoveNear(-3.48f, 1.22f);
         var mount = GameObject.Find("Faded photograph mark");
         yield return AimAt(mount.GetComponent<Collider>());

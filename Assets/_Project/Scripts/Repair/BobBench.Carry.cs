@@ -17,6 +17,7 @@ namespace BORis
         Pose mount, rest;
         bool canMount, canRest;
         internal Vector3? CarryContact => carry?.Contact;
+        internal Vector3? GripPosition => carry?.GripPosition;
 
         static Pose Location(Transform node) => new(node.position,node.rotation);
 

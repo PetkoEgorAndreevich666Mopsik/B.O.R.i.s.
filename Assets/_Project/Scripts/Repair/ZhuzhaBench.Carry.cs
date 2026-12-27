@@ -95,6 +95,7 @@ namespace BORis
 
         internal bool CarryingPart => partHand != null && partHand.Active;
         internal Vector3? CarryContact => partHand?.Contact;
+        internal Vector3? GripPosition => partHand?.GripPosition;
         internal string HeldPartName => CarryingPart ? inHand.name : null;
         internal bool HoldingDisc => HeldPartName is "BrushL" or "BrushR";
 

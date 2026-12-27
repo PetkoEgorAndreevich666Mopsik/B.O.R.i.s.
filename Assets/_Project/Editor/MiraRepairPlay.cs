@@ -14,6 +14,8 @@ public static class MiraRepairPlay
     const string Command = "BORis/Мира/Ремонт в мастерской";
     const string Trial = "BORis/Мира/Первый заказ A-001";
     const string BrushTrial = "BORis/Мира/Проба щётки";
+    const string MasterTrial = "BORis/Мастер/Прогулка и работа руками";
+    const string StartByBench = "BORis.MasterPreview.Spawn";
     const string Workshop = "Assets/_Project/Scenes/CoastalWorkshop.unity";
     const string Pending = "BORis.MiraRepair.PreviousScene";
 
@@ -29,6 +31,7 @@ public static class MiraRepairPlay
 
     [MenuItem(Trial, true)]
     [MenuItem(BrushTrial, true)]
+    [MenuItem(MasterTrial, true)]
     [MenuItem(Command, true)]
     static bool CanPlay() => !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling;
 
@@ -38,10 +41,13 @@ public static class MiraRepairPlay
     [MenuItem(BrushTrial)]
     public static void PlayBrush() => Launch(true, atBench: true);
 
+    [MenuItem(MasterTrial)]
+    public static void PlayMaster() => Launch(true, atBench: true, byBench: true);
+
     [MenuItem(Command)]
     public static void Play() => Launch(false);
 
-    static void Launch(bool order, bool atBench = false)
+    static void Launch(bool order, bool atBench = false, bool byBench = false)
     {
         if (!CanPlay()) return;
         var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(Workshop);
@@ -57,6 +63,7 @@ public static class MiraRepairPlay
         try
         {
             if (order) PrepareTrial(atBench);
+            if (byBench) SessionState.SetBool(StartByBench, true);
             EditorSceneManager.playModeStartScene = scene;
             EditorApplication.EnterPlaymode();
             EditorApplication.delayCall += () =>
@@ -106,6 +113,7 @@ public static class MiraRepairPlay
 
     static void Restore()
     {
+        SessionState.EraseBool(StartByBench);
         string path = SessionState.GetString(Pending, "");
         if (path.Length == 0) return;
         EditorSceneManager.playModeStartScene = path == "-" ? null : AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
@@ -115,6 +123,18 @@ public static class MiraRepairPlay
     static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         if (!Application.isPlaying || scene.path != Workshop || SessionState.GetString(Pending, "") == "") return;
+        if (SessionState.GetBool(StartByBench, false))
+        {
+            SessionState.EraseBool(StartByBench);
+            var session = Object.FindAnyObjectByType<WorkshopSession>();
+            if (!session) return;
+            using var workshop = new SerializedObject(session);
+            var marker = workshop.FindProperty("introductionStart").objectReferenceValue as Transform;
+            var table = workshop.FindProperty("workbench").objectReferenceValue as Workbench;
+            if (table && marker)
+                marker.SetPositionAndRotation(table.transform.TransformPoint(0,.035f,-2.4f),table.transform.rotation);
+            return;
+        }
         if (SessionState.GetString(WorkshopProgressStore.MenuTrialKey, "") != "") return;
         var roots = scene.GetRootGameObjects();
         // sceneLoaded precedes WorkshopSession.Start (profile loading and order creation).

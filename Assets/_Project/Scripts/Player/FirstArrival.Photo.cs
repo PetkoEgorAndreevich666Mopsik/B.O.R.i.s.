@@ -65,10 +65,12 @@ namespace BORis
             photoHit.enabled = false;
             var photo = photoHit.transform;
             photo.SetParent(transform, true);
+            inFingers = photo;
             var hand = HandPhoto();
             WorkshopAudio.Play(WorkshopSound.PaperLift, .18f, photo.position);
             yield return MoveProp(photo, hand.position, hand.rotation, .32f, .06f);
             CarryingPhoto = true;
+            inFingers = null;
             handling = false;
             changedFrame = Time.frameCount;
         }

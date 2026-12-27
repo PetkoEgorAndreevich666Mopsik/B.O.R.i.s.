@@ -12,7 +12,6 @@ namespace BORis
         AudioSource theme, motor;
         Text title, credit;
         Image fade;
-        Mesh beacon;
         public bool Playing { get; private set; }
         public Collider Pendant { get; private set; }
         public Vector3 Button => plunger.position;
@@ -52,9 +51,6 @@ namespace BORis
                 WorkshopMix.Set(theme, .26f, WorkshopMix.Channel.Music);
                 theme.playOnAwake = false;
             }
-            var coast = FindAnyObjectByType<CoastalWeather>();
-            var water = coast != null ? coast.transform.Find("Ocean frontage/Sea") : null;
-            if (water != null) beacon = HarbourLight.Create(water.GetComponent<Renderer>());
 
             Collider Part(string label, Vector3 position, Vector3 size, Color tint, bool active = false)
             {
@@ -72,11 +68,6 @@ namespace BORis
                 collider.enabled = active;
                 return collider;
             }
-        }
-
-        void OnDestroy()
-        {
-            if (beacon != null) Destroy(beacon);
         }
 
         internal void RunMotor()

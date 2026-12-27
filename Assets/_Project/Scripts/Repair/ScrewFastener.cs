@@ -27,6 +27,7 @@ namespace BORis
         }
 
         public float Tightness => tightness;
+        internal float ThreadAngle => tightness * turns * 360f;
         internal Material GhostMaterial => ghostMaterial;
         public bool IsRemoved { get; private set; }
         public bool IsLoose => IsRemoved;

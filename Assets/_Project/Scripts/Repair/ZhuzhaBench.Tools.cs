@@ -15,6 +15,7 @@ namespace BORis
         float assistStart, assistTime;
 
         internal bool Brushing => cleaningBrush && cleaningBrush.IsSelected;
+        internal RepairTool HeldTool => Brushing ? cleaningBrush : UsingTweezers ? tweezers : null;
         internal bool TweezersAvailable => tweezers != null;
         internal bool CanSelectTool => bound && !Busy && !journal && !motor && !ToolActive && !TurningDriver &&
             !CarryingPart && !CarryingSand && !flipping && !orbiting && hand == 0 && beltSide == 0;

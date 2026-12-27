@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
-public sealed class CoastalWorkshopTests
+public sealed partial class CoastalWorkshopTests
 {
     [UnityTest]
     public IEnumerator WorkshopPowerFollowsLampCircuits()

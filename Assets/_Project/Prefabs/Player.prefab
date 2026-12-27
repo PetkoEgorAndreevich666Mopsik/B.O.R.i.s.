@@ -1296,6 +1296,7 @@ GameObject:
   - component: {fileID: 6856600054203338234}
   - component: {fileID: 6132004140352013833}
   - component: {fileID: 5066843890580183515}
+  - component: {fileID: 5967782444505844021}
   m_Layer: 2
   m_Name: Player
   m_TagString: Untagged
@@ -1360,6 +1361,18 @@ MonoBehaviour:
   view: {fileID: 5904377038724214226}
   speed: 3
   mouseSensitivity: 0.12
+--- !u!114 &5967782444505844021
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2686621169707083155}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 520d996cc785478d9de1646a891f5d8b, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: BORis.Runtime::BORis.MasterPresence
 --- !u!114 &6158185207941830300
 MonoBehaviour:
   m_ObjectHideFlags: 0

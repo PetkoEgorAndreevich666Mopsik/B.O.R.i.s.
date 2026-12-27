@@ -10,9 +10,10 @@ namespace BORis
         [SerializeField, Min(10)] float weatherInterval = 110;
         static readonly int SkyState = Shader.PropertyToID("_BorisSky");
         static readonly int SunDir = Shader.PropertyToID("_BorisSun");
-        static readonly float[] Fronts = { 0, .35f, .86f, .52f, 1, .2f };
+        static readonly float[] Fronts = { 0, .35f, .86f, .52f, 1, .2f, .31f, .58f };
         float hour=18.5f, elapsed, hold;
-        int front;
+        int front, sequence;
+        float restoredWet;
         Light sun, daylight;
         Color originalAmbient;
         UnityEngine.UI.Text clock;
@@ -24,21 +25,58 @@ namespace BORis
         int minute=-1;
         public float Hour => hour;
         public float Storm { get; private set; }
+        public float Fog { get; private set; }
+        public float Snow { get; private set; }
+        public float Night => sky.Night;
+        internal float LunarDay => sky.LunarDay;
+        CoastSky sky;
+        HarborModels harbour;
+        CoastAtmosphere atmosphere;
+        CoastArchitecture architecture;
+        public Works Progress { get; private set; }
+
+        [System.Serializable]
+        public struct Works
+        {
+            public bool bench, lamp, plant, oakRail;
+            public bool keeper, lantern, inspectorAway, inspectorReturned, newCover;
+            public int pierFinishedDay;
+            public bool CanDock(int day) => keeper && lantern && pierFinishedDay > 0 && day-pierFinishedDay >= 3;
+        }
+
+        // A job owns its result. Watching the event, furnishing the balcony or
+        // changing the weather never counts as completing a customer's repair.
+        public void SetWorks(Works works)
+        {
+            Progress=works;
+            RefreshWorks();
+            if (session && session.IsProgressReady) session.UpdateWeather(Current,true,false);
+        }
+
+        void RefreshWorks()
+        {
+            if (harbour) harbour.SetLights(Progress.keeper,Progress.keeper && Progress.lantern);
+            if (architecture) architecture.Furnish(Progress);
+        }
 
         [System.Serializable]
         public struct State
         {
             public bool started;
             public float hour, elapsed, storm;
-            public int front;
+            public int front, sequence;
+            public float fog, snow, wet;
+            public Works works;
         }
 
         bool started;
-        public State Current => new State { started=started, hour=hour, elapsed=elapsed, storm=Storm, front=front };
+        public State Current => new State { started=started, hour=hour, elapsed=elapsed, storm=Storm,
+            front=front, fog=Fog, snow=Snow, works=Progress, sequence=sequence,
+            wet=atmosphere ? atmosphere.Wetness : restoredWet };
 
         internal State Restore(State state)
         {
-            if (state.started && state.hour >= 8 && state.hour < 24 && state.elapsed >= 0
+            if (state.started && state.hour >= 4 && state.hour < 24 && state.elapsed >= 0
                 && state.elapsed < weatherInterval && state.storm >= 0 && state.storm <= 1
                 && state.front >= 0 && state.front < Fronts.Length)
             {
@@ -46,7 +84,16 @@ namespace BORis
                 hour = state.hour;
                 elapsed = state.elapsed;
                 front = state.front;
+                sequence=state.sequence;
+                restoredWet=Mathf.Clamp01(state.wet);
                 Storm = state.storm;
+                Fog = Mathf.Clamp01(state.fog);
+                Snow = Mathf.Clamp01(state.snow);
+                Progress = state.works;
+                if (rain) rain.Clear();
+                if (atmosphere) atmosphere.RestoreWetness(state.wet);
+                RefreshWorks();
+                if (sun) Apply();
             }
             return Current;
         }
@@ -60,8 +107,17 @@ namespace BORis
             // In the title scene the workshop player stays inactive until Continue.
             player=FindAnyObjectByType<InteractionController>(FindObjectsInactive.Include);
             daylight=session.Opening.transform.Find("Diffuse daylight from glazing").GetComponent<Light>();
-            rain=GetComponentInChildren<ParticleSystem>();
+            rain=transform.Find("Ocean frontage/Rain").GetComponent<ParticleSystem>();
             C07Workshop.Install(this,session);
+            harbour=HarborModels.Install(this);
+            gameObject.AddComponent<TideCoast>();
+            architecture=gameObject.AddComponent<CoastArchitecture>();
+            gameObject.AddComponent<CoastFittings>();
+            atmosphere=gameObject.AddComponent<CoastAtmosphere>();
+            atmosphere.RestoreWetness(restoredWet);
+            gameObject.AddComponent<CoastLife>();
+            gameObject.AddComponent<CoastSound>();
+            RefreshWorks();
             geometry = new CoastalGeometry(transform,session.Opening);
             Apply();
         }
@@ -77,7 +133,11 @@ namespace BORis
             elapsed+=Time.deltaTime;
             if(elapsed>=weatherInterval) NextFront();
             Storm=Mathf.MoveTowards(Storm,Fronts[front],Time.deltaTime/(previewFront ? 1.25f : 22f));
-            if (Storm == Fronts[front]) previewFront = false;
+            float mist=front==6 ? 1f : 0f;
+            float flakes=front==7 ? 1f : 0f;
+            Fog=Mathf.MoveTowards(Fog,mist,Time.deltaTime/(previewFront ? 1.25f : 25f));
+            Snow=Mathf.MoveTowards(Snow,flakes,Time.deltaTime/(previewFront ? 1.25f : 15f));
+            if (Storm == Fronts[front] && Fog==mist && Snow==flakes) previewFront = false;
             var keys=Keyboard.current;
             bool free=keys!=null && !player.IsAtWorkbench && !player.IsAtEquipmentShop && !player.IsAtOrderDesk
                 && !player.ReadingCard && !player.ReadingJournal && session.Arrival?.BlocksInput != true && !session.IsBorisWalking
@@ -87,14 +147,14 @@ namespace BORis
             if(newDay)
             {
                 hold=-100; // require release before another day can start
-                hour=8;
+                hour=keys.shiftKey.isPressed ? 5 : 8;
                 checkpoint = true;
                 NextFront();
             }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if(free && keys.f6Key.wasPressedThisFrame)
             {
-                NextFront();
+                NextFront(true);
                 previewFront = true;
                 checkpoint = true;
             }
@@ -113,15 +173,31 @@ namespace BORis
             // The curtain motor also runs before the shift starts.
             if (session == null || !session.IsProgressReady) return;
             float aperture = session.Opening.CurtainProgress;
-            float natural = Mathf.Clamp01(1 - Mathf.InverseLerp(18.5f,20.6f,hour)) * (1 - .63f*Storm);
+            float natural = (1-sky.Night) * (1 - .63f*Storm);
             daylight.intensity = aperture * (.12f + 4.65f*natural);
-            float bounce = Mathf.Max(session.Opening.MainLightOn ? 1f : 0f, aperture * natural);
+            // At night task lights define the work area, with enough bounce to find switches.
+            float ceiling = session.Opening.MainLightOn ? Mathf.Lerp(1f,.38f,sky.Night) : 0f;
+            float bounce = Mathf.Max(ceiling, aperture * natural);
             RenderSettings.ambientLight = Color.Lerp(new Color(.125f,.131f,.14f), new Color(.361f,.361f,.356f), bounce);
         }
 
-        void NextFront()
+        void NextFront(bool manual=false)
         {
-            front=(front+1)%Fronts.Length;
+            if(manual) front=(front+1)%Fronts.Length;
+            else
+            {
+                // Forecast progression is reproducible across a save/load. Clear
+                // periods can persist, gales arrive through a rain front and ebb.
+                int draw=new System.Random(unchecked(7919*session.Day+48611*(++sequence))).Next(100);
+                double warmth=System.Math.Sin((session.Day-1)*2*System.Math.PI/365.2422);
+                if(front==4) front=2;
+                else if(front==2) front=draw<22 ? 4 : 3;
+                else if(front==7) front=5;
+                else if(draw<9 && (hour<10 || hour>20)) front=6;
+                else if(draw<30 && warmth<-.53) front=7;
+                else if(draw<28 && (front==1 || front==3)) front=2;
+                else front=draw<26 ? 3 : draw<57 ? 1 : draw<73 ? 5 : 0;
+            }
             elapsed=0;
             previewFront=false;
         }
@@ -134,21 +210,20 @@ namespace BORis
                 minute=m;
                 clock.text=$"{m/60:00}:{m%60:00}";
             }
-            // The strip of sea framed by the glazing is to the west. Grazing
-            // sunlight reaches the bench well before the last minutes of dusk.
-            float sunAngle=(19.12f-hour)*.095f;
-            Vector3 direction=new Vector3(-.413f,Mathf.Sin(sunAngle),.907f*Mathf.Cos(sunAngle)).normalized;
-            float day=Mathf.InverseLerp(18.5f,14,hour);
-            float night=Mathf.SmoothStep(0,1,Mathf.InverseLerp(18.5f,20.6f,hour));
+            sky=new CoastSky(session.Day,hour);
+            Vector3 direction=sky.Sun;
+            float day=sky.Day, night=sky.Night;
             Shader.SetGlobalVector(SkyState,new Vector4(day,night,Storm,1));
             Shader.SetGlobalVector(SunDir,direction);
+            Shader.SetGlobalVector("_BorisMoon",new Vector4(sky.Moon.x,sky.Moon.y,sky.Moon.z,sky.Illumination));
+            float beam=harbour ? harbour.Beam : 0;
+            Shader.SetGlobalVector("_BorisCoast",new Vector4(sky.LunarDay,beam,Fog,hour));
             sun.transform.rotation=Quaternion.LookRotation(-direction);
-            sun.intensity=(1.48f+day*.45f)*(1-night)*(1-.9f*Storm);
+            sun.intensity=(1.48f+day*.45f)*Mathf.InverseLerp(-.012f,.041f,direction.y)*(1-.9f*Storm)*(1-.85f*Fog);
             sun.color=Color.Lerp(new Color(1,.64f,.35f),new Color(1,.94f,.82f),day);
             daylight.color=Color.Lerp(sun.color,new Color(.28f,.42f,.66f),Mathf.Max(Storm,night));
 
-            var emission=rain.emission;
-            emission.rateOverTime=1150*Mathf.InverseLerp(.4f,1,Storm);
+            atmosphere.Apply(sky, Storm, Fog, Snow, beam, rain, session.Opening.CurtainProgress);
         }
 
         void OnDestroy() => geometry?.Dispose();
@@ -156,6 +231,10 @@ namespace BORis
         void OnDisable()
         {
             Shader.SetGlobalVector(SkyState,Vector4.zero);
+            Shader.SetGlobalVector("_BorisMoon",Vector4.zero);
+            Shader.SetGlobalVector("_BorisCoast",Vector4.zero);
+            Shader.SetGlobalVector("_BorisAir",Vector4.zero);
+            Shader.SetGlobalVector("_BorisTower",Vector4.zero);
             if(sun) RenderSettings.ambientLight=originalAmbient;
         }
     }

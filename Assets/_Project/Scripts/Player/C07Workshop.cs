@@ -34,6 +34,7 @@ namespace BORis
             art.Pendant();
             art.Lighting();
             WorkshopFurnishing.Build(root.transform,Resources.Load<Material>("C07Surfaces/Oak"));
+            art.MarineFinishes();
             art.shop = owner.Window.GetComponentInChildren<EquipmentShop>(true);
             Transform desktop = art.Node("Место мастера", new(-5.17f,.86f,-3.39f));
             desktop.rotation = Quaternion.Euler(0, -90, 0);

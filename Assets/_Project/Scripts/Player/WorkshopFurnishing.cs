@@ -769,14 +769,6 @@ namespace BORis
                 Rod(door,new(-1.503f,.594f+.011f*j,-.821f),new(-1.503f,.6f+.011f*j,-.821f),.022f);
             Rod(steel,new(-1.503f,.569f,-.936f),new(-1.503f,.569f,-.736f),.012f);
             Rod(brass,new(-1.503f,.559f,-.821f),new(-1.503f,.594f,-.821f),.033f);
-            // Flush inlay over the central repair area. The surrounding wood
-            // stays visible without adding any collision or pointer targets.
-            Box(frame,0,1.101f,.075f,1.73f,.002f,1.298f,.0008f);
-            foreach (int s in new[]{-1,1})
-            {
-                Box(door,s*.849f,1.1023f,.075f,.002f,.0005f,1.27f);
-                Box(door,0,1.1023f,.075f+s*.635f,1.70f,.0005f,.002f);
-            }
             Batch("Workbench · oak and oxide",bench);
         }
     }

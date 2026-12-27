@@ -1,0 +1,473 @@
+Shader "BORis/Coastal swell"
+{
+    Properties
+    {
+        _TideTile("Surface gradients and foam",2D)="gray" {}
+        _Shelf("Bed height",2D)="black" {}
+        _Breaker("Stretched foam and capillary slopes",2D)="gray" {}
+        _WaterLevel("Water level in metres",Float)=-1
+        _WakeTime("Seconds after arrival",Float)=999
+        _Refract("Opaque texture available",Float)=0
+        [HideInInspector] _Packet("Ferry position and axis",Vector)=(0,0,0,0)
+        [HideInInspector] _Launch("Launch position and axis",Vector)=(0,0,0,0)
+        [HideInInspector] _RouteVisibility("Packet and launch visibility",Vector)=(0,0,0,0)
+    }
+    SubShader
+    {
+        // After opaque rocks. Before the old ferry's glint layer, rain and glazing.
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Transparent" "Queue"="Transparent-100" }
+        Pass
+        {
+            ZWrite On
+            Blend SrcAlpha OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+            CBUFFER_START(UnityPerMaterial)
+                float _WaterLevel;
+                float _WakeTime;
+                float _Refract;
+                float4 _Packet;
+                float4 _Launch;
+                float4 _RouteVisibility;
+            CBUFFER_END
+            #include "TideCommon.hlsl"
+            TEXTURE2D(_Shelf);
+            SAMPLER(sampler_Shelf);
+            float4 _BorisTower;
+            TEXTURE2D(_Breaker);
+            SAMPLER(sampler_Breaker);
+
+            float4 Aeration(float2 uv)
+            {
+                return SAMPLE_TEXTURE2D(_Breaker,sampler_Breaker,uv);
+            }
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 p : TEXCOORD0;
+                float2 slope : TEXCOORD1;
+                float4 flow : TEXCOORD3; // horizontal parcel excursion, compression, upward speed
+                float4 detail : TEXCOORD2; // shelter, crest, spill, location of the moving bore
+            };
+
+            Varyings Vert(float3 position : POSITION)
+            {
+                Varyings v;
+                v.p = TransformObjectToWorld(position);
+                float2 p = v.p.xz;
+                float t = _Time.y;
+                float sheltered = Shelter(p);
+                WaveField field=Ocean(p,t);
+                float wave=field.height;
+                float2 slope=field.slope;
+                float2 delta=p-float2(2.24,10.38);
+                float radius=length(delta);
+                float surge=0, ripples=0;
+                if (radius<4.25)
+                {
+                    // Water overtops the notch and a small bore propagates
+                    // inward. The lead and its fall travel at the same speed.
+                    float delay=radius*.63;
+                    surge=Spill(t-delay)*(1-smoothstep(3.45,4.24,radius));
+                    ripples=surge*sin(18*radius-7.26*t)*.011;
+                    float rising=Spill(t-delay+.085)-Spill(t-delay-.085);
+                    float rSlope=surge*.152*cos(18*radius-7.26*t)-.18*rising;
+                    slope+=sheltered*delta/max(.06,radius)*rSlope;
+                }
+                float storm = _BorisSky.z;
+                float shelterFactor=1-(.933-.19*storm*storm)*sheltered;
+                float travel = _WakeTime + (p.y - 10) * .19 + p.x*.034;
+                float envelope = smoothstep(-2,.38,travel) * (1-smoothstep(1.93,6.63,travel));
+                float wake = sin(3.86*travel);
+                wave += .096 * wake * envelope;
+                slope.y += .0704 * cos(3.86*travel) * envelope;
+                // Displace only outside the surveyed coast. Buoys, stone and
+                // spray all sample the unwarped field within the surf line.
+                float2 lateral=field.drift*smoothstep(11.4,17,p.y);
+                v.p.xz += lateral;
+                v.p.y = BasinHeight(p)+wave*shelterFactor+sheltered*(.033*surge+ripples);
+                v.detail = float4(sheltered,wave,surge,ripples);
+                v.flow=float4(lateral,field.compression,field.speed);
+                v.slope=slope*shelterFactor;
+                v.positionCS=TransformWorldToHClip(v.p);
+                return v;
+            }
+
+            // Height of the mirrored ray where it meets an upright silhouette.
+            // This lets the lantern glint fall below the actual tower, including
+            // when the player walks from one end of the terrace to the other.
+            float3 HarbourReflection(float3 sky, float3 p, float3 reflected, float2 rough)
+            {
+                float3 eye = _WorldSpaceCameraPos;
+                float t = _Time.y;
+                float2 lamp = _BorisTower.xz;
+                float ahead = (lamp.y-p.z) / max(.012,reflected.z);
+                float2 hit = p.xy + reflected.xy * ahead;
+                float tower = (1-smoothstep(1.2,2.15,abs(hit.x-lamp.x))) * (1-smoothstep(11.5,13.5,hit.y));
+                float rocks = (1-smoothstep(7,13,abs(hit.x-lamp.x+1))) * (1-smoothstep(1,3.1,hit.y));
+                float permitted = step(.001,ahead) * smoothstep(.04,.14,reflected.z) * smoothstep(-1.1,1.1,hit.y);
+                float shade = saturate(tower + rocks) * permitted;
+                sky *= 1 - shade * .66;
+                float along = (p.z - eye.z) / max(1,lamp.y - eye.y);
+                float lightX = (p.x - eye.x) - (lamp.x-eye.x)*along;
+                float spread = .16 + along * (.93 + .85 * _BorisSky.z);
+                float path = (1-smoothstep(.05,spread,abs(lightX + rough.x * (1.2+3*along))));
+                path *= smoothstep(.035,.24,along) * (1-smoothstep(.64,.99,along));
+                path *= smoothstep(.13,.43,.23 + .5*rough.y + .12*sin(p.z*6.1+t*3.1));
+                // Factory and pier are only visible in the facets facing them.
+                float side = (37-p.x)/max(.012,reflected.x);
+                float2 quay = p.zy + reflected.zy * side;
+                float quayEdge = smoothstep(.1,.25,reflected.x) * step(0,side)
+                    * smoothstep(6,9,quay.x) * (1-smoothstep(24,27,quay.x));
+                float piles = 1-smoothstep(.05,.14,abs(frac(quay.x*.27)-.5));
+                sky *= 1-.65*quayEdge*saturate(piles + smoothstep(.7,1,quay.y))*(1-smoothstep(2.5,4,quay.y));
+                float wall = smoothstep(.02,.28,-reflected.z);
+                float lamps = (p.x + reflected.x*(p.z-3.4)/max(-reflected.z,.03)-1.1)/4;
+                sky = lerp(sky, float3(.047,.05,.067),wall*.76);
+                sky += wall*float3(.58,.228,.059)*smoothstep(.43,.5,abs(frac(lamps)-.5)) * (.36+rough.y);
+                return sky + path * _BorisCoast.y * float3(1.48,.776,.206);
+            }
+
+            // Intersect a reflected viewing ray with the near side of the
+            // moving vessel. In plan view its outline is a box with a tapered
+            // bow. All distances are in metres, including the window pitch.
+            float3 Vessel(float3 color, float3 p, float4 pose, float2 size, float2 rough,
+                          float2 slope, float lace, float liner)
+            {
+                float2 axis = pose.zw;
+                float2 across = float2(-axis.y,axis.x);
+                float2 eye = _WorldSpaceCameraPos.xz-pose.xy;
+                float2 localEye = float2(dot(eye,axis),dot(eye,across));
+                float2 delta = p.xz-pose.xy;
+                float2 local = float2(dot(delta,axis),dot(delta,across));
+                float taper = size.y/(.36*size.x);
+                float edge = max(abs(local.x)-size.x,
+                    abs(local.y)-size.y + taper*max(0,local.x-size.x*.64));
+                float fade = exp(-length(eye)*(.0018+.025*_BorisCoast.z));
+                float distortion = smoothstep(.05,size.y*2.3,edge);
+                float2 ray = local-localEye + rough * size.y * (.035+.48*distortion);
+                float2 inverse = (step(0,ray)*2-1)/max(abs(ray),.001);
+                float2 a = (-size-localEye)*inverse;
+                float2 b = ( size-localEye)*inverse;
+                float2 enter = min(a,b), leave = max(a,b);
+                float first = max(enter.x,enter.y);
+                float last = min(leave.x,leave.y);
+                float2 hit = localEye+first*ray;
+                float silhouette = smoothstep(-.033,.041,last-first)*smoothstep(.77,1,first);
+                float run = max(0,first-1);
+                float height = run * max(.1,_WorldSpaceCameraPos.y-p.y);
+                float chop = dot(slope,normalize(p.xz-_WorldSpaceCameraPos.xz));
+                height += clamp(14*chop+2.3*rough.y,-3.2,3.2)*distortion*min(1,run*2);
+                float h = max(0,height) / size.y;
+                float shadow = (1-smoothstep(.1,1.12,edge/size.y));
+                float hull = silhouette * (1-smoothstep(.43,2.04,h)) * (.85+.19*rough.x);
+                float cover = saturate(max(hull,shadow)*fade);
+                color = lerp(color,color*.18 + float3(.004,.008,.015)*(1-.8*_BorisSky.y),cover);
+                // Red boot stripe directly below the ferry. The two rows of
+                // broken amber highlights move with the saloons, not the sky.
+                float stripe = (1-smoothstep(.018,.18,h))*cover*liner;
+                color += stripe * float3(.052,.009,.003)*(.65+rough.y);
+                float band = min(abs(height-7.86),abs(height-11.73));
+                float row = 1-smoothstep(.24,2.65,band);
+                float cabin = 1-smoothstep(18.6,22.8,abs(hit.x+2.3));
+                float window = 1-smoothstep(.18,.47,abs(frac((hit.x+22.77)/2.16+.5)-.5));
+                float glints = smoothstep(.037,.472,rough.x+rough.y*.51+chop*.74);
+                color += float3(.379,.167,.044)*row*cabin*window*glints*silhouette*fade*liner;
+                float foam = 1-smoothstep(.057,.21+rough.x*.097,abs(edge)/size.y);
+                foam *= smoothstep(.127,.698,lace + .28*rough.y)*(.38+.43*saturate(chop+.32));
+                return lerp(color,AirTint(float3(.58,.575,.53)),saturate(foam*fade));
+            }
+
+            // The shelf stores the highest triangle in each 6.25 cm square.
+            // Look towards land at two scales. This keeps a short apron of wash
+            // on the exposed side of even a sheer cliff where depth jumps.
+            float WashFootprint(float2 p, float lod, float level)
+            {
+                float2 uv = (p - float2(-19,3)) / float2(64,16);
+                float bed = SAMPLE_TEXTURE2D_LOD(_Shelf,sampler_Shelf,uv,lod).r * 3 - 3;
+                return smoothstep(-.31,.018,bed-level);
+            }
+
+            float LocalWash(float2 p, float waterPath, float3 V, float4 detail, float2 drift, float pixels)
+            {
+                float t = _Time.y;
+                float storm = _BorisSky.z;
+                float lift = smoothstep(-.048,.128+.295*storm,detail.y);
+                float exposed = 1-detail.x;
+                float lod = log2(max(3.8,1024*pixels));
+                // Two distinct currents. Translation speed stays independent
+                // of surge, shelter and weather to avoid time-dependent shear.
+                float2 eddy = SAMPLE_TEXTURE2D_LOD(_TideTile,sampler_TideTile,
+                    p*.098 + t*float2(-.008,.012),max(4.6,lod-3.3)).rg - .5;
+                float2 q = p + eddy*.19 + drift*.009;
+                float2 film = SAMPLE_TEXTURE2D_LOD(_TideTile,sampler_TideTile,
+                    q*float2(.224,.317) + t*float2(-.024,.061),lod-1.52).ba;
+                float2 wisps = SAMPLE_TEXTURE2D_LOD(_TideTile,sampler_TideTile,
+                    q.yx*float2(.28,.507) + t*float2(-.036,-.022),lod-.76).ba;
+                float walls = saturate(.69*film.y+.49*wisps.y+.27*wisps.x);
+                float cover = smoothstep(.225,.682,film.x*.79+wisps.x*.21+eddy.x*.46);
+
+                float depth = waterPath * max(.19,V.y);
+                float rim = 1-smoothstep(.026,.105+.055*storm,depth);
+                float wet = 1-smoothstep(.031,.216+.15*storm+.076*lift,depth);
+                // At peak run-up the bed is covered, not a permanently
+                // foaming plane. Follow the instantaneous depth of the wash.
+                float datum = _WaterLevel + detail.y * (.82-.69*detail.x);
+                float front = WashFootprint(q-float2(.023,.164),1.45,datum);
+                float backwash = WashFootprint(p+eddy*.38-float2(.08,.39),2.63,datum-.09);
+                float strike = max(wet,front) * (.43+.54*lift+.13*storm);
+                float contact = rim*(.16+.18*lift) + strike*(.49*cover+.39*walls);
+                // Fragments ride back out after the impact, leaving holes
+                // between patches. Sheltered cracks only retain a narrow rim.
+                float islands = smoothstep(.32,.665,wisps.x+eddy.y*.56+.098*film.y);
+                float trail = backwash * islands * (.17+.56*walls+.21*cover);
+                float wash = lerp(rim*(.062+.23*walls+.17*islands),
+                    max(contact,trail)+.27*min(contact,trail),exposed);
+
+                // Spill and bore travel time come from the displaced surface.
+                // A submerged lip no longer produces a continuous white cascade.
+                float2 lip = p-float2(2.24,10.38);
+                [branch] if (abs(lip.x)<.94 && abs(lip.y)<1.52)
+                {
+                    float down = -lip.y;
+                    float stream = lip.x + .102*down + .113*eddy.x;
+                    float width = .146 + .125*smoothstep(.26,.72,down);
+                    float jet = (1-smoothstep(width*.31,width,abs(stream)))
+                        * smoothstep(-.3,.082,down) * (1-smoothstep(.44,.69,down));
+                    float2 threads = SAMPLE_TEXTURE2D_LOD(_TideTile,sampler_TideTile,
+                        float2(stream*1.08,lip.y*.228+t*.216),lod+.27).ba;
+                    float fall = jet*(.094+.58*smoothstep(.24,.64,threads.x)+.28*threads.y);
+                    float2 landing = float2(stream,down-.47) + .17*eddy;
+                    float radius = length(landing*float2(1.14,.92));
+                    float pool = smoothstep(.24,.54,down)*(1-smoothstep(.16,.62,radius));
+                    float beads = smoothstep(.29,.71,wisps.x+.27*film.y);
+                    float bubbles = pool*(.12+.56*beads+.29*walls);
+                    float swell = 1-.82*smoothstep(-.91,-.755,_WaterLevel);
+                    float froth = max(fall,bubbles) * detail.z * swell;
+                    wash = wash * (1-.6*jet) + froth*(1-saturate(wash));
+                }
+                float2 scum = SAMPLE_TEXTURE2D_LOD(_Breaker,sampler_Breaker,
+                    (p+eddy*.28)*float2(.184,.253)+float2(-.026,.052)*t,lod-2.1).rg;
+                float sponge=smoothstep(.32,.68,.64*scum.r+.36*scum.g);
+                return wash*(.19+.74*sponge)*(.98-.34*storm);
+            }
+
+            float Foam(float2 p, float waterPath, float3 V, float4 detail, float2 drift, float shore)
+            {
+                // Capture derivatives before branching. Resolve the lace at the
+                // pixel footprint even when sighting down the coast at a grazing angle.
+                float pixels = max(length(ddx(p)),length(ddy(p)));
+                float coast = shore * smoothstep(-19,-16,p.x) * (1-smoothstep(42,45,p.x));
+                float wash = 0;
+                [branch] if (coast > 0)
+                    wash = LocalWash(p,waterPath,V,detail,drift,pixels);
+                return saturate(wash*coast);
+            }
+
+            // Foam forms where neighbouring wave orbits converge. A lower,
+            // ragged patch is left behind on the receding face. Erode it
+            // across the wind so the entire crest never turns white at once.
+            float Whitewater(float2 p, float4 flow, float height, float2 chop, float footprint)
+            {
+                float wind=_BorisSky.z;
+                float2 q=p-flow.xy*.84;
+                float t=_Time.y;
+                float2 trail=float2(-.044,.133)*t;
+                float2 map=q*float2(.066,.189)+trail*.46+chop*.023;
+                float4 foam=Aeration(map);
+                float4 torn=Aeration(mul(float2x2(.82,-.57,.57,.82),map)*2.13+trail*.24);
+                float rough=foam.g*.46+torn.r*.54;
+                float av=foam.r*.56+rough*.44;
+                float rise=saturate(.53+flow.w*.47);
+                float pressure=flow.z+.025*height+.38*(av-.5);
+                float edge=lerp(.246,.285,wind);
+                float lip=smoothstep(edge-.046,edge+.19,pressure)*(.37+.63*rise);
+                float fall=smoothstep(.14,.75,height)*(1-rise)*smoothstep(-.01,.37,pressure);
+                float lace=smoothstep(.34,.71,.54*av+.46*torn.g);
+                float remnant=fall*(.025+.29*lace)*smoothstep(.26,.68,rough);
+                float tips=lip*(.141+.91*lace)*(.38+.62*smoothstep(.21,.81,foam.r));
+                float mist=lip*lip*smoothstep(.21,.82,rough)*.23;
+                float coverage=saturate(tips+mist+remnant)*smoothstep(.042,.46,wind);
+                return saturate(coverage*(1.35+.22*wind))*(1-smoothstep(.73,3.2,footprint));
+            }
+
+            float3 MirrorSky(float3 ray)
+            {
+                float day = _BorisSky.x;
+                float h = saturate(ray.y);
+                float glow = exp(-3.6*length(ray-_BorisSun.xyz));
+                float3 copper=float3(.214,.092,.061)+glow*float3(.31,.117,.032);
+                float3 clear=lerp(copper,float3(.052,.055,.122),smoothstep(.012,.43,h));
+                clear=lerp(clear,lerp(float3(.154,.253,.354),float3(.029,.092,.186),smoothstep(0,.82,h)),day);
+                float2 uv=ray.xz*.073/max(.082,h)+_Time.y*float2(.0023,.00058);
+                float vapor=Tile(uv).g;
+                float cloud=smoothstep(.33,.74,vapor)*(.31+.44*_BorisSky.z);
+                float3 lit=AirTint(lerp(clear,lerp(float3(.148,.073,.076),float3(.185,.232,.365),day),cloud));
+                float3 dark=lerp(float3(.054,.105,.162),float3(.017,.033,.064),smoothstep(0,.4,h));
+                dark*=.6+.71*vapor;
+                return lerp(lit,dark,smoothstep(.69,1,_BorisSky.z)*(1-_BorisSky.y));
+            }
+
+            float2 DropRing(float2 p, float t)
+            {
+                float2 cell = floor(p);
+                float3 seed = frac(cell.xyx * float3(.1031,.11369,.13787));
+                seed += dot(seed,seed.yzx+19.19);
+                seed = frac((seed.xxy+seed.yzz)*seed.zyx);
+                float phase = frac(t * (1.52+.89*seed.x) + seed.z);
+                float2 q = frac(p)-.5 + .32*(seed.xy-.5);
+                float r = length(q);
+                float ring = (r-.32*phase);
+                float weight = smoothstep(0,.038,r) * (1-smoothstep(.257,.337,r));
+                float amplitude = exp(-abs(ring)*24) * (1-phase) * weight;
+                return q * sin(ring * 103) * amplitude / max(.015,r);
+            }
+
+            half4 Frag(Varyings i) : SV_Target
+            {
+                float3 p = i.p;
+                float3 offset = _WorldSpaceCameraPos - p;
+                float dist = length(offset);
+                float3 V = offset / max(dist,.001);
+                float2 uv = p.xz;
+                float t = _Time.y;
+                float shelter = i.detail.x;
+                float calm = 1-shelter*.81;
+                float storm = _BorisSky.z;
+                float night = _BorisSky.y;
+                float day = _BorisSky.x;
+                float shore = 1-smoothstep(10,20,p.z);
+                // Break capillary highlights into groups carried by the orbital
+                // displacement, not a scrolling mask stuck to world space.
+                float2 materialUV=uv-i.flow.xy*.79;
+                float2 longChop=Tile(materialUV*float2(.038,.092)+t*float2(-.009,.047)).rg-.5;
+                float2 crossUV=mul(float2x2(.846,-.533,.533,.846),materialUV);
+                float2 small=Tile(crossUV*float2(.128,.251)+t*float2(.031,.086)+longChop*.013).gr-.5;
+                float2 ripples=Tile(materialUV*float2(.465,.971)+t*float2(-.057,.166)).rg-.5;
+                float2 windRipples=Aeration(materialUV*float2(.066,.123)+float2(-.007,.082)*t).ba-.5;
+                float2 textureSlope=.236*longChop+.16*small+(.071+.092*storm)*ripples;
+                textureSlope+=windRipples*(.126+.236*storm)*(.78+1.1*longChop.y);
+                float footprint=max(length(ddx(uv)),length(ddy(uv)));
+                float resolved=1-.88*smoothstep(.42,2.37,footprint);
+                float swellMask=smoothstep(7,16,p.z);
+                float2 slope=i.slope*resolved*(.81-.12*storm) + textureSlope*calm*(.73+.83*storm);
+                float2 bore=uv-float2(2.24,10.38);
+                slope+=i.detail.w*5.1*bore*shelter*saturate(1.55-length(bore));
+                float rain = smoothstep(.41,.91,storm)*(1-_BorisAir.y)*(1-smoothstep(3.5,11,dist));
+                if (rain>.001)
+                {
+                    float2 drops = DropRing(uv*2.06,t) + DropRing(uv*2.73+.237,t*.78);
+                    slope += rain * drops * .096;
+                }
+                float3 N = normalize(float3(-slope.x,1,-slope.y));
+                float3 reflected = reflect(-V,N);
+                float cosine = saturate(dot(V,N));
+                float fresnel = .026 + .684 * pow(1-cosine,4.44);
+                float2 screen = GetNormalizedScreenSpaceUV(i.positionCS);
+                float eyeDepth = max(.01,-TransformWorldToView(p).z);
+                float2 shelfUV = (uv-float2(-19,3))/float2(64,16);
+                float bed = SAMPLE_TEXTURE2D(_Shelf,sampler_Shelf,shelfUV).r*3-3;
+                float survey = smoothstep(-19,-16,p.x)*(1-smoothstep(42,45,p.x))*(1-smoothstep(14,18,p.z));
+                float localDepth = max(.026,p.y-bed);
+                float path = lerp(20,localDepth/max(.19,V.y),survey);
+                float3 beneath = 0;
+                float refractAmount = 0;
+                if (_Refract > .5)
+                {
+                    float ground = LinearEyeDepth(SampleSceneDepth(screen),_ZBufferParams);
+                    float worldPerEye = dist/eyeDepth;
+                    float optical = max(0,ground-eyeDepth)*worldPerEye;
+                    float depthValid = smoothstep(.001,.017,optical)*(1-smoothstep(1.94,4.34,optical));
+                    path = lerp(path,min(path,optical),depthValid*.66);
+                    // Do not pull in front-facing stones or railing at the
+                    // silhouettes, even when the player stands at the door.
+                    float2 refracted = screen + mul((float3x3)UNITY_MATRIX_V,N-float3(0,1,0)).xy
+                        * (.16 / max(1,eyeDepth)) * smoothstep(.01,.31,path);
+                    float other = LinearEyeDepth(SampleSceneDepth(refracted),_ZBufferParams);
+                    float safe = step(eyeDepth+.01,other);
+                    beneath = SampleSceneColor(lerp(screen,refracted,safe));
+                    refractAmount = .57 * depthValid * safe;
+                }
+                // The measured shelf is finite. At shallow viewing angles
+                // rays can miss the seabed and expose sky under the water.
+                // Fade *transmission* over the drop-off before this happens.
+                float visibility = (1-smoothstep(10.85,13.85,p.z))*smoothstep(.26,.55,V.y);
+                float shallow = (1-smoothstep(.29,3.02,path))*visibility;
+                float3 abyss=lerp(float3(.004,.021,.043),float3(.004,.039,.078),day);
+                float3 water=lerp(abyss,float3(.009,.058,.062),shallow*.91);
+                float lift=i.detail.y/(.34+.77*storm);
+                float crest=smoothstep(-.08,.92,lift)*calm;
+                float face=smoothstep(-.14,.27,i.slope.y+.084*longChop.y);
+                float curl=smoothstep(-.032,.32,i.flow.z);
+                float scatter=crest*(.38+.62*face)*(.53+.47*curl);
+                float3 swellLight=lerp(float3(.002,.044,.041),float3(.005,.074,.085),day);
+                water+=scatter*swellLight*(.89+.32*longChop.r);
+                water=AirTint(water);
+                float3 mirror=HarbourReflection(MirrorSky(reflected),p,reflected,longChop+small);
+                float trough=smoothstep(-.72,.64,lift+.24*face);
+                mirror*=lerp(1,.49+.63*trough,swellMask);
+                float gale=smoothstep(.43,1,storm);
+                // A short optical path through the steepest shoulder transmits
+                // blue-green light. Keep the trough and the reflected sky cool.
+                float lipLight=smoothstep(.094,.46,i.flow.z+.062*longChop.x);
+                float through=lipLight*crest*face*(1-night)*(.74+.26*day);
+                water+=float3(.002,.026,.032)*scatter*storm*(1-night);
+                water+=float3(.001,.076,.041)*through*(.55+.45*storm);
+                // Wind-blown capillaries catch a strip of skylight on the face.
+                float glitter=smoothstep(.01,.31,i.flow.z+.41*windRipples.y);
+                water+=float3(.004,.014,.021)*gale*glitter*(.38+face)*(1-night);
+                mirror+=float3(.023,.038,.063)*gale*face*trough*(1-night);
+                // On the lee side the reflected ray strikes the next crest
+                // before reaching the sky. Keep that side cool and shaded.
+                float blocker=(1-smoothstep(-.14,.11,reflected.y))*swellMask;
+                mirror=lerp(mirror,water*.69,blocker*.76);
+                float3 extinction = exp(-path * float3(.94,.68,.64))*visibility;
+                float3 transmitted = extinction * (1-fresnel);
+                float3 col = water * (1-extinction) * (1-fresnel) + mirror*fresnel;
+                col += transmitted * refractAmount * beneath;
+                float sunGlint = saturate(dot(reflected,_BorisSun.xyz));
+                float moonGlint = saturate(dot(reflected,_BorisMoon.xyz));
+                float light = smoothstep(-.052,.056,_BorisSun.y)*(1-night)*(1-storm)*(1-.88*_BorisCoast.z);
+                float3 tint = lerp(float3(1,.454,.149),float3(1,.92,.751),day);
+                float streak = pow(sunGlint,654)*(.24 + .49*fresnel) + pow(sunGlint,87)*.031;
+                float sparkle = pow(sunGlint,3560)*1.12;
+                col += tint * light * (streak + sparkle);
+                col += float3(.53,.73,1) * _BorisMoon.w * (1-storm) * night
+                    * (.62*pow(moonGlint,648)+.15*pow(moonGlint,111)) * smoothstep(0,.072,_BorisMoon.y);
+                col += _BorisAir.w * (.061+.2*fresnel)*float3(.713,.85,1);
+                float foam=Foam(uv,path,V,i.detail,small+longChop,shore);
+                float caps=Whitewater(uv,i.flow,i.detail.y,longChop,footprint)*smoothstep(9.5,14.8,p.z);
+                foam=saturate(foam+(1-foam)*caps);
+                float3 froth=AirTint(lerp(float3(.337,.243,.198),float3(.496,.55,.583),day));
+                froth*=lerp(.56,1.04,saturate(.43*face+.57*trough))*(1+.43*storm);
+                froth+=float3(.23,.29,.37)*_BorisAir.w;
+                col=lerp(col,froth,foam);
+                float mist = 1-exp(-dist*(.00038+.0027*storm+.029*_BorisCoast.z));
+                mist = max(mist,smoothstep(60,245-storm*65,dist));
+                col = lerp(col,SeaHaze(-V),mist);
+                // Keep the contact dark even on a bright reflection of the
+                // setting sun. Off-duty vessels have a zero length axis.
+                if (_Packet.y>0 || _Launch.y>0)
+                {
+                    float2 distortion = longChop+.72*small+.36*ripples;
+                    float lace = Tile(uv*float2(.098,.25)+float2(.018,.053)*t).b;
+                    if (_Packet.y>0)
+                        col = lerp(col,Vessel(col,p,_Packet,float2(31.5,7),distortion,slope,lace,1),_RouteVisibility.x);
+                    if (_Launch.y>0)
+                        col = lerp(col,Vessel(col,p,_Launch,float2(4.29,1.46),distortion,slope,lace,0),_RouteVisibility.y);
+                }
+                float alpha = 1 - transmitted.y*(1-refractAmount)*(1-foam)*(1-mist);
+                // The fallback uses standard alpha blending over the visible
+                // bed. With opaque input the compositing is already complete.
+                return half4(col/max(.001,alpha),alpha);
+            }
+            ENDHLSL
+        }
+    }
+}

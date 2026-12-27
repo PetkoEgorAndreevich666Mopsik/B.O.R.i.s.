@@ -31,6 +31,12 @@ namespace BORis
         void Awake()
         {
             BuildStage();
+            if (UnityEditor.SessionState.GetBool(CardTrialKey, false))
+            {
+                UnityEditor.SessionState.EraseBool(CardTrialKey);
+                BuildHandTrial();
+                return;
+            }
             BuildBody();
             BuildControls();
             var levels = WorkshopSettings.Read().volume;
@@ -103,6 +109,7 @@ namespace BORis
 
         void Update()
         {
+            if (cardRoot) { UpdateHandTrial(); return; }
             var keys = Keyboard.current;
             var mouse = Mouse.current;
             Vector2 cursor = mouse != null ? mouse.position.ReadValue() : default;
@@ -152,6 +159,7 @@ namespace BORis
 
         void OnApplicationFocus(bool focused)
         {
+            if (cardRoot) { if (!focused) DropPlayerGrip(); return; }
             if (!focused) CancelDrag();
         }
 
