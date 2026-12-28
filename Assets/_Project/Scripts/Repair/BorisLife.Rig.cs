@@ -195,10 +195,7 @@ namespace BORis
             part.wrist.position = wrist;
             part.wrist.rotation = socket;
             float open = Ease(t,.16f,.46f) - Ease(t,Touch,Clamp);
-            part.finger.localRotation = Quaternion.Euler(30*open-25*(1-offer)+42*flexion,0,0);
-            part.pad.localPosition = part.finger.localPosition +
-                part.finger.localRotation * new Vector3(0,-.059f,.029f);
-            part.pad.localRotation = part.finger.localRotation;
+            PoseFingers(part,30*open-25*(1-offer)+42*flexion);
             BendArm(part,s);
         }
 

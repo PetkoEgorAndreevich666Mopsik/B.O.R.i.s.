@@ -7,6 +7,9 @@ namespace BORis
     {
         static readonly Vector3 NeckEntry = new(.025f,.282f,-.286f);
         Transform mainBridge, fan, headPlug;
+        Transform packSwitch, headStop, stopTongue;
+        LineRenderer batteryLead;
+        Renderer beforeHead, afterHead;
         Renderer heart, boardLamp;
         LineRenderer headFeed, collarFeed;
         Material insulation, signal, copper, controlWire, instruction;
@@ -21,7 +24,7 @@ namespace BORis
             copper = Paint("C86432", .48f);
             controlWire = Paint("8E486B",.15f,.32f,.32f);
             instruction = Paint("FF6699",.1f,.41f,1.1f);
-            // The bench feed enters from below. The pack stays parked in its cradle.
+            // The external feed enters below the hub. The cells feed it from the left.
             Piece(body, "Battery tray", new(-.226f,.097f,-.285f), new(.18f,.176f,.026f), dark);
             for (int i=0; i<2; i++)
             {
@@ -82,7 +85,41 @@ namespace BORis
             Piece(mainBridge,"Contact",new(0,.027f,0),new(.036f,.031f,.017f),brass);
             Piece(mainBridge,"Switch",default,new(.083f,.043f,.04f),enamel);
             Piece(mainBridge,"Index",new(0,0,-.022f),new(.042f,.009f,.004f),cream);
+            BuildPackFeed();
             neckPulse = Marker(glow,.028f);
+        }
+
+        void BuildPackFeed()
+        {
+            packSwitch = Piece(inspection,"Pack selector",new(-.118f,.17f,-.365f),
+                new(.037f,.02f,.017f),cream);
+            batteryLead = Cable("Battery supply",.013f,5);
+            batteryLead.transform.SetParent(inspection,false);
+            batteryLead.useWorldSpace = false;
+            batteryLead.SetPositions(new Vector3[] {
+                new(-.118f,.162f,-.325f), new(-.132f,.145f,-.34f), new(-.132f,.012f,-.34f),
+                new(-.114f,-.008f,-.34f), new(-.055f,-.026f,-.317f) });
+            // The socket stays on the frame. Its second test point travels with the plug.
+            beforeHead = Disc(inspection,"Head supply tap",new(.025f,.047f,-.405f),.021f,.005f,dark)
+                .GetComponent<Renderer>();
+            afterHead = Disc(headPlug,"Head load tap",new(.029f,0,-.029f),.021f,.005f,dark)
+                .GetComponent<Renderer>();
+            headStop = Child(inspection,"Head interlock",new(.066f,.163f,-.415f));
+            Piece(headStop,"Stop guide",default,new(.024f,.06f,.015f),steel);
+            stopTongue = Piece(headStop,"Catch",default,new(.036f,.014f,.012f),enamel);
+        }
+
+        void ShowPackFeed(RobotPower power)
+        {
+            mainBridge.localPosition = new(0,!onBattery && inputClosed ? -.167f : -.213f,-.312f);
+            packSwitch.localPosition = new(-.118f,onBattery && inputClosed ? .193f : .17f,-.365f);
+            batteryLead.sharedMaterial = onBattery && inputClosed ? flex : insulation;
+            beforeHead.sharedMaterial = power.HeadFeedPowered ? glow : dark;
+            afterHead.sharedMaterial = power.HeadPowered ? glow : dark;
+            headStop.gameObject.SetActive(onBattery);
+            float press = Mathf.Clamp01((blockedUntil-Time.unscaledTime-1.58f)/.22f);
+            stopTongue.localPosition = new(HeadLocked ? -.018f : .009f,
+                press*.006f*(headConnected ? 1 : -1),-.012f);
         }
 
         // All five removable links withdraw away from the common distributor.
@@ -147,18 +184,14 @@ namespace BORis
             heart.sharedMaterial = power.Heart ? glow : dark;
             boardLamp.sharedMaterial = power.Heart ? glow : dark;
             bool open = !serviceDoor.gameObject.activeSelf;
-            if (inspection.gameObject.activeSelf != open)
-            {
-                inspection.gameObject.SetActive(open);
-                foreach (var skin in outerPanels) skin.enabled = !open;
-            }
+            if (inspection.gameObject.activeSelf != open) inspection.gameObject.SetActive(open);
             Seat(headPlug,new(.025f,.136f,-.39f),headConnected);
-            headFeed.sharedMaterial = power.Heart ? flex : insulation;
+            headFeed.sharedMaterial = power.HeadFeedPowered ? flex : insulation;
             collarFeed.sharedMaterial = ribbon.sharedMaterial = power.HeadPowered ? flex : insulation;
             collarFeed.SetPosition(0,headPlug.localPosition+Vector3.up*.03f);
             headFeed.enabled = collarFeed.enabled = ribbon.enabled = open;
             if (collarCover.gameObject.activeSelf == open) collarCover.gameObject.SetActive(!open);
-            mainBridge.localPosition = new(0,inputClosed ? -.167f : -.213f,-.312f);
+            ShowPackFeed(power);
             ShowCooling(power.Heart,TestingHands || Transferring || rotation>.02f);
 
             // The neck encoder follows the actual joint, including panel tracking.
@@ -261,15 +294,18 @@ namespace BORis
 
             public Pulse(Transform dot) => this.dot = dot;
 
-            public void Show(LineRenderer line,bool active,bool returning=true,bool finish=false)
+            public void Show(LineRenderer line,bool active,bool returning=true,bool finish=false,int visiblePoints=int.MaxValue)
             {
                 const float duration = .35f;
                 age = active && !high ? 0 : age+Time.deltaTime;
                 high = active;
                 if (!active && !finish) age = float.PositiveInfinity;
                 bool visible = line.enabled && age < duration;
-                if (visible != dot.gameObject.activeSelf) dot.gameObject.SetActive(visible);
-                if (!visible) return;
+                if (!visible)
+                {
+                    if (dot.gameObject.activeSelf) dot.gameObject.SetActive(false);
+                    return;
+                }
                 float distance = 0;
                 for (int i=1;i<line.positionCount;i++)
                     distance += Vector3.Distance(line.GetPosition(i-1),line.GetPosition(i));
@@ -280,6 +316,8 @@ namespace BORis
                     float span = Vector3.Distance(a,b);
                     if (distance <= span)
                     {
+                        bool shown = i < visiblePoints;
+                        if (shown != dot.gameObject.activeSelf) dot.gameObject.SetActive(shown);
                         dot.position = Vector3.MoveTowards(a,b,distance);
                         return;
                     }

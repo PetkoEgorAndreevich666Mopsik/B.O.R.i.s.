@@ -37,10 +37,8 @@ Shader "BORis/Crossing wake"
                 Varyings o;
                 o.p=TransformObjectToWorld(p);
                 float2 at=o.p.xz;
-                WaveField sea=Ocean(at,_Time.y);
-                float travel=_WakeTime+(at.y-10)*.19+at.x*.034;
-                float envelope=smoothstep(-2,.38,travel)*(1-smoothstep(1.93,6.63,travel));
-                o.p.y+=sea.height+.096*sin(3.86*travel)*envelope;
+                WaveField sea=Ocean(at,_Time.y,_WakeTime);
+                o.p.y+=sea.height;
                 o.p.xz+=sea.drift*smoothstep(11.4,17,at.y);
                 o.clip=TransformWorldToHClip(o.p);
                 o.relative=TransformWorldToObject(o.p).xz;

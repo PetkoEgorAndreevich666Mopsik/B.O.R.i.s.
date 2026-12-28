@@ -68,25 +68,75 @@ namespace BORis
             motorboat.GetComponent<MeshRenderer>().sharedMaterial=launchPaint;
             cargoBox.GetComponent<MeshRenderer>().sharedMaterial=launchPaint;
 
-            // Low collier with a tall aft block. Visible in the channel behind the island.
-            Loft(Graphite,10,new(-58,1,4.8f,6),new(-52,1,5.2f,9),new(30,1,5.2f,9),
-                new(48,1.5f,5.8f,8),new(60,2.5f,6.1f,.5f));
-            Case(new(-41,10,0),new(14,12,15),Pearl);
-            Case(new(-40,17,0),new(17,2,17),Graphite);
-            Case(new(-42,19,0),new(17,2,18),Pearl);
-            Case(new(-50,15,0),new(5,11,6),Red);
-            for(int k=0;k<3;k++)
+            BuildCoaster();
+            LaunchWake();
+        }
+
+        void BuildCoaster()
+        {
+            // 88 m coastal freighter. The entire ship occupies roughly six
+            // percent of the panorama. Keep the silhouette low and legible.
+            int start=positions.Count;
+            void Section(float x,float beam,float sheer,float rake)
             {
-                float x=-19+26*k;
-                Case(new(x,6,0),new(24,2,13),Slate);
-                Shaft(new(x-9,4,0),new(x-9,18,0),1,Slate);
-                Shaft(new(x-9,15,0),new(x+11,10,0),.65f,Slate);
-                Shaft(new(x-9,18,0),new(x+11,10,0),.18f,Ink);
+                int first=positions.Count;
+                void Point(float dx,float y,float z,int paint)
+                {
+                    positions.Add(new(x+dx*rake,y,z*beam));
+                    colours.Add(Tint(paint,.12f));
+                }
+                const int Oxide=0x7c4236;
+                Point(1,sheer,.92f,Ink);
+                Point(.92f,sheer-.58f,1,Graphite);
+                Point(.78f,sheer-.86f,1,Oxide);
+                Point(0,-.35f,.87f,Oxide);
+                Point(0,-2.6f,.72f,Ink);
+                Point(0,-2.6f,-.72f,Ink);
+                Point(0,-.35f,-.87f,Oxide);
+                Point(.78f,sheer-.86f,-1,Oxide);
+                Point(.92f,sheer-.58f,-1,Graphite);
+                Point(1,sheer,-.92f,Ink);
+                if(first==start)return;
+                for(int j=0;j<10;j++)
+                {
+                    int k=first+j,l=first+(j+1)%10;
+                    Face(k-10,l-10,l);
+                    Face(k-10,l,k);
+                }
             }
+            Section(-41,4.1f,4.62f,-2.2f);
+            Section(-36,6.3f,4.26f,-.8f);
+            Section(-26,7.14f,4,0);
+            Section(19,7.14f,4,0);
+            Section(28,6.36f,4.37f,.84f);
+            Section(35,4.7f,5.62f,1.68f);
+            Section(40,2.12f,6.23f,2.5f);
+            Section(41.4f,.14f,6.4f,3.4f);
+            Ends(start,10);
+            // Cargo hatch, two low tiers, a break between the stacks.
+            Case(new(3.2f,4.26f,0),new(50,.86f,10.7f),Slate);
+            int[] containers={0x885243,0x496161,0x986544,0x5a616c};
+            for(int i=0;i<8;i++)
+            {
+                float x=-18.6f+i*6.19f;
+                Case(new(x,5.98f,0),new(6.05f,2.59f,9.7f),containers[i%4],.12f);
+                if(i==1||i==2||i==4)
+                    Case(new(x,8.56f,0),new(6.05f,2.59f,7.25f),containers[i-1],.12f);
+            }
+            // Bridge wings and window band, sloping stack and signal mast.
+            Case(new(-31,7.22f,0),new(10.4f,6.4f,10.45f),Pearl);
+            Case(new(-30,10.6f,0),new(10,.56f,13.3f),Slate);
+            Case(new(-29,11.37f,0),new(7.7f,1.13f,9.62f),Chalk);
+            Case(new(-29,12.63f,0),new(8.42f,1.43f,10.16f),Ink);
+            Case(new(-29,13.58f,0),new(9.54f,.62f,10.89f),Pearl);
+            Shaft(new(-37,4,0),new(-38.2f,11.67f,0),1.8f,Red,10,1.48f);
+            Shaft(new(-38.2f,11.67f,0),new(-38.45f,13.23f,0),1.48f,Ink,10,1.36f);
+            Shaft(new(-30,13.8f,0),new(-30,19.15f,0),.56f,Slate,7,.17f);
+            Shaft(new(-31.96f,17.48f,0),new(-28.16f,17.48f,0),.24f,Pearl,6);
+            Shaft(new(35,5.6f,0),new(35,10.4f,0),.33f,Slate,6,.14f);
             cargo=Finish(habitat,"Outer sound • freighter");
             cargoPaint=new Material(coating){name="Outer channel"};
             cargo.GetComponent<MeshRenderer>().sharedMaterial=cargoPaint;
-            LaunchWake();
         }
 
         void RingBuoy(Vector3 p,float radius)
@@ -382,11 +432,14 @@ namespace BORis
             // The displayed clock stops just before midnight. Allow ordinary
             // traffic to keep moving until the next shift, without a new ferry.
             overtime=weather.Hour>=23.98f && !newShift ? overtime+Time.deltaTime : 0;
-            float c=Repeat(clock+overtime+session.Day*29,593);
-            float far=Visibility(c,203,18);
+            // Keep the crossing time and speed. At the new distance the
+            // field of view spans more water, so the approaches start earlier.
+            const float lead=60;
+            float c=Repeat(clock+overtime+session.Day*29+lead,593)-lead;
+            float far=Visibility(c+lead,203+2*lead,22);
             Show(cargo,far>0);
             if(far>0) cargoPaint.SetFloat(RouteFade,far);
-            cargo.SetPositionAndRotation(new(-567+5.43f*c,level,488-.26f*c),Quaternion.Euler(0,2.74f,0));
+            cargo.SetPositionAndRotation(new(-567+5.43f*c,level,740-.26f*c),Quaternion.Euler(0,2.74f,0));
 
             float run=Repeat(clock+overtime-13*115+17,485);
             bool reverse=run>=242.5f;
@@ -450,7 +503,7 @@ namespace BORis
             float wind=storm*(.68f+.32f*storm);
             float gale=SmoothStep(0,1,InverseLerp(.32f,1,storm));
             float radius=Max(.97f*Abs(launch.x-1.1f),launch.z-3.1f);
-            float band=1-SmoothStep(0,1,InverseLerp(76,169,radius));
+            float band=(1-.28f*gale)*(1-SmoothStep(0,1,InverseLerp(76,169,radius)));
             float x=launch.x,z=launch.z,h=0,sx=0,sz=0;
             void Mode(float kx,float kz,float speed,float phase,float amplitude)
             {
@@ -465,8 +518,12 @@ namespace BORis
             Mode(-.147f,.256f,1.7017f,1.94f,.073f+.104f*wind+.167f*gale);
             Mode(.063f,.384f,1.9538f,5.54f,.048f+.063f*wind+.139f*gale);
             h*=band;
-            launch.y+=h/Sqrt(1+.048f*h*h);
-            return Quaternion.Euler(-Atan(sz*band*.59f)*Rad2Deg,0,Atan(sx*band*.8f)*Rad2Deg);
+            // Compose the long-swell and 0.64 m bay limits in SeaWaves.hlsl.
+            const float offshore=.64f;
+            float limit=1/Sqrt(1+(1/(offshore*offshore)+1.65f*gale)*h*h);
+            float response=band*limit*limit*limit;
+            launch.y+=h*limit;
+            return Quaternion.Euler(-Atan(sz*response*.48f)*Rad2Deg,0,Atan(sx*response*.66f)*Rad2Deg);
         }
         // The detour clears the lighthouse islet on its east side.
         // Stop with 0.75 m between the surviving piles and the 14 m beam.

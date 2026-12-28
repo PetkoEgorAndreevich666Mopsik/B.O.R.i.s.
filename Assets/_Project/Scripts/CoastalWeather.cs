@@ -15,11 +15,14 @@ namespace BORis
         int front, sequence;
         float restoredWet;
         Light sun, daylight;
+        Renderer pendant;
         Color originalAmbient;
         UnityEngine.UI.Text clock;
         WorkshopSession session;
         CoastalGeometry geometry;
         InteractionController player;
+        Light[] ceilingFixtures;
+        C07Workshop workshop;
         ParticleSystem rain;
         bool previewFront;
         int minute=-1;
@@ -30,6 +33,7 @@ namespace BORis
         public float Night => sky.Night;
         internal float LunarDay => sky.LunarDay;
         CoastSky sky;
+        CoastShade shade;
         HarborModels harbour;
         CoastAtmosphere atmosphere;
         CoastArchitecture architecture;
@@ -109,9 +113,17 @@ namespace BORis
             daylight=session.Opening.transform.Find("Diffuse daylight from glazing").GetComponent<Light>();
             rain=transform.Find("Ocean frontage/Rain").GetComponent<ParticleSystem>();
             C07Workshop.Install(this,session);
+            workshop=GetComponentInChildren<C07Workshop>(true);
+            // Keep the existing switched circuits. Only adjust the colour
+            // and contribution of their opal diffusers as daylight recedes.
+            ceilingFixtures=System.Array.FindAll(session.Opening.GetComponentsInChildren<Light>(true),
+                light=>light.name is "Ceiling downlight" or "Main ceiling light");
+            var globe=transform.Find("Workshop/Task lights/Work light");
+            if(globe) pendant=globe.GetComponent<Renderer>();
             harbour=HarborModels.Install(this);
             gameObject.AddComponent<TideCoast>();
             architecture=gameObject.AddComponent<CoastArchitecture>();
+            shade=new CoastShade(sun,architecture.CloudVolume);
             gameObject.AddComponent<CoastFittings>();
             atmosphere=gameObject.AddComponent<CoastAtmosphere>();
             atmosphere.RestoreWetness(restoredWet);
@@ -168,17 +180,88 @@ namespace BORis
             Apply();
         }
 
+        // One sample per frame, after both the curtain motor and repair rig have
+        // moved. Every room light uses the same view of the western sky.
+        internal readonly struct WindowLight
+        {
+            internal readonly float aperture, direct, diffuse, amber, night, cloud;
+            internal readonly Color skyTint;
+            internal readonly Vector3 shadow;
+            internal readonly float clearAmber, clearDiffuse;
+
+            internal WindowLight(CoastSky sky,float storm,float fog,float opening,Vector3 shadow)
+            {
+                aperture=Mathf.SmoothStep(0,1,opening);
+                night=sky.Night;
+                cloud=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.18f,.49f,storm));
+                float clear=(1-storm)*(1-fog);
+                this.shadow=shadow;
+                float light=1-shadow.y;
+                direct=aperture*clear*clear*light;
+                float west=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.38f,.87f,sky.Sun.z));
+                float altitude=sky.Sun.y;
+                clearAmber=west*Mathf.InverseLerp(.39f,.156f,altitude)*Mathf.InverseLerp(-.021f,.075f,altitude)*aperture*clear*clear;
+                amber=clearAmber*light;
+                // Fog removes the solar disc but leaves a broad luminous opening.
+                float coverage=Mathf.Lerp((1-.68f*storm)*(1-.21f*cloud),.91f,fog);
+                clearDiffuse=aperture*(1-night)*Mathf.Lerp(.64f,1,sky.Day)*coverage;
+                diffuse=clearDiffuse*(1-.29f*shadow.y);
+                Color blue=Color.Lerp(new(.61f,.772f,1),new(.706f,.84f,1),sky.Day);
+                Color grey=Color.Lerp(new(.78f,.846f,.947f),new(.41f,.59f,.84f),storm*storm);
+                Color skyColour=Color.Lerp(Color.Lerp(blue,grey,cloud),new(.863f,.943f,1),fog);
+                skyTint=Color.Lerp(skyColour,new(.545f,.735f,1),.72f*shadow.y);
+            }
+        }
+
         void LateUpdate()
         {
-            // The curtain motor also runs before the shift starts.
             if (session == null || !session.IsProgressReady) return;
-            float aperture = session.Opening.CurtainProgress;
-            float natural = (1-sky.Night) * (1 - .63f*Storm);
-            daylight.intensity = aperture * (.12f + 4.65f*natural);
-            // At night task lights define the work area, with enough bounce to find switches.
-            float ceiling = session.Opening.MainLightOn ? Mathf.Lerp(1f,.38f,sky.Night) : 0f;
-            float bounce = Mathf.Max(ceiling, aperture * natural);
-            RenderSettings.ambientLight = Color.Lerp(new Color(.125f,.131f,.14f), new Color(.361f,.361f,.356f), bounce);
+            var opening=session.Opening;
+            Vector3 shadow=shade.Update(sky.Sun,Storm,Fog);
+            Shader.SetGlobalFloat("_BorisCloudShadow",shadow.y);
+            var window=new WindowLight(sky,Storm,Fog,opening.CurtainProgress,shadow);
+            float ceiling=opening.MainLightOn ? 1 : 0;
+            var task=opening.BenchLamp;
+            bool mounted=task && pendant && !pendant.forceRenderingOff &&
+                (task.transform.position-pendant.transform.position).sqrMagnitude<.09f;
+            bool lit=mounted && task.isActiveAndEnabled;
+            bool inspecting=player && player.IsAtWorkbench;
+            float moon=sky.Illumination*Mathf.InverseLerp(0,.33f,sky.Moon.y)*(1-Storm)*(1-Fog);
+            float flash=atmosphere.Flash*window.aperture*(inspecting ? .38f : 1);
+            float warmth=Mathf.Clamp01(window.aperture*
+                (sky.Night+.67f*Storm*Storm*(1-Fog))+window.clearAmber);
+
+            daylight.color=Color.Lerp(window.skyTint,new Color(1,.673f,.41f),window.amber);
+            daylight.intensity=window.aperture*(.13f+.46f*moon)+(inspecting ? 1.7f : 4.15f)*window.diffuse+2.85f*flash;
+
+            // Combine bounced electric and window light. A ceiling switch must
+            // never cancel changes in the light from outside, or vice versa.
+            var electric=Color.Lerp(new Color(.118f,.115f,.106f),new Color(.086f,.058f,.042f),warmth);
+            var ambient=Color.Lerp(window.skyTint,new Color(1,.706f,.533f),window.amber);
+            // At grazing angles the lit sill and floor still bounce light
+            // upward even as the horizontal sky contribution falls away.
+            float reflected=window.diffuse*(.258f-.093f*ceiling)+.039f*window.amber;
+            // Keep the overcast sky fill when the direct beam is lost.
+            reflected+=.046f*window.clearDiffuse*shadow.y;
+            var fill=new Color(.125f,.131f,.14f)+electric*ceiling+
+                ambient*(reflected+.039f*flash);
+            fill.a=1;
+            if(inspecting)
+            {
+                // A soft neutral return under the camera. Keep a little of
+                // the sky on the metal without tinting the diagnostic colours.
+                fill=Color.Lerp(fill,new Color(.32f,.328f,.341f),.79f);
+            }
+            RenderSettings.ambientLight=fill;
+
+            Color enamel=Color.Lerp(new Color(1,.918f,.81f),new Color(1,.733f,.508f),inspecting ? .22f*warmth : warmth);
+            foreach(var fixture in ceilingFixtures)
+            {
+                fixture.color=enamel;
+                fixture.intensity=inspecting ? 4.26f-.6f*warmth-.31f*window.clearDiffuse : 4.45f-warmth*(lit ? 2.06f : .96f)-.86f*window.clearDiffuse;
+            }
+            if(workshop) workshop.BounceFromWindow(window,mounted,inspecting,flash);
+            atmosphere.GlassLight(sky,window,ceiling,lit,inspecting);
         }
 
         void NextFront(bool manual=false)
@@ -221,12 +304,15 @@ namespace BORis
             sun.transform.rotation=Quaternion.LookRotation(-direction);
             sun.intensity=(1.48f+day*.45f)*Mathf.InverseLerp(-.012f,.041f,direction.y)*(1-.9f*Storm)*(1-.85f*Fog);
             sun.color=Color.Lerp(new Color(1,.64f,.35f),new Color(1,.94f,.82f),day);
-            daylight.color=Color.Lerp(sun.color,new Color(.28f,.42f,.66f),Mathf.Max(Storm,night));
 
             atmosphere.Apply(sky, Storm, Fog, Snow, beam, rain, session.Opening.CurtainProgress);
         }
 
-        void OnDestroy() => geometry?.Dispose();
+        void OnDestroy()
+        {
+            shade?.Dispose();
+            geometry?.Dispose();
+        }
 
         void OnDisable()
         {
@@ -234,7 +320,10 @@ namespace BORis
             Shader.SetGlobalVector("_BorisMoon",Vector4.zero);
             Shader.SetGlobalVector("_BorisCoast",Vector4.zero);
             Shader.SetGlobalVector("_BorisAir",Vector4.zero);
+            Shader.SetGlobalVector("_BorisRoom",Vector4.zero);
             Shader.SetGlobalVector("_BorisTower",Vector4.zero);
+            shade?.Clear();
+            Shader.SetGlobalFloat("_BorisCloudShadow",0);
             if(sun) RenderSettings.ambientLight=originalAmbient;
         }
     }

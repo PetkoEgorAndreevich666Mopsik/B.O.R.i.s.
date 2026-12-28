@@ -2,6 +2,7 @@ Shader "BORis/Wind over breaking crests"
 {
     Properties
     {
+        [HideInInspector] _WakeTime("Seconds after arrival",Float)=999
         _WaterLevel ("Mean water level", Float) = -1
         _Breaker ("Foam and droplets", 2D) = "gray" {}
     }
@@ -21,7 +22,7 @@ Shader "BORis/Wind over breaking crests"
             TEXTURE2D(_Breaker);
             SAMPLER(sampler_Breaker);
             CBUFFER_START(UnityPerMaterial)
-                float _WaterLevel;
+                float _WaterLevel, _WakeTime;
             CBUFFER_END
             struct Wind
             {
@@ -39,7 +40,7 @@ Shader "BORis/Wind over breaking crests"
                 float f=frac(_Time.y/life+seed.w);
                 float age=life*f;
                 float2 site=pos.xz;
-                WaveField sea=Ocean(site,_Time.y-age);
+                WaveField sea=Ocean(site,_Time.y-age,_WakeTime-age);
                 float impulse=smoothstep(.163,.53,sea.compression)*
                               smoothstep(.07,.83,sea.height)*smoothstep(-.86,.61,sea.speed);
                 float opacity=impulse*smoothstep(.51,.974,_BorisSky.z);

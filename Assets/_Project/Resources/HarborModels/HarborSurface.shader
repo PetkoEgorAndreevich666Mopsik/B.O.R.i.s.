@@ -22,6 +22,7 @@ Shader "BORis/Harbour metalwork"
                 float4 _Optics, _Rotor;
             CBUFFER_END
             float4 _BorisSky, _BorisCoast;
+            #include "../../Art/MarineAir.hlsl"
             float3 _BorisSun;
 
             struct Varyings
@@ -155,12 +156,13 @@ Shader "BORis/Harbour metalwork"
                 float3 tower = (.87*sun + (brdf.diffuse+.25*brdf.specular)*ambient*occlusion)*
                                (1-shade)*(1-foot*.38);
                 float3 lit = lerp(tower,quay,pier);
-                float fog = _BorisCoast.z;
+                float visibility = MarineTransmission(distanceToEye,i.world.y,_BorisCoast.z);
                 float3 air = lerp(float3(.254,.122,.101),float3(.382,.56,.67),day);
                 air = lerp(air,float3(.19,.226,.277),storm);
                 air = lerp(air,float3(.017,.03,.056),night);
-                float clarity = exp2(-distanceToEye*(.00145 + storm*.0039 + fog*.039));
-                return half4(lerp(air,lit,clarity) + emission*sqrt(clarity), 1);
+                float clarity = exp2(-distanceToEye*(.00145 + storm*.0039));
+                float3 body = lerp(MarineFog(),lerp(air,lit,clarity),visibility);
+                return half4(body + emission*sqrt(clarity*visibility), 1);
             }
             ENDHLSL
         }

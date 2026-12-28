@@ -155,8 +155,9 @@ Shader "BORis/Coastal neighbours"
                 colour+=i.tint.rgb*emitting*lerp(.65,1.45,night);
                 if(_Vessel>.5) colour=packet(i,sun,sky,ambient,eye);
                 half3 horizon=lerp(AirTint(lerp(half3(.179,.089,.076),half3(.12,.29,.428),day)),MarineFog(),_BorisCoast.z);
-                float mist=max(0,dist-7)*(.0025+.003*storm+.029*_BorisCoast.z);
-                return half4(lerp(horizon,colour,exp(-mist)),1);
+                float mist=max(0,dist-7)*(.0025+.003*storm);
+                float transmission=exp(-mist)*MarineTransmission(dist,i.p.y,_BorisCoast.z);
+                return half4(lerp(horizon,colour,transmission),1);
             }
             ENDHLSL
         }

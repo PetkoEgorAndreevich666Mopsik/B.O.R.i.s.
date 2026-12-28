@@ -5,6 +5,7 @@ The lighthouse origin is mean water level. The pier origin is its threshold
 at the factory wall. Each is a single draw with UV0 in metres, UV1 surface
 type / seeded tonal variation, vertex RGB linear albedo. Optional
 -- --review <folder> saves the editable scene for checking outside Assets.
+Use -- --pier-only to export just PassengerPier, keeping both seed sequences intact.
 """
 from math import cos, sin, tau, pi
 from pathlib import Path
@@ -135,13 +136,18 @@ def box(c, d, color, edge=0, turn=I):
           for h in (-z,z)], color, edge)
 
 
-def rod(a, b, r, color, n=7, r2=None, edge=0):
+def rod(a, b, r, color, n=7, r2=None, edge=0, *, toe_y=None):
     a,b = V(a),V(b)
     v=(b-a).normalized()
     u=v.cross(X if abs(v.x)<.8 else Z).normalized()
     w=v.cross(u)
-    loft([[c + rad*(u*cos(i*tau/n) + w*sin(i*tau/n)) for i in range(n)]
-          for c,rad in ((a,r),(b,r if r2 is None else r2))], color, edge)
+    rings = [[c + rad*(u*cos(i*tau/n) + w*sin(i*tau/n)) for i in range(n)]
+             for c,rad in ((a,r),(b,r if r2 is None else r2))]
+    if toe_y is not None:
+        # Extend each side of the taper, preserving the head and the rake.
+        extra = (a.y - toe_y) / (b.y - a.y)
+        rings[0] = [foot + (foot - head)*extra for foot, head in zip(*rings)]
+    loft(rings, color, edge)
 
 
 def beam(a, b, size, color, edge=0):
@@ -350,6 +356,9 @@ def factory_gate():
 
 
 def pier():
+    # TideShore.Floor bottoms at -5.48 m, the pier datum is +0.74 m.
+    # Keep every pile at least 0.65 m into the bed, including the broken bay.
+    toe = -6.90
     # Existing vertical wall is z=0. Level threshold and threshold-to-timber joint.
     box((0,-1.672,3.35),(7.07,3.21,6.92),stone,.034)
     box((0,-.222,3.343),(7.285,.441,6.927),screed,.029)
@@ -361,7 +370,7 @@ def pier():
         box((x,-.391,13.677),(.282,.394,13.854),tar,.023)
         for i in range(7):
             z=7.197+i*2.114
-            rod((x,-3.257,z),(x,-.205,z),.208,tar,9,.231)
+            rod((x,-3.257,z),(x,-.205,z),.208,tar,9,.231,toe_y=toe)
             box((x,-.494,z),(.582,.462,.517),grey,.032)
             rod((x+.182*side,-.505,z),(x+.347*side,-.505,z),.078,bolt,7)
             if i<6:
@@ -391,7 +400,7 @@ def pier():
     for z in (21.964,23.421):
         for x in (-2.71,1.96):
             h=j(-.494,-.123)
-            rod((x,-3.346,z),(x+.137,h,z+.104),.258,tar,10,.193)
+            rod((x,-3.346,z),(x+.137,h,z+.104),.258,tar,10,.193,toe_y=toe)
             rod((x+.116,h-.278,z+.083),(x+.143,h-.151,z+.106),.218,steel,10)
     for i in range(8):
         z=5.165+2.0*i
@@ -483,7 +492,10 @@ if '--' in sys.argv:
         bpy.context.preferences.filepaths.save_version = 0
         bpy.ops.wm.save_as_mainfile(filepath=str(folder/'Harbor.blend'), compress=True)
 
+# Build both in order even on a partial export, as they share the same RNG.
 for ob in models:
+    if '--pier-only' in sys.argv and ob.name != 'PassengerPier':
+        continue
     bpy.ops.object.select_all(action='DESELECT')
     ob.select_set(True)
     bpy.context.view_layer.objects.active=ob

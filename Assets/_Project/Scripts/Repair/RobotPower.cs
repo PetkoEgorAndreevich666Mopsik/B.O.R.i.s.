@@ -5,6 +5,7 @@ namespace BORis
     public readonly struct RobotPower
     {
         public bool Heart { get; }
+        public bool HeadFeedPowered { get; }
         public bool HeadPowered { get; }
         public bool LegPowered { get; }
         public bool Awake { get; }
@@ -12,10 +13,12 @@ namespace BORis
         public bool DrivePowered { get; }
 
         public RobotPower(bool inputConnected, bool armConnected, bool driveReady, bool service,
-            bool headConnected = true, bool legConnected = true)
+            bool headConnected = true, bool legConnected = true, bool headBranchClosed = true)
         {
             Heart = inputConnected;
-            HeadPowered = Heart && headConnected;
+            // The socket interlock is supplied upstream of the removable plug.
+            HeadFeedPowered = Heart && headBranchClosed;
+            HeadPowered = HeadFeedPowered && headConnected;
             LegPowered = Heart && legConnected;
             Awake = HeadPowered && !service;
             ArmPowered = Heart && armConnected;

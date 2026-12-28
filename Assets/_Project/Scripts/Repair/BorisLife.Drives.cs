@@ -1,12 +1,10 @@
 #if UNITY_EDITOR
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace BORis
 {
     public sealed partial class BorisLife
     {
-        readonly List<Renderer> outerPanels = new();
         Mesh wheel, pinion, bevel, brakeSpring;
 
         sealed class Section
@@ -24,21 +22,11 @@ namespace BORis
         {
             // The section replaces the solid outer skins. Keep all transforms
             // and contact surfaces in the live rig, including the palm and sole.
-            void Skin(Transform root) => outerPanels.AddRange(root.GetComponentsInChildren<Renderer>(true));
-            Skin(body.Find(sign<0 ? "Right shoulder" : "Left shoulder"));
-            Skin(part.upper);
-            Skin(part.elbow);
-            Skin(part.forearm);
-            Skin(part.thigh);
-            Skin(part.knee);
-            Skin(part.shin);
-            Skin(part.foot.Find("Ankle"));
-            Skin(part.foot.Find("Ankle pivot"));
-            Skin(part.foot.Find("Boot"));
-            Skin(part.foot.Find("Toe"));
-            Skin(part.slim);
-            Skin(part.wide);
-            Piece(inspection,"Shoulder mount",new(.477f*sign,.17f,.022f),new(.143f,.096f,.087f),steel,rounded);
+            var shoulder = body.Find(sign<0 ? "Right shoulder" : "Left shoulder");
+            part.armLoom.Cover(shoulder,part.upper,part.elbow,part.forearm,part.slim,part.wide);
+            part.legLoom.Cover(part.thigh,part.knee,part.shin,part.foot.Find("Ankle"),
+                part.foot.Find("Ankle pivot"),part.foot.Find("Boot"),part.foot.Find("Toe"));
+            var mount = Piece(inspection,"Shoulder mount",new(.477f*sign,.17f,.022f),new(.143f,.096f,.087f),steel,rounded);
             part.hipSeat = Piece(inspection,"Hip carrier",default,new(.118f,.064f,.09f),steel,rounded);
             part.isolator = Piece(inspection,"Suspension pad",default,new(.092f,1,.094f),rubber,rounded);
             var boot = part.legLoom.boot = Child(inspection,"Boot channel",default);
@@ -48,10 +36,18 @@ namespace BORis
             Piece(boot,"Ankle saddle",new(0,.151f,.016f),new(.104f,.084f,.073f),rubber,rounded);
             Piece(boot,"Sole channel",new(0,.071f,.026f),new(.076f,.084f,.043f),jade,rounded);
             part.armLoom.cuff = Piece(inspection,"Cuff channel",default,new(.065f,1,.054f),jade,rounded);
+            part.armLoom.Inside(mount);
+            part.armLoom.Inside(part.armLoom.cuff);
+            part.legLoom.Inside(part.hipSeat);
+            part.legLoom.Inside(part.isolator);
+            part.legLoom.Inside(boot);
         }
 
         void BuildSection(LimbLoom loom,bool leg)
         {
+            // Rails and drives share the chest coordinate system, but each
+            // group of parts belongs to just one inspection view.
+            int first = inspection.childCount;
             loom.upper = RailSection(leg,cream,true);
             loom.lower = RailSection(leg,jade,false);
             loom.root = Gearbox(leg ? "Hip" : "Shoulder");
@@ -66,6 +62,7 @@ namespace BORis
                 Disc(loom.sensor,"Sensor rim",new(0,0,-.082f),.047f,.004f,dark);
                 loom.lens = Disc(loom.sensor,"Grip readback",new(0,0,-.087f),.031f,.003f,signal).GetComponent<Renderer>();
             }
+            for (int i=first;i<inspection.childCount;i++) loom.Inside(inspection.GetChild(i));
         }
 
         Section RailSection(bool leg,Material paint,bool upper)

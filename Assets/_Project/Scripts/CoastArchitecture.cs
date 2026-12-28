@@ -6,9 +6,20 @@ namespace BORis
     {
         Transform coast, bench, lamp, planter, wood, conveyor, arm, car;
         Material mist;
+        Texture clouds;
+        internal Texture CloudVolume => clouds;
         MeshRenderer outlet;
-        Material wall, deck, fresh, iron, steel, zinc, ochre, black, glow, ivory, pane, oak, moss, clay;
-        const float Front=3.4f, InspectionX=-7.65f;
+        Material wall, rib, deck, fresh, iron, steel, zinc, ochre, black, glow, ivory, pane, oak, moss, clay;
+        const float JambAxis=5.88f, JambHalf=.878f, JambDepth=1.32f;
+        const float RibPitch=36f, RibHalf=1.4f, RibDepth=1.84f;
+        const float LowerLanding=24.85f, UpperLanding=51.4f;
+        const float HatchX=15.32f, HatchY=1.42f, HatchHalf=1.36f, HatchRise=1.242f;
+        const float Front=3.4f, ServiceOffset=8.44f, InspectionX=1.1f-ServiceOffset-1.53f;
+        const float WestWidth=4.24f, EastWidth=3.90f, DoorMargin=.81f, WalkDepth=1.15f;
+        const float SideLanding=27.12f, DoorFace=Front+.008f;
+        // Local offsets in the plane of the sloping replacement slab.
+        const float RepairHalfWidth=1.76f;
+        static readonly Vector4 RepairSockets=new(-14.55f,1.295f,RepairHalfWidth-.396f,.883f);
         static readonly Vector3 InspectionBay=new(InspectionX,1.68f,Front-.358f);
         static readonly Vector3 X=Vector3.right,Y=Vector3.up,Z=Vector3.forward;
         static readonly Quaternion Slope=Quaternion.Euler(-3,0,0);
@@ -18,7 +29,15 @@ namespace BORis
             var m = new Material(Resources.Load<Shader>("CoastPatina")){name=title};
             m.SetColor("_BaseColor",new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255));
             m.SetFloat("_Kind",kind);
+            m.SetFloat("_ServiceOffset",ServiceOffset);
+            m.SetVector("_Walk",new Vector4(WestWidth,EastWidth,DoorMargin,Front+WalkDepth-.043f));
+            m.SetFloat("_DoorFace",DoorFace);
+            m.SetVector("_RepairSockets",RepairSockets);
+            m.SetFloat("_RepairHalfWidth",RepairHalfWidth);
+            m.SetVector("_Hatch",new Vector4(HatchX,HatchY,HatchHalf,HatchRise));
+            m.SetVector("_Ribs",new Vector4(JambAxis,JambHalf,RibPitch,RibHalf));
             m.SetFloat("_Gloss",shine);
+            m.SetTexture("_CloudVolume",clouds);
             string prefix = "CoastPBR/"+(kind<3?"Concrete":"Metal");
             m.SetTexture("_BaseMap",Resources.Load<Texture2D>(prefix+"Color"));
             m.SetTexture("_BumpMap",Resources.Load<Texture2D>(prefix+"Normal"));
@@ -29,7 +48,9 @@ namespace BORis
         void Awake()
         {
             coast=transform.Find("Ocean frontage");
-            wall=FinishCoat("Weathered graphite concrete",0x626571,0,.21f);
+            clouds=coast.Find("Dusk").GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_CloudVolume");
+            wall=FinishCoat("Weathered graphite concrete",0x5b5f68,0,.19f);
+            rib=FinishCoat("Board-formed structural concrete",0x585a63,-1,.21f);
             deck=FinishCoat("Salt stained footing",0x81766b,1,.34f);
             fresh=FinishCoat("New precast",0x77797c,2,.25f);
             iron=FinishCoat("Blackened cast steel",0x474545,3,.37f);
@@ -37,7 +58,7 @@ namespace BORis
             zinc=FinishCoat("Galvanised steel",0xa09b90,3,.58f);
             ochre=FinishCoat("Oxidised yellow",0xc68636,4,.46f);
             black=FinishCoat("Rubber gaskets",0x212125,3,.08f);
-            ivory=FinishCoat("Ceramic cases",0xddd4b9,3,.41f);
+            ivory=FinishCoat("Ceramic cases",0xc4b999,3,.32f);
             clay=FinishCoat("Repainted oxide",0x9d4128,4,.32f);
             moss=FinishCoat("Coastal greens",0x678554,3,.23f);
             oak=new Material(Resources.Load<Material>("C07Surfaces/Oak")){name="Waxed oak"};
@@ -182,30 +203,47 @@ namespace BORis
 
         void Facade()
         {
-            // The structural envelope is continuous behind the panels. The
-            // original full-width backing plinth remains collision-only.
-            // A real reveal keeps the station behind glass, even at a grazing
-            // view along C-06. The existing physics wall remains continuous.
+            // Keep the original collision envelope for the closed plant. The visible
+            // skin has separate door reveals, a machine bay and a continuous plinth.
             void Slab(float l,float r,float b,float t)
                 => Box(wall,new((l+r)*.5f,(t+b)*.5f,Front-.11f),new(r-l,t-b,.22f));
+            void DoorBay(float l,float x,float r)
+            {
+                const float jamb=.65f;
+                Slab(l,x-jamb,-4.6f,4.4f);
+                Slab(x+jamb,r,-4.6f,4.4f);
+                Slab(x-jamb,x+jamb,-4.6f,0);
+                Slab(x-jamb,x+jamb,2.38f,4.4f);
+            }
+            Slab(-3.9f,6.1f,-4.6f,-.54f);
             float left=InspectionX-.613f,right=InspectionX+.613f;
             Slab(-423.9f,left,-4.6f,4.4f);
-            Slab(right,-3.9f,-4.6f,4.4f);
+            DoorBay(right,1.1f-ServiceOffset,-3.9f);
             Slab(left,right,-4.6f,.23f);
             // The lift parks behind a thin removable apron below the glass.
             Box(wall,new(InspectionX,.68f,Front-.009f),new(right-left,.9f,.018f));
             Slab(left,right,2.23f,4.4f);
-            Slab(6.1f,426.1f,-4.6f,4.4f);
+            // A recessed coiling door in an actual opening. The blocking
+            // collision wall and the inspector's track above are unchanged.
+            const float west=HatchX-HatchHalf, east=HatchX+HatchHalf;
+            DoorBay(6.1f,1.1f+ServiceOffset,west);
+            Slab(east,426.1f,-4.6f,4.4f);
+            Slab(west,east,-4.6f,HatchY-HatchRise);
+            Slab(west,east,HatchY+HatchRise,4.4f);
             Box(iron,new(1.1f,4.167f,3.156f),new(10.11f,.474f,.568f),.021f);
             for(int i=-11;i<=11;i++)
                 Box(wall,new(1.1f+i*36,154.172f,-5.02f),new(36.003f,300,1.14f),0,Slope);
-            for(int i=-10;i<=10;i++)
+            for(int i=-11;i<=10;i++)
+                Spine(1.1f+(i+.5f)*RibPitch,RibHalf,1.04f,RibDepth);
+            for(int s=-1;s<=1;s+=2)
             {
-                float x=1.1f+(i+.5f)*36;
-                if(i==0||i==-1)continue;
-                Buttress(x);
+                // Haunch above the canopy. The narrow foot leaves both
+                // sight lines along the glass free at eye height.
+                Spine(1.1f+JambAxis*s,JambHalf,.45f,JambDepth);
+                // Drip flashing turned down over the old glazing seal.
+                Box(iron,new(1.1f+s*2.625f,4.042f,3.49f),new(4.638f,.044f,.151f),.011f);
+                Box(steel,new(1.1f+s*2.625f,4.021f,3.559f),new(4.638f,.042f,.023f),.006f);
             }
-            Buttress(19.1f);Buttress(-16.9f);
             for(int i=0;i<3;i++) Bulkhead(new(-2.9f+4*i,4.162f,3.5f));
             for(int i=-31;i<=31;i++)
             {
@@ -215,37 +253,102 @@ namespace BORis
                 Box(glow,new(x,3.28f,3.624f),new(.52f,.067f,.042f));
             }
             Finish("Монолит • плиты и рёбра",coast);
-            Ladder(5.36f,4.4f,62,true);
-            Platform(6.93f,18.65f,2.45f,1.34f,access:-1);
-            Platform(6.86f,42.6f,2.32f,1.28f,access:-1);
-            for(int i=0;i<2;i++)Platform(18.94f,12+i*34,2.98f,1.38f,1.17f);
+            Ladder(5.36f,4.4f,UpperLanding+1.2f-4.4f,true);
+            // Service light runs on a narrow guide outside the ladder cage.
+            // Sloped coordinates keep the carriage at a constant stand-off.
+            Vector3 anchor=new(1.1f,4.4f,Front);
+            Vector3 Guide(float h)=>anchor+Slope*new Vector3(3.79f,h,.288f);
+            Box(iron,Guide(65),new(.057f,130,.115f),.009f,Slope);
+            Box(steel,Guide(65)+Slope*Z*.053f,new(.096f,130,.026f),.008f,Slope);
+            for(int j=0;j<33;j++)
+                Box(iron,Guide(.46f+4*j)-Slope*Z*.139f,new(.074f,.127f,.313f),.009f,Slope);
+            // Sealed line from the canopy into the C-07 service bay.
+            Vector3 pipe=anchor+Slope*new Vector3(3.218f,1.638f,.119f);
+            Vector3 rise=Slope*Y, normal=Slope*Z;
+            Vector3 heel=pipe-1.59f*rise;
+            Tube(ochre,heel,pipe,.054f,16);
+            Bend(steel,heel-.148f*normal,.148f*normal,-.148f*rise,.054f);
+            Vector3 inlet=heel-.148f*rise;
+            // Seal the return through the vertical face of the canopy.
+            Vector3 collar=new(inlet.x,inlet.y,3.44f);
+            Box(iron,collar,new(.249f,.211f,.038f),.014f);
+            Tube(steel,collar,collar+.052f*Z,.083f,20);
+            for(int k=-1;k<=1;k+=2)
+                Stud(collar+.098f*k*X+.019f*Z,Z,.012f);
+            Bend(ochre,pipe-.182f*X,.182f*X,.182f*rise,.054f);
+            Vector3 port=pipe+.182f*rise;
+            Tube(ochre,port-.182f*X,port-.521f*X,.054f,16);
+            Bend(steel,port-.521f*X-.102f*normal,.102f*normal,-.102f*X,.054f);
+            Tube(iron,port-.623f*X-.141f*normal,port-.623f*X-.081f*normal,.1f,16);
+            foreach(float dy in new[]{.278f,1.349f})
+            {
+                Vector3 clamp=pipe-rise*dy;
+                Box(iron,clamp-normal*.092f,new(.134f,.09f,.098f),.009f,Slope);
+                Tube(steel,clamp-rise*.034f,clamp+rise*.034f,.065f,16);
+            }
+            Platform(6.93f,LowerLanding,2.45f,1.34f,JambDepth,access:-1);
+            Platform(6.86f,UpperLanding,2.32f,1.28f,JambDepth,access:-1);
+            for(int i=0;i<2;i++)Platform(18.94f,16+i*39,2.98f,1.38f,RibDepth);
             Finish("Аварийные выходы и верхняя лестница",coast);
 
-            // Service identifiers are painted in the wall shader. They share
-            // the same edge loss and mineral runs as the horizontal stripe.
-            Vector3 anchor=new(1.1f,4.4f,3.4f);
-            Box(black,anchor+Slope*new Vector3(-9,2,.013f),new(6.018f,4.018f,.037f),.008f,Slope);
-            Box(fresh,anchor+Slope*new Vector3(-9,2,.027f),new(5.939f,3.94f,.102f),.023f,Slope);
+            // The repair sits between the cage and the bevel of the first
+            // structural rib. Leave the full seal exposed at both ends.
+            Vector3 replacement=anchor+Slope*new Vector3(RepairSockets.x,RepairSockets.y,0);
+            Box(black,replacement+.014f*normal,new(2*RepairHalfWidth+.087f,2.597f,.046f),.008f,Slope);
+            Box(fresh,replacement+.024f*normal,new(2*RepairHalfWidth,2.505f,.116f),.022f,Slope);
             for(int s=-1;s<=1;s+=2)
             for(int t=-1;t<=1;t+=2)
             {
-                var q=anchor+Slope*new Vector3(-9+2.71f*s,2+1.69f*t,.076f);
-                Tube(black,q,q+Z*.009f,.117f,16);
-                Tube(fresh,q+Z*.009f,q+Z*.015f,.096f,16);
+                // An annular ferrule, compressed dark seal and chamfered
+                // mineral cap. Keep the edge legible in a raking view.
+                var q=replacement+Slope*new Vector3(RepairSockets.z*s,RepairSockets.w*t,.080f);
+                Tube(iron,q,q+.026f*normal,.174f,24,.161f);
+                Tube(zinc,q+.024f*normal,q+.041f*normal,.151f,24,.142f);
+                Tube(black,q+.04f*normal,q+.047f*normal,.129f,24);
+                Tube(fresh,q+.046f*normal,q+.071f*normal,.106f,24,.089f);
             }
             Finish("C-06 • заменённая плита",coast);
         }
-        void Buttress(float x)
+        // The long cast faces and both arrises share vertices at the spring
+        // of the haunch. Keep the reveal continuous over the wall's 3° cant.
+        void Spine(float x,float half,float foot,float depth)
         {
-            Box(wall,new(x,1.48f,3.93f),new(2.48f,5.84f,1.24f),.078f);
-            Vector3 origin=new(x,4.4f,3.4f);
-            Box(wall,origin+Slope*new Vector3(0,150,.32f),new(2.48f,300,1.64f),.082f,Slope);
-            Box(iron,origin+Slope*new Vector3(0,150,1.09f),new(.11f,300,.14f),.024f,Slope);
+            var batch=Get(rib);
+            const float bevel=.087f;
+            Vector3 Corner(int i,float h,float projection)
+            {
+                float side=i<3?-1:1;
+                int j=i<3?i:5-i;
+                float dx=side*(j==2 ? half-bevel : half);
+                float z=j==0 ? -.08f : j==1 ? projection-bevel : projection;
+                var local=new Vector3(dx,h,z);
+                return new Vector3(x,4.4f,Front)+(h<0?local:Slope*local);
+            }
+            void Course(float bottom,float top,float from,float to)
+            {
+                var a=Corner(0,bottom,from);
+                var b=Corner(0,top,to);
+                for(int i=1;i<6;i++)
+                {
+                    var c=Corner(i,top,to);
+                    var d=Corner(i,bottom,from);
+                    var normal=Vector3.Cross(d-a,b-a).normalized;
+                    batch.Face(a,d,c,b,normal);
+                    a=d;b=c;
+                }
+            }
+            Course(-9,0,foot,foot);
+            Course(0,3.78f,foot,depth);
+            Course(3.78f,300,depth,depth);
         }
 
         void Bulkhead(Vector3 p)
         {
+            // Bring the back of the cast housing into contact with the
+            // concrete. Dome and cage share a continuous compressed seal.
+            Box(iron,p-.103f*Z,new(.447f,.207f,.158f),.024f);
             Box(iron,p,new(.58f,.26f,.19f),.052f);
+            Box(black,p+.088f*Z,new(.516f,.199f,.032f),.014f);
             Box(glow,p+Z*.107f,new(.47f,.168f,.091f),.038f);
             for(int i=-2;i<=2;i++)
             {
@@ -258,147 +361,367 @@ namespace BORis
         }
         void Ladder(float x,float y,float h,bool slope)
         {
-            Vector3 Point(float d,float t,float r) => new Vector3(x,y,3.4f)+(slope?Slope:Quaternion.identity)*new Vector3(d,t,r);
-            foreach(int sign in new[]{-1,1})
+            Quaternion tilt=slope ? Slope : Quaternion.identity;
+            Vector3 outward=tilt*Z, rise=tilt*Y;
+            Vector3 Point(float d,float t,float r) => new Vector3(x,y,Front)+tilt*new Vector3(d,t,r);
+            for(int sign=-1;sign<=1;sign+=2)
             {
                 float d=sign*.276f;
                 Tube(ochre,Point(d,0,.244f),Point(d,h,.244f),.031f);
                 for(float t=.4f;t<h;t+=1.8f)
                 {
-                    Tube(iron,Point(d,t,0),Point(d,t,.24f),.032f,8);
-                    Tube(iron,Point(d,t,-.015f),Point(d,t,.055f),.083f,8);
+                    Vector3 plate=Point(d,t,.015f);
+                    Tube(iron,plate,Point(d,t,.24f),.032f,8,caps:false);
+                    if(y+t<9)
+                    {
+                        Box(iron,plate,new(.119f,.228f,.041f),.009f,tilt);
+                        for(int k=-1;k<=1;k+=2)Stud(plate+.021f*outward+.078f*k*rise,outward,.014f);
+                        Tube(steel,Point(d,t,.035f),Point(d,t,.095f),.055f,10,.035f);
+                        Tube(iron,Point(d,t-.044f,.244f),Point(d,t+.044f,.244f),.042f,10);
+                    }
+                    else Box(iron,plate,new(.118f,.209f,.044f),0,tilt);
+                }
+                if(!slope)
+                {
+                    Vector3 basePlate=Point(d,.012f,.244f);
+                    Box(iron,basePlate,new(.121f,.024f,.196f),.005f);
+                    for(int k=-1;k<=1;k+=2)Stud(basePlate+.012f*Y+k*.066f*Z,Y,.014f);
+                    Tube(steel,Point(d,0,.244f),Point(d,.117f,.244f),.049f,12,.041f);
+                    Tube(iron,Point(d,h-.068f,.244f),Point(d,h+.081f,.244f),.04f);
                 }
             }
             for(float t=.226f;t<h;t+=.296f)
-                Tube(ochre,Point(-.274f,t,.244f),Point(.274f,t,.244f),.021f,8,-1,false);
-            // The straight cage starts above head clearance, then follows
-            // the inclined wall without an opening between the two flights.
-            float first=slope?1.15f:2.48f;
-            Vector3 outward=slope ? Slope*Z : Z;
-            for(float t=first;t<h;t+=1.64f)
+                Tube(ochre,Point(-.274f,t,.244f),Point(.274f,t,.244f),.021f,y+t<12?8:5,caps:false);
+
+            // Flat bent straps around three continuous staves. The rectangular
+            // section catches the sky at grazing angles without a round pipe sweep.
+            var hoops=Get(ochre);
+            if(!slope)Cage(2.48f,h-.638f,false);
+            else if(y+h*rise.y>UpperLanding)
             {
-                foreach(int s in new[]{-1,1})
-                    Tube(iron,Point(s*.276f,t,.244f),Point(s*.334f,t,.244f),.029f,8);
-                Bend(ochre,Point(0,t,.244f),-X*.333f,outward*.58f,.019f,Mathf.PI,12);
+                // An open side exit on both maintenance decks. Neither a
+                // hoop nor a vertical strap crosses the step to the landing.
+                float t=(LowerLanding-y)/rise.y;
+                Cage(.28f,t-.17f,false);
+                Cage(t+2.12f,(UpperLanding-y)/rise.y-.17f,false);
             }
-            for(int i=1;i<=3;i++)
+            else Cage(.206f,(SideLanding-y)/rise.y-.17f,true);
+
+            void Cage(float first,float last,bool splice)
             {
-                float angle=i*Mathf.PI/4;
-                float u=.333f*Mathf.Cos(angle),z=.244f+.58f*Mathf.Sin(angle);
-                Vector3 start=Point(u,slope?0:first,z);
-                if(!slope)
+                int count=Mathf.CeilToInt((last-first)/1.64f);
+                for(int ring=0;ring<=count;ring++)
                 {
-                    // The next inclined section is rotated around the wall line.
-                    Vector3 joint=new Vector3(x,y+h,3.4f)+Slope*new Vector3(u,0,z);
-                    Tube(iron,Point(u,h,z),joint,.015f,6);
+                    float t=Mathf.Lerp(first,last,(float)ring/count);
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        Box(iron,Point(s*.306f,t,.244f),new(.078f,.065f,.047f),0,tilt);
+                        if(y+t<9)Stud(Point(s*.321f,t,.267f),outward,.012f);
+                    }
+                    int segments=y+t<14?16:8;
+                    var centre=Point(0,t,.244f);
+                    var half=.026f*rise;
+                    var a=centre+.341f*X;
+                    var b=centre+.327f*X;
+                    for(int j=1;j<=segments;j++)
+                    {
+                        float theta=Mathf.PI*j/segments;
+                        var across=X*Mathf.Cos(theta);
+                        var along=outward*Mathf.Sin(theta);
+                        var c=centre+.341f*across+.588f*along;
+                        var d=centre+.327f*across+.574f*along;
+                        var normal=Vector3.Cross(rise,c-a).normalized;
+                        hoops.Face(a-half,c-half,c+half,a+half,normal);
+                        hoops.Face(b-half,d-half,d+half,b+half,-normal);
+                        hoops.Face(a+half,b+half,d+half,c+half,rise);
+                        hoops.Face(a-half,b-half,d-half,c-half,-rise);
+                        a=c;b=d;
+                    }
                 }
-                Tube(iron,start,Point(u,h,z),.015f,6);
+                for(int i=1;i<=3;i++)
+                {
+                    float angle=i*Mathf.PI/4;
+                    float u=.334f*Mathf.Cos(angle),z=.244f+.581f*Mathf.Sin(angle);
+                    if(!slope)
+                    {
+                        var joint=new Vector3(x,y+h,Front)+Slope*new Vector3(u,0,z);
+                        Tube(iron,Point(u,h,z),joint,.018f,6);
+                    }
+                    Tube(iron,Point(u,splice?0:first,z),Point(u,slope?last:h,z),.015f,6);
+                }
             }
         }
         void Platform(float x,float y,float width,float depth,float offset=0,int access=0)
         {
-            Vector3 p=new(x,y,Front+offset-Mathf.Max(0,y-4.4f)*.05241f);
-            if(y>0)
+            bool near=y==0;
+            Vector3 normal=near ? Z : Slope*Z;
+            // Keep decks level and seat anchors on the sloping face of the rib.
+            Vector3 p=new(x,y,Front+(offset-normal.y*(y-4.4f))/normal.z);
+            if(!near)
             {
                 Box(iron,p+Slope*new Vector3(0,1.02f,.008f),new(1.115f,2.035f,.116f),.018f,Slope);
                 Box(steel,p+Slope*new Vector3(0,1.01f,.066f),new(1.005f,1.93f,.042f),.013f,Slope);
-                Bulkhead(p+Slope*new Vector3(0,2.39f,.119f));
+                var light=p+Slope*new Vector3(0,2.39f,.119f);
+                if(y<20)Bulkhead(light);
+                else
+                {
+                    Box(iron,light-.052f*normal,new(.58f,.26f,.19f),0,Slope);
+                    Box(glow,light+.067f*normal,new(.47f,.168f,.09f),0,Slope);
+                }
             }
-            Box(iron,p+new Vector3(0,-.104f,depth*.5f),new(width,.2f,depth+.08f),.014f);
-            Box(steel,p+new Vector3(0,-.01f,depth*.5f),new(width+.05f,.024f,depth+.11f),.006f);
-            // Folded toe guard and bolted return plates keep dropped hardware on the walk.
-            Vector3 lip=p+(depth-.077f)*Z;
-            Box(iron,lip+.067f*Y,new(width,.134f,.018f),.004f);
-            Box(steel,lip+.134f*Y,new(width,.011f,.034f),.003f);
-            for(int s=-1;s<=1;s+=2)
+
+            // Recessed channel webs between the top plate and lower flange.
+            // Leave the frame open underneath so the braces read against the sea.
+            float half=width*.5f;
+            Vector3 lip=p+Z*depth;
+            float cut=near?.006f:0;
+            Box(iron,lip-Y*.09f,new(width,.147f,.067f),cut);
+            Box(steel,lip-Y*.17f,new(width+.05f,.022f,.133f),cut);
+            Box(iron,p+new Vector3(0,-.084f,.054f),new(width,.143f,.103f),cut);
+            if(near)
             {
-                float length=depth-(s==access ? .845f : .08f);
-                Box(iron,lip+(width*.5f-.087f)*X*s+.067f*Y-.5f*length*Z,new(.017f,.134f,length),.003f);
-                foreach(float height in new[]{.036f,.096f})
-                    Stud(lip+(width*.5f-.133f)*X*s+height*Y+.012f*Z,Z,.015f);
+                // Recessed transverse drainage slot with narrow load-bearing bars.
+                Box(steel,p+Z*(depth*.5f-.092f)-Y*.01f,new(width+.05f,.024f,depth-.112f),cut);
+                Box(steel,lip-Z*.019f-Y*.01f,new(width+.05f,.024f,.148f),cut);
+                Box(black,lip-Z*.12f-Y*.039f,new(width,.014f,.084f));
+                for(float u=.03f;u<width;u+=.071f)
+                    Box(iron,lip+X*(u-half)-Z*.12f-Y*.01f,new(.012f,.024f,.064f));
             }
+            else Box(steel,p+Z*(depth*.5f)-Y*.01f,new(width+.05f,.024f,depth+.11f));
             for(int i=-1;i<=1;i++)
             {
-                Vector3 a=p+i*width*.42f*X;
-                Box(iron,a+new Vector3(0,-.477f,.048f),new(.13f,.884f,.162f),.009f);
-                Tube(steel,a+new Vector3(0,-.81f,.112f),a+new Vector3(0,-.197f,depth*.87f),.083f,6);
-                Stud(a+new Vector3(0,-.114f,depth+.042f),Z,.041f);
-                Vector3 edge=p+i*(width*.5f-.056f)*X+Z*(depth-.043f);
-                Tube(steel,edge,edge+Y*1.01f,.025f);
-                Tube(iron,edge,edge+Y*.098f,.046f);
-                foreach(float k in new[]{.39f,.7f,1.01f})
+                var rim=p+X*((half-.059f)*i);
+                Box(iron,rim+Z*(depth*.5f)-Y*.091f,new(.068f,.144f,depth),cut);
+                Box(steel,rim+Z*(depth*.5f-.017f)-Y*.165f,new(.136f,.018f,depth-.047f),cut);
+                // On a buttress, keep the anchors inside the face bevels.
+                float spread=offset==JambDepth ? .53f : offset==RibDepth ? .96f : half-.095f;
+                var a=p+i*spread*X;
+                var tilt=near?Quaternion.identity:Slope;
+                Box(iron,a+tilt*new Vector3(0,-.671f,.047f),new(.19f,1.22f,.14f),cut,tilt);
+                if(offset>0)Box(iron,a+Z*depth*.5f-Y*.106f,new(.093f,.17f,depth));
+                var heel=a+tilt*new Vector3(0,-1.097f,.098f);
+                var knee=a+new Vector3(0,-.134f,depth-.13f);
+                var brace=knee-heel;
+                Box(steel,(heel+knee)*.5f,new(.096f,.124f,brace.magnitude),near?.012f:0,
+                    Quaternion.LookRotation(brace));
+                if(near)
                 {
-                    if(i==0)Tube(zinc,edge-X*(width*.5f-.04f)+Y*k,edge+X*(width*.5f-.04f)+Y*k,.019f);
-                    else
+                    // Through bolts, forked gusset plates and a concrete anchor.
+                    Stud(a+new Vector3(0,-1.209f,.1165f),Z,.028f);
+                    Stud(a+new Vector3(0,-.094f,depth+.034f),Z,.032f);
+                    var faces=Get(iron);
+                    for(int s=-1;s<=1;s+=2)
                     {
-                        float gap=i==access ? .832f : 0;
-                        Tube(steel,edge+Y*k,edge-Z*(depth-gap)+Y*k,.019f);
-                        if(gap>0&&k>1)
-                            Tube(steel,edge-Z*(depth-gap),edge-Z*(depth-gap)+Y*k,.026f);
-                        if(gap==0)Tube(iron,edge-Z*(depth-.086f)+Y*k,edge-Z*(depth+.043f)+Y*k,.043f,10);
+                        Vector3 side=s*X;
+                        var q=heel+.058f*side;
+                        var bottom=q-.095f*Y;
+                        var top=q+.343f*Y;
+                        var tip=top+.438f*Z;
+                        faces.Face(bottom,top,tip,tip,side);
+                        faces.Face(bottom-.012f*side,top-.012f*side,tip-.012f*side,tip-.012f*side,-side);
+                        faces.Face(bottom,tip,tip-.012f*side,bottom-.012f*side,(-Y+Z).normalized);
+                        faces.Face(top,tip,tip-.012f*side,top-.012f*side,Y);
+                        Stud(q+.101f*Y+.109f*Z,side,.026f);
                     }
                 }
-                Tube(iron,edge+Y*.927f,edge+Y*1.026f,.032f);
+            }
+
+            int segments=near?10:6;
+            // Continuous rails with sleeves at each post and a low folded kerb.
+            Vector3 front=lip-Z*.043f;
+            float span=half-.056f;
+            Box(iron,lip+.027f*Y-.012f*Z,new(width,.057f,.016f),cut);
+            void Stanchion(Vector3 foot)
+            {
+                Box(iron,foot+.014f*Y,new(.132f,.028f,.127f),cut);
+                Tube(steel,foot,foot+Y*1.014f,.026f,segments,caps:!near);
+                Tube(iron,foot+.026f*Y,foot+.095f*Y,.044f,segments,.034f);
+                if(!near)return;
+                for(int s=-1;s<=1;s+=2)
+                    Stud(foot+.028f*Y+.045f*s*X+.038f*s*Z,Y,.011f);
+                for(int j=1;j<=3;j++)
+                {
+                    var joint=foot+Y*(.077f+.311f*j);
+                    Tube(iron,joint-.035f*Y,joint+.03f*Y,.032f,10);
+                    Stud(joint+.031f*Z,Z,.01f);
+                }
+            }
+            for(int i=-1;i<=1;i++)Stanchion(front+i*span*X);
+            if(offset==JambDepth)
+            {
+                // A dogleg from the ladder to the seaward face of the rib.
+                // The narrow return clears both the cage and the lift guide.
+                var corner=p-half*X;
+                var rear=corner-X*.68f-Z*(offset-.85f);
+                var outer=corner-X*.68f+Z*.802f;
+                var stub=corner+X*.056f+Z*.802f;
+                Box(steel,(rear+outer)*.5f+X*.328f-Y*.013f,new(.663f,.032f,outer.z-rear.z));
+                Box(steel,rear+.887f*X+.209f*Z-.017f*Y,new(.458f,.032f,.418f));
+                Box(iron,(rear+outer)*.5f-Y*.1f,new(.079f,.178f,outer.z-rear.z));
+                for(int k=0;k<2;k++)
+                {
+                    var root=(k==0?rear:outer)+.651f*X-Y*.104f;
+                    Box(iron,root,new(1.35f,.144f,.107f));
+                }
+                Stanchion(rear);Stanchion(outer);
+                for(int k=1;k<=3;k++)
+                {
+                    var rail=(.077f+.311f*k)*Y;
+                    Tube(steel,outer+rail,rear+rail,.024f,6,caps:false);
+                    Tube(steel,outer+rail,stub+rail,.024f,6,caps:false);
+                }
+            }
+            for(int j=1;j<=3;j++)
+            {
+                Vector3 bar=front+(.077f+.311f*j)*Y;
+                Tube(zinc,bar-X*span,bar+X*span,j==3?.026f:.015f,segments,caps:false);
+            }
+            for(int s=-1;s<=1;s+=2)
+            {
+                bool open=s==access;
+                Vector3 edge=front+span*s*X;
+                float length=depth-(open?.845f:.08f);
+                Box(iron,edge+.026f*Y-.5f*length*Z+.045f*s*X,new(.017f,.055f,length),cut);
+                if(open||!near)Stanchion(edge-length*Z);
+                if(near)
+                {
+                    Stanchion(edge-.5f*length*Z);
+                    for(int k=0;k<=2;k++)Stud(edge+new Vector3(.030f*s,-.092f,-k*length*.5f),s*X,.027f);
+                }
+                for(int j=1;j<=3;j++)
+                {
+                    var start=edge+Y*(.077f+.311f*j);
+                    var end=start-Z*length;
+                    if(!open && near)
+                    {
+                        end-=Z*.037f;
+                        Tube(iron,end-.008f*Z,end+.054f*Z,.047f,segments,.038f);
+                    }
+                    Tube(steel,start,end,j==3?.026f:.015f,segments,caps:false);
+                }
             }
         }
 
         void Service(int sign)
         {
-            float x=1.1f+sign*7.22f;
+            float x=1.1f+sign*ServiceOffset;
             Vector3 p=new(x,0,Front);
-            if(sign<0) Platform(x-1.26f,0,4.14f,1.36f);
-            else Platform(x+1.1f,0,3.85f,1.36f);
-            Box(iron,p+new Vector3(0,1.207f,.062f),new(1.4f,2.47f,.15f),.022f);
-            Box(black,p+new Vector3(0,1.16f,.14f),new(1.262f,2.34f,.027f),.007f);
-            Box(steel,p+new Vector3(0,1.16f,.163f),new(1.21f,2.299f,.041f),.012f);
-            foreach(float y in new[]{.25f,1.184f,2.082f})
-            {
-                var hinge=p+new Vector3(.605f,y,.196f);
-                Box(iron,hinge+new Vector3(-.025f,.059f,-.009f),new(.184f,.089f,.022f),.005f);
-                Tube(iron,hinge,hinge+Y*.127f,.026f);
-                Tube(zinc,hinge+Y*.052f,hinge+Y*.061f,.027f);
-                Stud(hinge+new Vector3(-.078f,.057f,.002f),Z,.013f);
-            }
+            float width=sign<0?WestWidth:EastWidth;
+            Platform(x+sign*(width*.5f-DoorMargin),0,width,WalkDepth);
+            // Inward-swinging weather door. The outer stop seals on three sides;
+            // the pivots are on the dry side, clear of the narrow access deck.
+            Box(steel,p+new Vector3(0,.017f,-.065f),new(1.30f,.034f,.33f),.006f);
+            Box(iron,p+new Vector3(0,2.34f,-.093f),new(1.30f,.08f,.258f),.009f);
+            Box(iron,p+new Vector3(0,2.39f,.024f),new(1.40f,.102f,.064f),.009f);
+            Box(black,p+new Vector3(0,2.304f,.009f),new(1.21f,.036f,.041f),.005f);
             for(int side=-1;side<=1;side+=2)
-                for(int i=0;i<5;i++) Stud(p+new Vector3(.657f*side,.16f+.546f*i,.138f),Z,.013f);
-            Box(iron,p+new Vector3(-.508f,1.01f,.202f),new(.092f,.25f,.032f),.011f);
-            Tube(ochre,p+new Vector3(-.508f,1.08f,.21f),p+new Vector3(-.508f,1.08f,.285f),.023f);
-            Tube(ochre,p+new Vector3(-.508f,1.08f,.285f),p+new Vector3(-.346f,1.08f,.285f),.021f);
-            Bulkhead(p+new Vector3(0,2.786f,.129f));
+            {
+                Box(iron,p+new Vector3(.623f*side,1.167f,-.093f),new(.054f,2.266f,.258f),.006f);
+                Box(iron,p+new Vector3(.652f*side,1.17f,.024f),new(.096f,2.34f,.064f),.009f);
+                Box(black,p+new Vector3(.594f*side,1.16f,.009f),new(.029f,2.28f,.041f),.004f);
+                for(int i=0;i<5;i++)Stud(p+new Vector3(.657f*side,.16f+.538f*i,.056f),Z,.013f);
+            }
+            var leaf=new Vector3(x,0,DoorFace);
+            Box(steel,leaf+new Vector3(0,1.167f,-.034f),new(1.18f,2.252f,.068f),.009f);
+            Box(black,leaf+new Vector3(0,.043f,-.03f),new(1.176f,.018f,.05f),.003f);
+            Box(iron,leaf+new Vector3(-.508f,1.01f,.017f),new(.092f,.25f,.035f),.011f);
+            Tube(ochre,leaf+new Vector3(-.508f,1.08f,.028f),leaf+new Vector3(-.508f,1.08f,.105f),.023f);
+            Tube(ochre,leaf+new Vector3(-.508f,1.08f,.105f),leaf+new Vector3(-.346f,1.08f,.105f),.021f);
+            var light=p+new Vector3(0,2.786f,.129f);
+            Bulkhead(light);
+            // Short lead into a sealed gland. Keep it on the door side
+            // of the riser so that a lamp can be changed in place.
+            var lead=light-X*(.255f*sign)-Z*.054f;
+            Tube(iron,lead,lead-sign*.072f*X,.042f);
+            Tube(black,lead-sign*.062f*X,lead-sign*.167f*X,.019f);
+            Bend(black,lead-sign*.167f*X-.069f*Z,.069f*Z,-.069f*sign*X,.019f);
+            Tube(steel,lead-sign*.236f*X-.036f*Z,lead-sign*.236f*X-.088f*Z,.044f);
             float ladder=x+(sign<0?-2.98f:2.658f);
             Ladder(ladder,0,4.4f,false);
-            Ladder(ladder,4.4f,22.8f,true);
-            Platform(ladder+sign*1.62f,27.12f,2.51f,1.18f,access:-sign);
+            Ladder(ladder,4.4f,(SideLanding+1.2f-4.4f)/(Slope*Y).y,true);
+            // Both landings lie west of their ladder. To the east of C-08
+            // the moving seam gauge and its suspension need a clear shaft.
+            Platform(ladder-1.62f,SideLanding,2.51f,1.18f,access:1);
             Vector3 elbow=p+new Vector3(sign<0?-2.42f:1.923f,2.72f,.142f);
-            Tube(ochre,elbow,elbow-Y*3.51f,.064f);
+            // Turn the return into the wall above the deck header and its anchors.
+            Vector3 returnBend=elbow-Y*2.39f;
+            Tube(ochre,elbow,returnBend,.064f,16);
+            Bend(ochre,returnBend-Z*.133f,Z*.133f,-Y*.133f,.064f);
+            Tube(iron,returnBend-Y*.133f-Z*.094f,returnBend-Y*.133f-Z*.168f,.113f,16);
             Bend(ochre,elbow-X*(sign*.22f),X*(sign*.22f),Y*.22f,.064f);
-            Tube(ochre,elbow-X*(sign*.22f)+Y*.22f,elbow-X*(sign*1.46f)+Y*.22f,.064f);
-            Tube(steel,elbow-X*(sign*1.46f)+Y*.22f,elbow-X*(sign*1.46f)+Y*.22f-Z*.154f,.084f);
+            var flange=elbow-X*(sign<0?-1.46f:1.12f)+Y*.22f;
+            Tube(ochre,elbow-X*(sign*.22f)+Y*.22f,flange,.064f);
+            Tube(steel,flange,flange-Z*.154f,.084f);
+            Tube(iron,flange-Z*.145f,flange-Z*.109f,.129f,20);
+            for(int i=0;i<6;i++)
+                Stud(flange-Z*.109f+Quaternion.AngleAxis(60*i,Z)*X*.106f,Z,.011f);
+            // Unpainted replacement spool between the two old pipe ends.
+            var spool=flange+X*(sign*.538f);
+            Tube(steel,spool-X*.183f,spool+X*.183f,.066f,18);
+            for(int k=-1;k<=1;k+=2)
+            {
+                var ring=spool+X*(k*.192f);
+                Tube(iron,ring-X*.026f,ring+X*.026f,.084f,16);
+                Tube(zinc,ring-X*.01f,ring+X*.01f,.086f,16);
+            }
             for(int j=0;j<3;j++)
             {
-                Vector3 at=elbow-Y*(.36f+.985f*j);
+                Vector3 at=elbow-Y*(.36f+.876f*j);
                 Tube(steel,at,at-Y*.09f,.078f);
                 Box(iron,at-Z*.084f,new(.16f,.165f,.156f),.017f);
+                Box(iron,at-.045f*Y-.137f*Z,new(.285f,.139f,.047f),.008f);
+                for(int k=-1;k<=1;k+=2)
+                    Stud(at-.045f*Y-.114f*Z+X*(k*.109f),Z,.016f);
             }
-            if(sign==1)
-            {
-                var a=new Vector3(14.8f,1.32f,3.49f);
-                Box(iron,a,new(2.91f,2.69f,.208f),.027f);
-                Box(black,a+.11f*Z,new(2.72f,2.51f,.025f));
-                for(int i=0;i<21;i++)Box(steel,a+new Vector3(0,(i-10)*.118f,.129f),new(2.64f,.105f,.044f),.012f);
-                Box(iron,a-1.168f*Y+.19f*Z,new(2.91f,.123f,.23f),.018f);
-                foreach(int k in new[]{-1,1})
-                    Bend(steel,a+X*(k*1.23f)+Y*1.48f+Z*.069f,X*.129f,Y*.166f,.034f,6.283185f,20);
-            }
+            if(sign==1) EquipmentHatch();
             else
             {
                 Vector3 v=new(-12.1f,1.975f,3.47f);
                 Box(black,v,new(1.37f,.925f,.146f),.013f);
+                Box(steel,v+.481f*Y+.035f*Z,new(1.553f,.062f,.247f),.009f);
+                for(int j=-1;j<=1;j+=2)
+                {
+                    var jamb=v+.702f*j*X+.039f*Z;
+                    Box(iron,jamb,new(.072f,.943f,.185f),.012f);
+                    for(int k=-1;k<=1;k+=2) Stud(jamb+.349f*k*Y+.093f*Z,Z,.016f);
+                }
                 for(int i=0;i<7;i++)Box(steel,v+new Vector3(0,.353f-.119f*i,.091f),new(1.291f,.06f,.12f),.006f,Quaternion.Euler(25,0,0));
                 foreach(int k in new[]{-1,1})foreach(int h in new[]{0,1})
                     Stud(new(-13.93f+k*.73f,1.22f+h*.56f,3.4f),Z,.044f);
             }
             Finish(sign<0?"C-06 • доступ в цех":"C-08 • пост смены оборудования",coast);
+        }
+
+        void EquipmentHatch()
+        {
+            var a=new Vector3(HatchX,HatchY,Front);
+            // Overlapping slats roll up behind the lintel. End guides,
+            // rubber wipe and sill keep the bottom rail clear of the spray.
+            Box(black,a-.193f*Z,new(2.8f,2.56f,.058f));
+            for(int i=-10;i<=10;i++)
+            {
+                var seam=a+.118f*i*Y-.121f*Z;
+                Box(steel,seam,new(2.67f,.117f,.049f),.012f);
+                Box(iron,seam-.047f*Y+.026f*Z,new(2.67f,.015f,.014f),.004f);
+            }
+            Box(iron,a+1.30f*Y-.044f*Z,new(3.06f,.193f,.317f),.022f);
+            Box(steel,a+1.389f*Y+.035f*Z,new(3.15f,.03f,.258f),.009f);
+            Box(iron,a-1.233f*Y-.046f*Z,new(2.96f,.132f,.345f),.016f);
+            Box(zinc,a-1.195f*Y+.134f*Z,new(2.97f,.061f,.053f),.009f);
+            for(int k=-1;k<=1;k+=2)
+            {
+                var rail=a+1.359f*k*X-.064f*Z;
+                Box(iron,rail,new(.144f,2.445f,.28f),.016f);
+                Box(steel,rail+.138f*Z,new(.121f,2.421f,.026f),.007f);
+                for(int i=-3;i<=3;i++) Stud(rail+.355f*i*Y+.152f*Z,Z,.015f);
+                // Forged lifting eyes mounted to an independent pair of
+                // through-bolted plates in the concrete above the shutter.
+                var foot=a+k*1.218f*X+1.672f*Y;
+                Box(iron,foot+.024f*Z,new(.297f,.323f,.079f),.016f);
+                for(int j=-1;j<=1;j+=2) Stud(foot+j*.113f*Y+.064f*Z,Z,.021f);
+                Tube(steel,foot+.061f*Z,foot+.16f*Z,.076f,14,.064f);
+                Bend(iron,foot+.29f*Z,.145f*Z,.15f*Y,.037f,2*Mathf.PI,16);
+            }
         }
 
         void Cabinet()
@@ -412,7 +735,7 @@ namespace BORis
                 Box(iron,p+Y*(i*.584f)+Z*(.467f-reveal*.5f),new(1.328f,.078f,reveal),.016f);
                 Box(black,p+X*(i*.599f)+Z*.435f,new(.025f,1.12f,.048f),.006f);
                 Box(black,p+Y*(i*.534f)+Z*.435f,new(1.189f,.024f,.048f),.006f);
-                Box(steel,p+X*(i*.548f)-Y*.451f+Z*.201f,new(.049f,1.998f,.041f),.009f);
+                Box(steel,p+X*(i*.562f)-Y*.451f+Z*.201f,new(.049f,1.998f,.041f),.009f);
                 for(int j=-1;j<=1;j++)
                     Stud(p+X*(j*.59f)+Y*(i*.584f)+Z*.468f,Z,.014f);
             }
@@ -444,22 +767,33 @@ namespace BORis
                 for(int j=-1;j<=1;j+=2)Stud(junction+new Vector3(i*.413f,-.895f+.094f*j,.142f),Z,.012f);
             }
             Finish("C-06 • смотровое окно",coast);
-            Box(iron,p+new Vector3(0,-.462f,.19f),new(1.04f,.044f,.289f),.009f);
+            // The lift passes behind the apron (local Z .34). Keep the
+            // spindle rim 14 mm inside it, even during the downstroke.
+            Box(iron,p+new Vector3(0,-.462f,.185f),new(1.04f,.044f,.272f),.009f);
             for(int k=-1;k<=1;k+=2)
             {
-                Vector3 q=p+X*(k*.236f-.055f)+Z*.19f;
-                Box(ivory,q-Y*.309f,new(.278f,.281f,.232f),.055f);
-                Tube(iron,q-Y*.192f,q-Y*.112f,.082f);
-                Box(ivory,q-Y*.038f,new(.318f,.228f,.264f),.061f);
-                Box(black,q-Y*.041f+Z*.121f,new(.243f,.104f,.038f),.017f);
-                foreach(int s in new[]{-1,1})
+                var q=p+X*(k*.217f-.145f)+Z*.226f;
+                // Register the casing on a spindle and leave the side sockets open.
+                Tube(steel,q-Y*.441f,q-Y*.389f,.1f,14,.083f);
+                Box(ivory,q-Y*.286f,new(.248f,.238f,.152f),.043f);
+                Tube(iron,q-Y*.185f,q-Y*.079f,.068f);
+                Tube(zinc,q-.149f*Y,q-.125f*Y,.082f,14);
+                Box(black,q-.055f*Y,new(.263f,.148f,.141f),.044f);
+                Box(ivory,q+.006f*Y,new(.283f,.122f,.163f),.044f);
+                Box(steel,q-.123f*Y,new(.222f,.022f,.116f),.006f);
+                for(int s=-1;s<=1;s+=2)
                 {
-                    Tube(steel,q+X*(s*.116f)-Y*.25f,q+X*(s*.197f)-Y*.25f,.069f);
-                    Tube(zinc,q+X*(s*.116f)-Y*.035f,q+X*(s*.173f)-Y*.035f,.046f);
+                    var hub=q+X*(s*.116f)-Y*.252f;
+                    Tube(steel,hub,hub+s*X*.041f,.066f,14);
+                    Tube(black,hub+s*X*.04f,hub+s*X*.044f,.045f);
+                    Tube(zinc,hub+s*X*.044f,hub+s*X*.05f,.022f);
+                    Stud(q+new Vector3(.073f*s,-.322f,.076f),Z,.01f);
                 }
+                for(int slot=-1;slot<=1;slot++)
+                    Box(iron,q+new Vector3(.033f*slot,-.247f,.076f),new(.014f,.061f,.008f));
             }
             conveyor=Finish("C-06 • заготовки",coast,p);
-            Vector3 pivot=p+new Vector3(-.302f,.454f,.19f);
+            Vector3 pivot=p+new Vector3(-.202f,.454f,.217f);
             Box(steel,pivot+.064f*Y,new(.119f,.116f,.103f),.01f);
             Tube(iron,pivot-Z*.084f,pivot+Z*.084f,.076f,18);
             Tube(ochre,pivot,pivot+new Vector3(.219f,-.189f,0),.06f);
@@ -470,9 +804,14 @@ namespace BORis
             for(int i=-1;i<=1;i+=2)
                 Tube(iron,elbow+new Vector3(i*.031f,-.106f,0),elbow+new Vector3(i*.061f,-.173f,0),.014f);
             arm=Finish("C-06 • захват",coast,pivot);
-            Tube(glow,new(4,19,4.3f),new(4,19.09f,4.3f),.081f);
-            car=Finish("Лампа обслуживания",coast,new(4,19,4.3f));
+            var sled=LiftPosition(14.1f);
+            Box(iron,sled,new(.175f,.307f,.133f),.024f,Slope);
+            Tube(steel,sled,sled+.111f*Z,.08f,16);
+            Tube(glow,sled+.111f*Z,sled+.153f*Z,.062f,16,.053f);
+            car=Finish("Лампа обслуживания",coast,sled);
         }
+
+        static Vector3 LiftPosition(float height)=>new Vector3(4.89f,4.4f,Front)+Slope*new Vector3(0,height,.391f);
 
         void Update()
         {
@@ -482,8 +821,7 @@ namespace BORis
             if(conveyor.gameObject.activeSelf!=(travel>0))conveyor.gameObject.SetActive(travel>0);
             conveyor.localPosition=InspectionBay-.91f*(1-travel)*Y;
             arm.localRotation=Quaternion.Euler(0,0,t<5||t>14?0:-12f+12*Mathf.Cos((t-5)*Mathf.PI*2/3));
-            float h=18.5f+(Time.time*.26f)%114;
-            car.localPosition=new(5.36f,h,4.32f-(h-4.4f)*.0524f);
+            car.localPosition=LiftPosition(14.1f+Mathf.PingPong(Time.time*.26f,114));
         }
 
         void BalconyObjects()

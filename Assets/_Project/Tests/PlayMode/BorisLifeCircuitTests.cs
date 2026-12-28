@@ -9,6 +9,135 @@ using UnityEngine.UI;
 public sealed partial class BorisLifeTests
 {
     [UnityTest]
+    public IEnumerator BatteryIgnoresParkedBenchPlugAndReleasesOnlyTheHeadCatch()
+    {
+        yield return Tap(keys.cKey);
+        var external = chest.Find("Bench plug");
+        var supply = chest.Find("Heartbeat").GetComponent<Renderer>();
+        var lit = supply.sharedMaterial;
+        var plug = chest.Find("Head plug");
+        var bolt = chest.Find("Behind flanges/Head interlock/Catch");
+        var caption = stand.Find("Bench controls/Pack and controller/Label").GetComponent<Text>();
+        var original = external.localPosition;
+        yield return Tap(keys.bKey);
+        var parked = external.localPosition;
+        Assert.That(Vector3.Distance(parked,original),Is.GreaterThan(.03f));
+        yield return PlayInput.Click(At(external));
+        Assert.That(supply.sharedMaterial,Is.SameAs(lit));
+        Assert.That(external.localPosition,Is.EqualTo(parked));
+        Assert.That(bolt.gameObject.activeInHierarchy);
+
+        PlayInput.Move(mouse,At(chest));
+        yield return null;
+        PlayInput.Set(keys.leftShiftKey,true);
+        yield return new WaitForSeconds(.32f);
+        PlayInput.Move(mouse,At(plug));
+        yield return null;
+        yield return null;
+        var locked = bolt.localPosition;
+        Assert.That(caption.text,Does.Contain("Стопор закрыт"));
+        Frame("battery-locked");
+        yield return Tap(keys.hKey);
+        Assert.That(bolt.localPosition.x,Is.GreaterThan(locked.x+.02f));
+        Assert.That(supply.sharedMaterial,Is.SameAs(lit));
+        Assert.That(caption.text,Does.Contain("Стопор открыт"));
+        Frame("battery-released");
+        yield return PlayInput.Click(At(plug));
+        yield return Tap(keys.hKey);
+        PlayInput.Move(mouse,At(plug));
+        yield return null;
+        yield return null;
+        Assert.That(caption.text,Does.Contain("До контакта   есть").And.Contain("После   нет"));
+        Frame("battery-break");
+        PlayInput.Set(keys.leftShiftKey,false);
+        yield return new WaitForSeconds(.32f);
+        yield return Tap(keys.bKey);
+        Assert.That(external.localPosition,Is.EqualTo(original));
+        yield return PlayInput.Click(At(external));
+        Assert.That(supply.sharedMaterial,Is.Not.SameAs(lit));
+    }
+
+    [UnityTest]
+    public IEnumerator BatteryLocksHeadPlugOnTheSupplySideOfTheGap()
+    {
+        yield return Tap(keys.cKey);
+        var plug = chest.Find("Head plug");
+        var seat = plug.localPosition;
+        var fan = chest.Find("Cooling fan");
+        var before = chest.Find("Head feed").GetComponent<LineRenderer>();
+        var after = chest.Find("Collar feed").GetComponent<LineRenderer>();
+        var live = before.sharedMaterial;
+        yield return Tap(keys.gKey);
+        var cold = before.sharedMaterial;
+        Assert.That(cold,Is.Not.SameAs(live));
+
+        yield return Tap(keys.bKey);
+        yield return ClickBranch(plug,seat,true);
+        Assert.That(before.sharedMaterial,Is.SameAs(live));
+        Assert.That(after.sharedMaterial,Is.SameAs(live));
+        yield return Tap(keys.hKey);
+        Assert.That(before.sharedMaterial,Is.SameAs(cold));
+        Assert.That(after.sharedMaterial,Is.SameAs(cold));
+        yield return ClickBranch(plug,seat,false);
+        var withdrawn = plug.localPosition;
+        yield return Tap(keys.hKey);
+        var angle = fan.localRotation;
+        yield return PlayInput.Click(At(plug));
+        Assert.That(plug.localPosition,Is.EqualTo(withdrawn));
+        Assert.That(before.sharedMaterial,Is.SameAs(live));
+        Assert.That(after.sharedMaterial,Is.SameAs(cold));
+        Assert.That(Quaternion.Angle(fan.localRotation,angle),Is.GreaterThan(1f));
+        Frame("battery-head-gap");
+
+        yield return Tap(keys.hKey);
+        yield return ClickBranch(plug,seat,true);
+        Assert.That(after.sharedMaterial,Is.SameAs(cold));
+        yield return Tap(keys.hKey);
+        Assert.That(after.sharedMaterial,Is.SameAs(live));
+        yield return Tap(keys.gKey);
+        Assert.That(before.sharedMaterial,Is.SameAs(cold));
+        yield return Tap(keys.gKey);
+        Assert.That(after.sharedMaterial,Is.SameAs(live));
+    }
+
+    [UnityTest]
+    public IEnumerator BatteryHeadIsolationKeepsHandsLiveAndDiscardsMissedCalls()
+    {
+        yield return Tap(keys.cKey);
+        yield return Tap(keys.bKey);
+        var plug = chest.Find("Head plug");
+        var seat = plug.localPosition;
+        var eye = face.Find("Eye").GetComponent<Renderer>();
+        var voice = stand.Find("Bench controls/Voice").GetComponent<Text>();
+        var left = stand.Find("Left of frame/Grip");
+        var right = stand.Find("Right of frame/Grip");
+        yield return Tap(keys.hKey);
+        var pose = face.localRotation;
+        Vector3 a = left.position, b = right.position;
+        yield return Tap(keys.leftArrowKey);
+        yield return Tap(keys.spaceKey);
+        yield return new WaitForSeconds(.44f);
+        Assert.That(eye.enabled,Is.False);
+        Assert.That(plug.localPosition,Is.EqualTo(seat));
+        Assert.That(Vector3.Distance(left.position,a),Is.GreaterThan(.15f));
+        Assert.That(Vector3.Distance(right.position,b),Is.GreaterThan(.15f));
+        Frame("battery-hands-only");
+        yield return new WaitForSeconds(.8f);
+        Assert.That(face.localRotation,Is.EqualTo(pose));
+
+        yield return Tap(keys.hKey);
+        yield return new WaitForSeconds(2.1f);
+        Assert.That(eye.enabled);
+        Assert.That(Mathf.Abs(face.forward.x),Is.LessThan(.01f));
+        Assert.That(voice.text,Is.Empty);
+        yield return Tap(keys.rightArrowKey);
+        yield return new WaitForSeconds(2.1f);
+        Assert.That(-face.forward.x,Is.GreaterThan(.45f));
+        Assert.That(voice.text,Does.Contain("Мастер"));
+        Frame("battery-new-call");
+    }
+
+    [UnityTest]
     public IEnumerator EveryCabinetBundleTerminatesOnItsTwoContacts()
     {
         yield return Tap(keys.cKey);

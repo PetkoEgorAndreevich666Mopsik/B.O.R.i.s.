@@ -40,7 +40,7 @@ float BasinHeight(float2 p)
 
 float Swell(float2 p,float t,out float2 slope)
 {
-    WaveField sampleField=Ocean(p,t);
+    WaveField sampleField=Ocean(p,t,_WakeTime+(t-_Time.y));
     slope=sampleField.slope;
     return sampleField.height;
 }
@@ -49,7 +49,9 @@ float Spill(float t)
 {
     float2 unused;
     float level = _WaterLevel + Swell(float2(2.24,10.38), t, unused);
-    return smoothstep(-.972,-.874,level);
+    // Only the portion crossing the surveyed sill drives a bore. Once the
+    // inlet is drowned the head difference vanishes and both sides move together.
+    return smoothstep(-.948,-.867,level) * (1-smoothstep(-.927,-.788,_WaterLevel));
 }
 
 #endif

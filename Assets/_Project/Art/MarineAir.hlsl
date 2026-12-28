@@ -21,4 +21,13 @@ float3 MarineFog()
 {
     return lerp(float3(.46,.43,.49),float3(.47,.56,.62),_BorisSky.x)*(1-.914*_BorisSky.y);
 }
+
+// A single sea-level fog bank for water, walls, vessels and harbour works.
+// Start in front of the player so the near rail keeps its contact contrast.
+// Low mist thins toward the lantern and upper factory panels.
+float MarineTransmission(float eyeDistance, float worldHeight, float density)
+{
+    float column = lerp(1.07,.78,smoothstep(1,18,worldHeight));
+    return exp(-max(eyeDistance-3.5,0)*.023*density*column);
+}
 #endif

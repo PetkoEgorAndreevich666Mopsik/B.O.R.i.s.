@@ -202,6 +202,8 @@ namespace BORis
             var root = hud.transform;
             leftPlug = Label(root, "Left plug", -424, 196, 264, 19, true);
             rightPlug = Label(root, "Right plug", 424, 196, 264, 19, true);
+            sourceButton = Label(root, "Power source", -485, -218, 210, 17, true);
+            branchButton = Label(root, "Head branch", 490, -218, 210, 17, true);
             inputPlug = Label(root, "Main plug", -270, 320, 250, 19, true);
             serviceSwitch = Label(root, "Service", 270, 320, 250, 19, true);
             handTest = Label(root, "Test hands", 0, 320, 270, 19, true);

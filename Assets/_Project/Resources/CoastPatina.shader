@@ -6,8 +6,16 @@ Shader "BORis/Coast patina"
         _BaseMap("Photometric base", 2D)="white" {}
         _BumpMap("Relief", 2D)="bump" {}
         _Rough("Roughness", 2D)="gray" {}
+        [HideInInspector] _CloudVolume("Cloud density",3D)="white" {}
         _Kind("Surface",Float)=0
         _Gloss("Gloss",Float)=.3
+        [HideInInspector] _ServiceOffset("Service axis", Float)=8.44
+        [HideInInspector] _Walk("Landing widths, door margin, post line",Vector)=(4.24,3.9,.81,4.507)
+        [HideInInspector] _DoorFace("Closed door Z", Float)=3.408
+        [HideInInspector] _RepairSockets("Repair centre and socket offsets",Vector)=(-14.55,1.295,1.364,.883)
+        [HideInInspector] _RepairHalfWidth("Repair half width",Float)=1.76
+        [HideInInspector] _Ribs("Jamb centre, half width, column pitch, half width",Vector)=(5.88,.878,36,1.4)
+        [HideInInspector] _Hatch("Equipment opening",Vector)=(15.32,1.42,1.36,1.242)
         [HideInInspector] _Fittings ("Balcony",Vector)=(0,0,0,0)
         [HideInInspector] _Cull ("Cull",Float)=2
         [HideInInspector] _Cutoff ("Cutout",Float)=0
@@ -27,13 +35,23 @@ Shader "BORis/Coast patina"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             CBUFFER_START(UnityPerMaterial)
             float4 _BaseColor;
-            float _Kind, _Gloss;
-            float4 _Fittings;
+            float _Kind, _Gloss, _ServiceOffset;
+            float4 _Fittings,_Ribs,_Hatch;
+            float4 _Walk,_RepairSockets;
+            float _DoorFace,_RepairHalfWidth;
             CBUFFER_END
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
             TEXTURE2D(_Rough); SAMPLER(sampler_Rough);
             float4 _BorisSky,_BorisCoast,_BorisAir;
+            float4 _BorisMoon;
+            float3 _BorisSun;
+            TEXTURE3D(_CloudVolume); SAMPLER(sampler_CloudVolume);
+            #include "../Art/CoastalSky.hlsl"
+            #undef sun
+            #undef DAY
+            #undef NIGHT
+            #undef STORM
             struct V {float4 clip:SV_POSITION; float3 p:TEXCOORD0; float3 n:TEXCOORD1;};
             V Vert(float3 p:POSITION,float3 n:NORMAL)
             {
@@ -94,57 +112,181 @@ Shader "BORis/Coast patina"
                 float3 w=normalize(cross(n,u));u=cross(w,n);
                 float2 uv=a.y>max(a.x,a.z) ? p.xz : (a.x>a.z ? p.zy : p.xy);
                 float2 tex=uv*lerp(.365,1.2,metal);
+                // Break the short repeat on the long cast faces. Keep the
+                // normal, colour and roughness in register across a pour.
+                if(_Kind<.5)
+                {
+                    float2 warp=float2(noise2(uv*.47),noise2(uv*.31+31));
+                    tex=uv*float2(.295,.248)+.165*(warp-.5);
+                }
                 float3 grain=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,tex).rgb;
                 float rough=SAMPLE_TEXTURE2D(_Rough,sampler_Rough,tex).r;
                 float2 micro=UnpackNormal(SAMPLE_TEXTURE2D(_BumpMap,sampler_BumpMap,tex)).xy;
                 float2 pp=float2(p.x-1.1,p.y-4.4);
+                float service=abs(pp.x)-_ServiceOffset;
+                float doorX=1.1+sign(pp.x)*_ServiceOffset;
                 float runs=noise2(uv*float2(2.7,.145))*.56+noise2(uv*float2(18,.56))*.44;
                 float grit=noise2(uv*93)*.55+noise2(uv*18)*.32+noise2(uv*4.1)*.13;
                 float3 albedo=_BaseColor.rgb*lerp(1,clamp(grain*float3(3.15,4.13,6.18),.35,1.9),.86);
                 float ao=1, edgePaint=0;
                 float diffWidth=max(.0035,.63*fwidth(pp.x)+.4*fwidth(pp.y));
-                if(_Kind<.5||(_Kind>1.5&&_Kind<2.5))
+                // Continuous cast spines have cold joints, not panel seams.
+                // Measure their side faces along the canted wall; world Z alone
+                // would drag the streaks sideways toward the top of the tower.
+                float cant=max(0,pp.y)*.05241;
+                float relief=p.z+cant-3.4;
+                float jambDist=abs(abs(pp.x)-_Ribs.x)-_Ribs.y;
+                float ribDist=abs(frac(pp.x/_Ribs.z)-.5)*_Ribs.z-_Ribs.w;
+                float returnDist=min(jambDist,ribDist);
+                if(_Kind<-.5)
+                {
+                    float2 form=float2(lerp(pp.x,relief,step(.64,a.x)),pp.y);
+                    float mixLine=frac((form.y+.16)/12);
+                    float liftJoint=12*min(mixLine,1-mixLine);
+                    float wash=noise2(form*float2(3.7,.165))*.68+noise2(form*float2(19,.52))*.32;
+                    float seam=1-smoothstep(.003,.024+diffWidth,liftJoint);
+                    ao*=1-.41*seam*(1-smoothstep(.028,.36,diffWidth));
+                    ao*=lerp(.34,1,smoothstep(-.12,.84,relief));
+                    float patina=smoothstep(.62,.82,wash+.18*(grit-.5));
+                    float formAge=noise2(float2(p.x*.21,p.y*.084));
+                    albedo*=.72+.35*wash+.16*noise2(form*.44)+.16*(formAge-.5);
+                    albedo+=float3(.039,.036,.032)*patina;
+                    albedo*=lerp(1,.66,step(.82,a.x));
+                    albedo=lerp(albedo,float3(.038,.056,.022),.76*(1-smoothstep(-.51,1.27,p.y+wash*.53)));
+                }
+                else if(_Kind<.5||(_Kind>1.5&&_Kind<2.5))
                 {
                     float2 q=pp/float2(6,4);
-                    // A single wide lintel over the glazing keeps the number
-                    // clear of vertical panel joints.
-                    if(abs(pp.x)<6)q.x=pp.x/12+.5;
-                    float2 edge=(.5-abs(frac(q)-.5))*float2(6,4);
+                    // Full central panel between half-width returns. No seam
+                    // crosses the C-07 stencil or the inspector's 4 m course.
+                    float width=6;
+                    if(abs(pp.x)<6)
+                    {
+                        if(abs(pp.x)<3)q.x=pp.x/6+.5;
+                        else { width=3;q.x=pp.x/3; }
+                    }
+                    float2 edge=(.5-abs(frac(q)-.5))*float2(width,4);
                     float seam=min(edge.x,edge.y);
                     float pin=length(edge-.146);
                     float nearDetail=1-smoothstep(.035,.36,diffWidth);
-                    ao*=1-.68*nearDetail*(1-smoothstep(.008,.049+diffWidth,seam));
-                    ao*=1-.4*nearDetail*(1-smoothstep(.029,.045+diffWidth,pin));
+                    // New panel has its own real seals and lifting plugs.
+                    float repair=step(1.5,_Kind);
+                    float oldDetail=nearDetail*(1-repair);
+                    ao*=1-.72*oldDetail*(1-smoothstep(.008,.032+diffWidth,seam));
+                    ao*=1-.5*oldDetail*(1-smoothstep(.032,.049+diffWidth,pin));
+                    ao*=1-.25*oldDetail*(1-smoothstep(.002,.01+diffWidth,abs(pin-.064)));
                     float runoff=.38*runs+.25*noise2(uv*float2(38,.75))+.37*noise2(uv*float2(.49,.252));
                     float scale=smoothstep(.566,.76,runoff+.06*(grit-.5));
-                    float repair=step(1.5,_Kind);
                     float belowJoint=1-smoothstep(.04,1.27,4*frac(1-q.y));
-                    albedo*=.845+.19*randomCell(floor(q))+.13*(runs-.54);
+                    // Replaced precast is one panel, including the continuous
+                    // repair stripe. It must not inherit a second random grid.
+                    float pour=lerp(randomCell(floor(q)),.48,repair);
+                    float cloud=noise2(uv*.62)+.44*(noise2(uv*2.7)-.5);
+                    // Different batches have a distinct aggregate and porosity.
+                    // Keep the variation inside a pour. Water and lime cross it.
+                    float age=(1-repair)*(.31+.69*randomCell(floor(q)+41.53));
+                    float mottling=noise2(uv*float2(1.23,.82)+pour*5+float2(runs,cloud)*.31);
+                    float weathering=.57*mottling+.27*cloud+.16*grit;
+                    float chalk=smoothstep(.53,.73,weathering+.17*(runs-.5));
+                    float damp=1-smoothstep(.26,.49,weathering+.12*(runs-.5));
+                    albedo*=.756+.326*pour+.225*(runs-.54)+.26*(cloud-.5);
+                    albedo*=1-.35*age*damp;
+                    albedo+=float3(.056,.049,.041)*chalk*age;
+                    rough=saturate(rough+.14*age*(chalk-damp));
+                    albedo*=lerp(float3(.96,.98,1.027),float3(1.06,1,.945),pour);
+                    // A rolled seal catches light along only one lip of a joint.
+                    float2 lip=abs(edge-.034);
+                    float catchLight=1-smoothstep(.002,.012+diffWidth,min(lip.x,lip.y));
+                    albedo+=.036*catchLight*oldDetail*step(.5,frac(edge.x<edge.y?q.x:q.y));
+                    // Rain leaches lime at seams and leaves an oxide trail
+                    // directly beneath each old embedded fixing.
+                    float fall=4*frac(1-q.y);
+                    float trail=abs(edge.x-.146+.035*(grit-.5)+.045*(runs-.5));
+                    float seep=(1-smoothstep(.018,.09+diffWidth,trail))*smoothstep(.1,.24,fall)*(1-smoothstep(.24,2.08,fall));
+                    float runoffTail=smoothstep(.16,.28,fall)*(1-smoothstep(.27,2.65,fall));
+                    float rill=(1-smoothstep(.036,.168+diffWidth,trail))*runoffTail;
+                    albedo*=1-.28*rill*oldDetail*(.23+runs);
+                    albedo=lerp(albedo,float3(.08,.036,.018),.74*oldDetail*seep);
+                    albedo+=float3(.075,.064,.052)*scale*oldDetail*(.32+.68*belowJoint);
                     albedo*=1+.066*scale*nearDetail-.39*smoothstep(.62,.8,1-runoff)*belowJoint*(1-repair);
                     // Chips and residue decay with distance, unlike the wide
                     // discolouration around each precast panel.
-                    albedo*=1-.11*(1-smoothstep(.025,.3,seam))*(.32+runs);
-                    float2 bevel=nearDetail*(1-smoothstep(.008,.041+diffWidth,edge))*sign(frac(q)-.5);
+                    albedo*=1-.17*oldDetail*(1-smoothstep(.025,.23,seam))*(.32+runs);
+                    float2 bevel=oldDetail*(1-smoothstep(.008,.041+diffWidth,edge))*sign(frac(q)-.5);
                     micro+=bevel*.45;
-                    float y=p.y+grit*.12+runs*.62;
-                    albedo=lerp(albedo,float3(.057,.078,.037),.87*(1-smoothstep(-.21,1.14,y)));
+                    float y=p.y+.12*grit+.55*(runs-.52)+.51*(cloud-.5);
+                    float splash=1-smoothstep(-.28,1.46,y);
+                    float bloom=1-smoothstep(-.27,.81,y+.28*scale);
+                    albedo*=1-.37*splash;
+                    albedo=lerp(albedo,float3(.043,.062,.02)*(.7+.58*grit),.78*bloom);
                     albedo+=float3(.045,.04,.033)*scale*(1-smoothstep(.1,2.8,p.y));
                     float mark=abs(p.y-5.72)-.176;
                     if(abs(pp.x)<3&&p.y>6&&p.y<8.4)
-                        mark=min(mark,stencil(float2(-pp.x,p.y-7.07)/1.27,7));
+                        mark=min(mark,stencil(float2(-pp.x,p.y-7.09)/float2(1.5,1.91),7));
                     float coverage=(1-smoothstep(-diffWidth,diffWidth,mark))*step(.9,n.z);
-                    float loss=smoothstep(.253,.462,grit+.116*(runs-.55)+.3*repair);
-                    float3 paint=lerp(float3(.52,.245,.052),float3(.66,.312,.043),repair);
+                    float flake=grit+.18*(runs-.55)+.22*(cloud-.5);
+                    float loss=smoothstep(.263,.447,flake+.27*repair);
+                    float3 paint=lerp(float3(.447,.197,.036),float3(.623,.287,.047),repair);
                     albedo=lerp(albedo,paint*(.72+grain.g),coverage*loss*(.88+.12*repair));
-                    float side=abs(frac((pp.x+18)/36)-.5)*36;
-                    ao*=1-.43*(1-smoothstep(1.17,1.91,18-side))*step(p.z,3.42-max(0,p.y-4.4)*.0524);
+                    float haunch=saturate(pp.y/3.78);
+                    float depth=lerp(lerp(1.04,1.84,haunch),lerp(.45,1.32,haunch),step(jambDist,ribDist));
+                    ao*=.42+.58*smoothstep(-.055,depth*.69,returnDist);
+                    // Dried salts and dark run-off under the old panel bed.
+                    float2 socketPlane=pp-_RepairSockets.xy;
+                    float2 jointLine=socketPlane+float2(0,1.299);
+                    float apron=(1-smoothstep(-.02,.136,abs(jointLine.x)-_RepairHalfWidth))*step(jointLine.y,0)
+                                *smoothstep(-1.8,.01,jointLine.y+.45*(grit-.5));
+                    albedo+=float3(.084,.074,.068)*apron*scale;
+                    albedo*=1-.24*apron*(1-runs);
+                    // Contact under the protruding replacement and the cage brackets.
+                    float plug=box2(socketPlane,float2(_RepairHalfWidth+.034,1.29));
+                    if(repair>.5)
+                    {
+                        float2 d=abs(socketPlane)-_RepairSockets.zw;
+                        float gap=length(d);
+                        float bed=1-smoothstep(.09,.108,relief);
+                        ao*=1-.62*bed*(1-smoothstep(.151,.22+diffWidth,gap));
+                        float dripY=_RepairSockets.w-socketPlane.y;
+                        float bleed=1-smoothstep(.03,.125+diffWidth,abs(d.x+.045*(runs-.5)));
+                        albedo*=1-.22*bleed*bed*smoothstep(.1,.21,dripY)*(1-smoothstep(.21,.83,dripY));
+                    }
+                    ao*=1-.48*(1-repair)*(1-smoothstep(-.018,.123,plug));
+                    float rung=min(abs(pp.x-4.26),abs(service-(pp.x<0?2.98:2.658)));
+                    ao*=1-.20*(1-smoothstep(.16,.57,rung))*smoothstep(.44,1.17,p.y);
                     if(p.y<4.4)
                     {
+                        // Old rectangular equipment pad behind the four orphaned
+                        // anchors. Water follows the studs down to the tide line.
+                        float2 old=p.xy-float2(-13.93,1.5);
+                        float pad=box2(old,float2(.819,.361));
+                        float drip=smoothstep(.028,.064,abs(abs(old.x)-.73)+.028*(grit-.5));
+                        float below=1-smoothstep(.26,.294,old.y);
+                        float stain=(1-drip)*below*smoothstep(-1.24,-.27,old.y+.52*(runs-.5));
+                        albedo*=1+.28*(1-smoothstep(.0,.038,pad));
+                        albedo=lerp(albedo,float3(.115,.045,.016),.74*stain);
+                        // Faded ventilation arrows point along the wall.
+                        float cy=abs(p.y-2.156);
+                        float cx=-p.x-12.96-.52*(.104-cy);
+                        float chevron=abs(frac(cx/.182)-.5)*.182;
+                        float ink=step(0,cx)*step(cx,.546)*(1-smoothstep(.092,.113,cy))
+                                  *(1-smoothstep(.01,.028+diffWidth*.5,chevron));
+                        albedo=lerp(albedo,float3(.51,.236,.046),ink*.74*smoothstep(.25,.5,grit));
                         ao*=.64+.36*smoothstep(-1,1.5,p.y);
-                        float door=box2(float2(abs(pp.x)-7.22,p.y-1.21),float2(.695,1.22));
-                        float window=box2(p.xy-float2(-7.65,1.68),float2(.685,.64));
+                        float door=box2(float2(service,p.y-1.21),float2(.695,1.22));
+                        float window=box2(p.xy-float2(1.1-_ServiceOffset-1.53,1.68),float2(.685,.64));
                         ao*=.44+.56*smoothstep(0,.194,min(door,window));
-                        float pipeX=p.x<0?-8.54:10.243;
+                        float duct=box2(p.xy-float2(-12.1,1.975),float2(.735,.495));
+                        float cover=box2(p.xy-float2(1.1-_ServiceOffset-1.53,.785),float2(.49,.174));
+                        ao*=.55+.45*smoothstep(-.022,.161,min(duct,cover));
+                        float fromSill=saturate((p.y-.94)*1.34);
+                        float tail=1-smoothstep(.055,.21,abs(abs(p.x+12.1)-.7+.037*(runs-.5)));
+                        albedo*=1-.47*tail*fromSill*step(p.y,1.55);
+                        float2 gap=p.xy-_Hatch.xy;
+                        float reveal=box2(gap,_Hatch.zw);
+                        ao*=.35+.65*smoothstep(.016,.225,reveal);
+                        float brine=1-smoothstep(.032,.125,abs(abs(gap.x)-1.218+.053*(runs-.5)));
+                        albedo=lerp(albedo,float3(.093,.045,.019),brine*.59*smoothstep(.36,1.65,gap.y)*step(gap.y,1.68));
+                        float pipeX=doorX+(p.x<0?-2.42:1.923);
                         ao*=1-.23*(1-smoothstep(0,.155,abs(p.x-pipeX)))*(1-smoothstep(2.75,2.94,p.y));
                     }
                 }
@@ -184,9 +326,19 @@ Shader "BORis/Coast patina"
                 {
                     albedo=_BaseColor.rgb*clamp(.53+grain*float3(3.6,5.2,6.8),.57,1.38);
                     float exposed=1-smoothstep(.19,.32,grit+.18*(runs-.57));
+                    // Do not carry marine corrosion through the glass onto the
+                    // clean parts or tooling travelling on the indoor line.
+                    if(abs(p.x-(1.1-_ServiceOffset-1.53))<.611 && p.z<3.4)exposed=0;
                     albedo*=1+painted*(.19*(grit-.52)+.19*(runs-.52));
                     albedo=lerp(albedo,lerp(float3(.097,.052,.035),float3(.05,.039,.032),painted),exposed*.84);
-                    float doorX=p.x<0?-6.12:8.32;
+                    // Exposed sill and lintel stay brighter than the deep slats.
+                    if(abs(p.x-_Hatch.x)<_Hatch.z && abs(p.y-_Hatch.y)<_Hatch.w && p.z<3.395)
+                    {
+                        float2 edge=_Hatch.zw-abs(p.xy-_Hatch.xy);
+                        ao*=.49+.38*smoothstep(0,.21,min(edge.x,edge.y));
+                        albedo*=.69+.22*runs;
+                    }
+                    // The door stencil and its contact shadows share the same axis.
                     if(abs(p.y)<.12 && p.z>3.12)
                     {
                         // Grating and side landings use steel. Their contact
@@ -201,24 +353,26 @@ Shader "BORis/Coast patina"
                         }
                         else
                         {
-                            float centre=p.x<0?-7.38:9.42;
-                            float span=p.x<0?2.014:1.869;
+                            float halfWidth=.5*(p.x<0?_Walk.x:_Walk.y);
+                            float centre=doorX+sign(pp.x)*(halfWidth-_Walk.z);
+                            float span=halfWidth-.056;
                             float dx=abs(p.x-centre);
-                            float foot=length(float2(min(dx,abs(dx-span)),p.z-4.717));
+                            float foot=length(float2(min(dx,abs(dx-span)),p.z-_Walk.w));
                             ao*=.38+.62*smoothstep(.027,.162,foot+abs(p.y));
                             ao*=.32+.68*smoothstep(0,.53,p.z-3.47);
                         }
                     }
-                    if(abs(p.x-doorX)<.65 && abs(p.z-3.5835)<.003)
+                    if(abs(p.x-doorX)<.65 && abs(p.z-_DoorFace)<.003)
                     {
-                        float2 reveal=float2(.61,1.147)-abs(float2(p.x-doorX,p.y-1.16));
+                        float2 reveal=float2(.59,1.126)-abs(float2(p.x-doorX,p.y-1.167));
                         ao*=.39+.61*smoothstep(0,.105,min(reveal.x,reveal.y));
                         albedo*=.87+.17*runs;
                     }
-                    if(abs(p.z-3.5835)<.003&&abs(p.x-doorX)<.54&&abs(p.y-1.73)<.21)
+                    if(abs(p.z-_DoorFace)<.003&&abs(p.x-doorX)<.54&&abs(p.y-1.73)<.21)
                     {
                         float ink=stencil(float2(doorX-p.x,p.y-1.73)/.247,p.x<0?6:8);
-                        albedo=lerp(albedo,float3(.75,.423,.119),(.78+.22*grit)*(1-smoothstep(-.03,.03,ink)));
+                        float enamel=.54+.46*smoothstep(.208,.47,grit+.23*(runs-.5));
+                        albedo=lerp(albedo,float3(.75,.423,.119),enamel*(1-smoothstep(-.03,.03,ink)));
                     }
                 }
                 float pool=saturate(.33+n.y*.56+noise2(uv*.84)*.42-.37*rough);
@@ -235,14 +389,36 @@ Shader "BORis/Coast patina"
                 float diffuse=lerp(.092+.15*painted+.15*abs(n.y),.69,day);
                 float3 col=albedo*(hemi+sun.color*sun.shadowAttenuation*facing*diffuse);
                 col+=sun.color*sun.shadowAttenuation*facing*pow(saturate(dot(n,halfDir)),exp2(4+7*gloss))*gloss*(.24+.52*metal+.46*wet);
+                // Warm grazing light skims the chamfers while the returns
+                // receive cooler light from the sea. Keep the daylight white.
+                float lowSun=(1-day)*(1-night)*(1-storm)*(1-_BorisCoast.z)*saturate(sun.direction.z*1.6);
+                if(_Kind<.5)
+                {
+                    float ridge=step(_Kind,-.5)*smoothstep(.16,.66,a.x)*smoothstep(.13,.68,a.z);
+                    float bounce=saturate(.18+.76*a.x)*smoothstep(.1,1.14,relief);
+                    col+=lowSun*float3(1,.39,.128)*(.041*ridge+.31*bounce*albedo);
+                    col+=.032*lowSun*float3(.85,.39,.18)*saturate(-n.x+.12)*(1-saturate(returnDist));
+                    col*=1-saturate(.122*reflection*abs(n.z));
+                    col*=lerp(1,float3(1.09,1.03,.95),lowSun);
+                    col*=1-.16*day;
+                }
                 float3 rr=reflect(-v,n);
                 float3 reflected=lerp(float3(.63,.258,.137),float3(.34,.52,.69),day)*saturate(.34+rr.y);
                 col+=reflected*(1-.82*night)*(.09+.8*reflection)*gloss*gloss;
                 float lamps=warm(float3(abs(pp.x)-4,p.y-4.116,p.z-3.564),.88)
                     +warm(float3(pp.x,p.y-4.116,p.z-3.564),.85)
-                    +warm(float3(abs(pp.x)-7.22,p.y-2.64,p.z-3.58),.83)
-                    +warm(p-float3(-7.46,2.07,3.32),.82);
+                    +warm(float3(service,p.y-2.64,p.z-3.58),.83)
+                    +warm(p-float3(1.1-_ServiceOffset-1.34,2.07,3.32),.82);
                 col+=float3(1,.43,.13)*lamps*(albedo*1.54+.012);
+                if(metal>.5&&abs(service)<3.96&&p.z<4.86)
+                {
+                    float doorDx=service;
+                    float drop=2.78-p.y;
+                    float beam=warm(float3(1.75*doorDx,0,p.z-3.6),.54+.28*saturate(drop));
+                    float shade=smoothstep(.008,.127,drop)*(1-smoothstep(.07,1.78,drop));
+                    float floorGlow=warm(float3(doorDx,p.y*2,p.z-3.79),1.25)*saturate(n.y);
+                    col+=float3(1,.398,.112)*(beam*shade*(.054+.71*albedo)+floorGlow*.096);
+                }
                 if(_Kind>.5&&_Kind<1.5)
                 {
                     // Same positions as the three fittings in Facade().
@@ -260,16 +436,49 @@ Shader "BORis/Coast patina"
                     col+=bounce*(1-.62*day)*(1-.86*flakes);
                     col+=float3(.122,.066,.017)*edgePaint*(.36+reflection)*(1-.8*night)*(1-flakes);
                 }
+                if(metal>.5)
+                {
+                    // Recessed behind the C-06 window, the workpieces receive
+                    // a pool of warm task light instead of direct sunlight.
+                    float2 bay=p.xy-float2(1.1-_ServiceOffset-1.53,1.68);
+                    if(p.z<3.4 && abs(bay.x)<.61 && abs(bay.y)<.58)
+                    {
+                        float cone=warm(float3(bay.x-.10,.47*bay.y,.23),.77);
+                        float facingLamp=saturate(.41+.48*n.y+.28*n.z+.27*n.x);
+                        col=col*.142+albedo*float3(.76,.475,.267)*(.23+.69*cone)*facingLamp;
+                    }
+                    // No hard black undersides or bright yellow bars up at
+                    // cloud height. Surface rust softens the distant railings.
+                    float high=smoothstep(6.2,22,p.y);
+                    if(abs(pp.x)>5.5 && painted>.5)
+                        col=lerp(col,col*float3(.64,.65,.78),.88-.38*wet);
+                    col=lerp(col,col*float3(.76,.69,.64),painted*high);
+                    col+=float3(.013,.014,.021)*high*saturate(-n.y)*(1-night);
+                }
                 col*=ao;
-                float haze=max(smoothstep(26,240-88*storm,dist),1-exp(-dist*_BorisCoast.z*.024));
-                float bank=noise2(float2(p.x*.024+_Time.y*.006,p.y*.017));
-                float height=smoothstep(76,202,p.y+(bank-.5)*47);
+                float haze=smoothstep(26,240-88*storm,dist);
+                float2 drift=float2(p.x*.021+_Time.y*.006,p.y*.015);
+                float bank=noise2(drift)*.69+noise2(3.21*drift+17)*.31;
+                float height=smoothstep(58,185,p.y+(bank-.5)*73);
                 float3 fogCol=lerp(float3(.17,.111,.16),float3(.194,.29,.42),day);
                 fogCol=lerp(fogCol,float3(.081,.119,.165),storm)*(1-.934*night);
+                float3 upperAir=lerp(float3(.252,.155,.191),float3(.41,.55,.685),day);
+                upperAir=lerp(upperAir,float3(.085,.132,.193),storm)*(1-.935*night);
+                fogCol=lerp(fogCol,upperAir*(.73+.52*bank),height);
                 // The distant flash should skim wet edges without bleaching
                 // the shaded grating or erasing the paint on the handrail.
                 float3 flash=_BorisAir.w*float3(.34,.52,.79)*(.039+.37*max(0,col));
-                return half4(lerp(col+flash,fogCol,max(haze,height)),1);
+                float3 wall=lerp(col+flash,fogCol,max(haze,height));
+                wall=lerp(MarineFog(),wall,MarineTransmission(dist,p.y,_BorisCoast.z));
+                // Only march clouds in the narrow strip where masonry
+                // disappears into the bank. No extra sky pass near the player.
+                [branch] if(p.y>42)
+                {
+                    float veil=smoothstep(57,156,p.y+(bank-.5)*74-12*storm);
+                    float cloud=veil*smoothstep(42,63,p.y);
+                    wall=lerp(wall,sky(-v),cloud);
+                }
+                return half4(wall,1);
             }
             ENDHLSL
         }

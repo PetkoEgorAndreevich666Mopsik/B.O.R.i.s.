@@ -61,11 +61,12 @@ namespace BORis
             float cutoff=Mathf.Lerp(690,18100,listener.Clarity*listener.Clarity);
             float rough=weather.Storm;
             float late=weather.Night;
+            float spill=life && Time.timeScale>0 ? life.SpillAccent : 0;
             for(int i=0;i<track.Length;i++)
             {
                 float level=i switch {
                     Surf=>.244f+.125f*rough-.064f*late, Machines=>.126f-.064f*late,
-                    Pool=>.132f+.025f*late, Rain=>.32f*Mathf.InverseLerp(.4f,.92f,rough)*(1-weather.Snow),
+                    Pool=>.132f+.025f*late+.032f*spill, Rain=>.32f*Mathf.InverseLerp(.4f,.92f,rough)*(1-weather.Snow),
                     Thunder=>.35f, Vessel=>.26f, Gull=>.093f, Valve=>.127f, _=>.072f };
                 WorkshopMix.Fade(track[i],level*gain,Time.unscaledDeltaTime*.45f,WorkshopMix.Channel.Ambience);
                 if(Mathf.Abs(cutoff-filters[i].cutoffFrequency)>11) filters[i].cutoffFrequency=cutoff;

@@ -4,18 +4,36 @@ namespace BORis
 {
     internal sealed partial class C07Workshop
     {
-        Light northBounce, benchBounce, gaugeBounce, ceilingBounce;
+        Light northBounce, benchBounce, gaugeBounce, ceilingBounce, westReveal, eastReveal;
+        MeshRenderer roof, roofShadow;
 
         // Secondary light only. The sun, moon, clock, main lamp and existing
         // glazing light remain under the control of their original circuits.
         void WorkshopBounce()
         {
+            // Workbench hides the ceiling for the overhead inspection camera.
+            // Retain the original roof's sun occlusion without restoring a mesh
+            // in the player's view or adding a collider to the picking rays.
+            var shell=GameObject.Find("Roof");
+            if(shell && shell.scene==gameObject.scene && shell.TryGetComponent(out roof) &&
+               shell.TryGetComponent<MeshFilter>(out var source))
+            {
+                var proxy=new GameObject("C-07 • тень перекрытия");
+                proxy.transform.SetParent(shell.transform,false);
+                proxy.AddComponent<MeshFilter>().sharedMesh=source.sharedMesh;
+                roofShadow=proxy.AddComponent<MeshRenderer>();
+                roofShadow.sharedMaterial=roof.sharedMaterial;
+                roofShadow.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
+                roofShadow.enabled=false;
+            }
             // Only set the initial cone here. Workbench takes ownership of
             // the aim and intensity for close inspections and restores both.
             var task=session.Opening.BenchLamp;
-            task.intensity=8.7f;
-            task.innerSpotAngle=33;
-            task.spotAngle=79;
+            // A broad pool catches both edges of the oak bench without
+            // clipping the centre of the mat or the top of the soldering jig.
+            task.intensity=5.45f;
+            task.innerSpotAngle=44;
+            task.spotAngle=91;
             task.shadowNearPlane=.19f;
             task.shadowStrength=.68f;
             task.shadowBias=.11f;
@@ -26,8 +44,15 @@ namespace BORis
                 new(.95f,1.25f,-1.3f),4.65f,105,39);
             gaugeBounce=Spot("Свет в простенке",new(-3.05f,2.29f,.76f),
                 new(-4.48f,1.67f,2.94f),4.72f,106,34);
-            ceilingBounce=Spot("Тёплый отсвет подвеса",new(.72f,2.48f,-1.69f),
-                new(.72f,3.88f,-.24f),4.3f,87,23);
+            ceilingBounce=Spot("Тёплый отсвет подвеса",new(.72f,2.52f,-1.69f),
+                new(.72f,3.98f,1.34f),6.4f,116,58);
+
+            // Broad, inward-facing spill from the two sides of the panorama.
+            // Keep the cones off the sea and let them graze the side walls.
+            westReveal=Spot("C-07 • свет у приёмки",new(-1.64f,2.87f,3.02f),
+                new(-5.28f,1.8f,-.45f),10.7f,111,46);
+            eastReveal=Spot("C-07 • свет у калибровки",new(3.91f,2.87f,3.02f),
+                new(6.66f,1.72f,-.38f),10.2f,111,44);
 
             Light Spot(string label,Vector3 position,Vector3 aim,float range,float width,float core)
             {
@@ -44,43 +69,50 @@ namespace BORis
             }
         }
 
-        void Update()
+        internal void BounceFromWindow(CoastalWeather.WindowLight window,bool mounted,bool inspecting,float flash)
         {
-            if (!northBounce || !session || !session.Opening) return;
+            if (!northBounce) return;
+            if(roofShadow) roofShadow.enabled=roof && roof.forceRenderingOff;
             var opening=session.Opening;
             var task=opening.BenchLamp;
-            var sky=Shader.GetGlobalVector("_BorisSky");
-            float clear=1-.47f*sky.z;
-            float aperture=opening.CurtainProgress;
-            float day=aperture*(1-sky.y)*clear;
             float main=opening.MainLightOn ? 1 : 0;
             float lit=task && task.isActiveAndEnabled ? 1 : 0;
-            Color cool=Color.Lerp(new(.758f,.856f,1),new(.829f,.891f,.974f),sky.z);
+            UpdateMetalReflections(window,main,mounted ? lit : 0,inspecting,flash);
+            float amber=window.amber;
+            float pearl=window.diffuse*(1-amber);
+            Color cool=window.skyTint;
             Color warm=new(1,.806f,.63f);
-            float pearl=day*sky.x;
-            // Only a sun over the sea can backlight the bench. The opposite
-            // side of the building remains in the cold sky light at dawn.
-            float western=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.18f,.83f,
-                Shader.GetGlobalVector("_BorisSun").z));
-            float afterglow=western*day*(1-sky.x)*(1-sky.z);
-            bool onPendant=task && lamp && !lamp.forceRenderingOff &&
-                (task.transform.position-lamp.transform.position).sqrMagnitude<.09f;
-            // The repair camera relocates the task light above the roof.
-            // Keep that mode shadowless and neutral for close-up diagnosis.
             if (task)
             {
-                var mode=onPendant ? LightShadows.Soft : LightShadows.None;
+                var mode=mounted ? LightShadows.Soft : LightShadows.None;
                 if(task.shadows!=mode) task.shadows=mode;
-                task.color=onPendant ? Color.Lerp(new(1,.706f,.434f),warm,pearl) : new(1,.829f,.624f);
+                float neutral=Mathf.Clamp01(window.clearDiffuse*(1-window.clearAmber)+.91f*window.clearAmber);
+                task.color=mounted ? Color.Lerp(new(1,.716f,.495f),new(.978f,.944f,.884f),neutral) : new(1,.829f,.624f);
             }
-            Glow(northBounce,Color.Lerp(cool,new(1,.585f,.312f),afterglow),
-                10.5f*pearl+2.7f*day+7.4f*afterglow+.27f*sky.y*aperture);
-            Glow(benchBounce,Color.Lerp(warm,cool,pearl),
-                .57f*main+(onPendant ? .47f : 1.68f)*lit+1.96f*pearl);
-            Glow(gaugeBounce,Color.Lerp(warm,new(.914f,.941f,.998f),pearl),
-                .52f*main+.26f*lit+1.35f*pearl+.55f*afterglow);
-            Glow(ceilingBounce,new(1,.57f,.273f),
-                (onPendant ? lit*(1.36f-.72f*pearl) : 0)+.69f*afterglow);
+            // The steel-blue return from the storm is strongest at the glazing.
+            // Protect the lifted workpiece from moving, coloured task lights.
+            Color spill=Color.Lerp(cool,new(1,.521f,.252f),amber);
+            spill=Color.Lerp(spill,new(.56f,.74f,1),flash);
+            float night=window.aperture*window.night;
+            // Each reveal receives its own portion of sunlight through the glass.
+            void Reveal(Light source,float shade,float scale)
+            {
+                float beam=window.clearAmber*(1-shade);
+                float soft=window.clearDiffuse*(1-beam)*(1-.39f*shade);
+                var tint=Color.Lerp(cool,new(1,.521f,.252f),beam);
+                Glow(source,Color.Lerp(tint,new(.56f,.74f,1),flash),scale*
+                    (6.42f*soft+3.8f*beam+night*(.39f+.55f*window.cloud)+12f*flash));
+            }
+            Reveal(westReveal,window.shadow.x,1);
+            Reveal(eastReveal,window.shadow.z,.83f);
+            Glow(northBounce,inspecting ? new(.81f,.878f,1) : spill,
+                inspecting ? 2.2f*window.aperture : 10.7f*pearl+1.5f*amber+.47f*night+4*flash);
+            Glow(benchBounce,inspecting ? warm : Color.Lerp(new(1,.735f,.51f),cool,pearl),
+                .54f*main+(mounted ? .62f : 1.68f)*lit+(inspecting ? 0 : 1.81f*pearl));
+            Glow(gaugeBounce,Color.Lerp(warm,cool,pearl),
+                .52f*main+.26f*lit+1.21f*pearl+.65f*amber);
+            Glow(ceilingBounce,new(1,.666f,.414f),
+                (mounted ? lit*(8.3f-7f*window.clearDiffuse*(1-window.clearAmber)) : 0)+4.1f*amber);
 
             static void Glow(Light light, Color colour,float amount)
             {

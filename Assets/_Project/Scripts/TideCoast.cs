@@ -30,6 +30,7 @@ namespace BORis
         CoastLife traffic;
 
         public float SeaLevel { get; private set; } = -1;
+        internal float WakeAge => Time.time - wakeTime;
 
         internal void Passage(float delaySeconds) => wakeTime = Time.time + Mathf.Max(0, delaySeconds);
 
@@ -64,6 +65,10 @@ namespace BORis
                 ? new Vector4(traffic.FerryVisibility,traffic.LaunchVisibility,0,0) : Vector4.zero);
         }
 
+        // Heights are in metres relative to the C-07 walking surface.
+        const float Datum=-1, LunarRange=.147f, SolarRange=.061f, DiurnalRange=.041f, WindSetup=.026f;
+        public const float MaximumSeaLevel=Datum+LunarRange+SolarRange+DiurnalRange+WindSetup;
+
         // Approximate two principal semidiurnal constituents with a common
         // 1.8-hour harbor lag. 2°E in UTC+1 puts local solar noon near 12:52.
         // Coefficients (metres) are art-directed for this sheltered inlet.
@@ -71,8 +76,8 @@ namespace BORis
         {
             float solar = (hour - 12 - 13f / 15 - 1.8f) * Mathf.PI / 12;
             float moon = solar - daysFromNewMoon * (2 * Mathf.PI / CoastSky.Lunation);
-            return -1 + .147f * Mathf.Cos(2 * moon) + .061f * Mathf.Cos(2 * solar)
-                + .041f * Mathf.Sin(moon + .62f) + .081f * storm * storm;
+            return Datum + LunarRange * Mathf.Cos(2 * moon) + SolarRange * Mathf.Cos(2 * solar)
+                + DiurnalRange * Mathf.Sin(moon + .62f) + WindSetup * storm * storm;
         }
 
         void Awake()
@@ -166,14 +171,18 @@ namespace BORis
                     hasPassed = true;
                 }
             }
-            water.SetFloat(WakeId, Time.time - wakeTime);
+            float sincePassage=WakeAge;
+            water.SetFloat(WakeId,sincePassage);
+            stone.SetFloat(WakeId,sincePassage);
+            if(spindrift) spindrift.SetFloat(WakeId,sincePassage);
+            if(wind && crests.activeSelf) wind.SetFloat(WakeId,sincePassage);
         }
 
         static Mesh SpraySites()
         {
             // Fragments of a breaking sheet each cover only two short
             // flight intervals. The finer drops get a single segment.
-            const int streams = 512, intervals = 2, drops = 3840;
+            const int streams = 512, intervals = 2, lipDrops = 128, drops = 3840 + lipDrops;
             const int vertices = streams * 2 * (intervals + 1) + drops * 4;
             var positions = new Vector3[vertices];
             var corners = new Vector2[vertices];
@@ -194,12 +203,19 @@ namespace BORis
                     11 => new(1.39f + u*.86f, -.55f, 11.14f + .12f*u),
                     12 => new(-.99f + u*1.48f, -.71f, 10.87f + .23f*u),
                     13 => new(-6.84f + u*2.83f, -.96f - .33f*u, 8.28f + 1.1f*u),
-                    _ => new(12 + u*1.83f, -.49f, 8.22f + .38f*u)
+                    _ => new(12 + u*1.83f, -.44f+.49f*u, 8.18f+.40f*u)
                 };
                 p.z += .13f * Unit();
                 bool stream = i < streams;
                 int segments = stream ? intervals : 1;
                 var seed = new Vector4(Unit(),Unit(),Unit(),Unit() + (stream ? 1 : 0));
+                // Reuse the spray draw for tiny beads thrown up on the
+                // pool side. Seeds above 2 carry a separate, short flight.
+                if (i >= streams + drops - lipDrops)
+                {
+                    p = new Vector3(2.19f + .28f*u, 0, 9.83f + .15f*seed.x);
+                    seed.w += 2;
+                }
                 for (int j = 0; j <= segments; j++)
                 {
                     positions[vertex] = positions[vertex+1] = p;
@@ -275,7 +291,8 @@ namespace BORis
             {
                 float r=Mathf.Max(0,i-start)/(float)(end-start);
                 float r2=r*r, r4=r2*r2;
-                return step*i+89*r2*r+470*r4*r4*r2;
+                // Extend only the flat horizon beyond the cargo lane.
+                return step*i+89*r2*r+470*r4*r4*r2+430*r4*r4*r4*r4;
             }
             var vertices=new Vector3[(nx+1)*(nz+1)];
             var indices=new int[nx*nz*6];
@@ -298,7 +315,10 @@ namespace BORis
                 }
             }
             var mesh=new Mesh {name="Tidal apron",indexFormat=IndexFormat.UInt32,vertices=vertices,triangles=indices};
-            mesh.bounds=new Bounds(new Vector3(1,-1,296),new Vector3(1184,10,597));
+            var bounds=new Bounds(vertices[0],Vector3.zero);
+            bounds.Encapsulate(vertices[vertices.Length-1]);
+            bounds.Expand(new Vector3(4,10,4));
+            mesh.bounds=bounds;
             mesh.UploadMeshData(true);
             return mesh;
         }

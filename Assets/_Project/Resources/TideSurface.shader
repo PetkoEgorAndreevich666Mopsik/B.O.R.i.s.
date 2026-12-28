@@ -36,6 +36,7 @@ Shader "BORis/Coastal swell"
                 float4 _RouteVisibility;
             CBUFFER_END
             #include "TideCommon.hlsl"
+            float _BorisCloudShadow;
             TEXTURE2D(_Shelf);
             SAMPLER(sampler_Shelf);
             float4 _BorisTower;
@@ -53,7 +54,7 @@ Shader "BORis/Coastal swell"
                 float3 p : TEXCOORD0;
                 float2 slope : TEXCOORD1;
                 float4 flow : TEXCOORD3; // horizontal parcel excursion, compression, upward speed
-                float4 detail : TEXCOORD2; // shelter, crest, spill, location of the moving bore
+                float4 detail : TEXCOORD2; // shelter, crest, spill, trailing wash
             };
 
             Varyings Vert(float3 position : POSITION)
@@ -63,38 +64,45 @@ Shader "BORis/Coastal swell"
                 float2 p = v.p.xz;
                 float t = _Time.y;
                 float sheltered = Shelter(p);
-                WaveField field=Ocean(p,t);
+                WaveField field=Ocean(p,t,_WakeTime);
                 float wave=field.height;
                 float2 slope=field.slope;
                 float2 delta=p-float2(2.24,10.38);
                 float radius=length(delta);
-                float surge=0, ripples=0;
-                if (radius<4.25)
+                float surge=0, tail=0, bore=0;
+                float2 boreSlope=0;
+                [branch] if (radius<3.68 && delta.y<.26)
                 {
-                    // Water overtops the notch and a small bore propagates
-                    // inward. The lead and its fall travel at the same speed.
-                    float delay=radius*.63;
-                    surge=Spill(t-delay)*(1-smoothstep(3.45,4.24,radius));
-                    ripples=surge*sin(18*radius-7.26*t)*.011;
-                    float rising=Spill(t-delay+.085)-Spill(t-delay-.085);
-                    float rSlope=surge*.152*cos(18*radius-7.26*t)-.18*rising;
-                    slope+=sheltered*delta/max(.06,radius)*rSlope;
+                    // Use the history at the sill, so a single crest can leave
+                    // the notch dry while the leading edge still crosses the pool.
+                    float travel=t-radius*.63;
+                    float fan=(1-smoothstep(.016,.26,delta.y))*(1-smoothstep(2.34,3.66,radius));
+                    float pulse=Spill(travel);
+                    float past=Spill(travel-.16);
+                    surge=pulse*fan;
+                    tail=Spill(travel-.43)*fan;
+                    float falloff=rcp(1+.76*radius);
+                    float edge=fan*(pulse-past);
+                    bore=falloff*(.034*surge+.011*tail+.008*edge);
+                    float gradient=-.135*edge-.025*(surge-tail)-.76*bore;
+                    boreSlope=delta/max(.08,radius)*gradient*falloff;
                 }
-                float storm = _BorisSky.z;
+                float storm=_BorisSky.z;
                 float shelterFactor=1-(.933-.19*storm*storm)*sheltered;
-                float travel = _WakeTime + (p.y - 10) * .19 + p.x*.034;
-                float envelope = smoothstep(-2,.38,travel) * (1-smoothstep(1.93,6.63,travel));
-                float wake = sin(3.86*travel);
-                wave += .096 * wake * envelope;
-                slope.y += .0704 * cos(3.86*travel) * envelope;
                 // Displace only outside the surveyed coast. Buoys, stone and
                 // spray all sample the unwarped field within the surf line.
                 float2 lateral=field.drift*smoothstep(11.4,17,p.y);
                 v.p.xz += lateral;
-                v.p.y = BasinHeight(p)+wave*shelterFactor+sheltered*(.033*surge+ripples);
-                v.detail = float4(sheltered,wave,surge,ripples);
+                v.p.y = BasinHeight(p)+wave*shelterFactor+sheltered*bore;
+                // A receding crest can already lie below the sill while a
+                // shallow tongue of water still drains down its inner face.
+                float throat=(1-smoothstep(.09,.26,abs(delta.x-.1*delta.y)))
+                    *smoothstep(-.54,-.28,delta.y)*(1-smoothstep(-.04,.08,delta.y));
+                float apron=-.947+.026*surge-.39*delta.y*delta.y;
+                v.p.y+=max(0,apron-v.p.y)*throat*smoothstep(.05,.62,surge);
+                v.detail = float4(sheltered,wave,surge,tail);
                 v.flow=float4(lateral,field.compression,field.speed);
-                v.slope=slope*shelterFactor;
+                v.slope=slope*shelterFactor+boreSlope*sheltered;
                 v.positionCS=TransformWorldToHClip(v.p);
                 return v;
             }
@@ -194,7 +202,17 @@ Shader "BORis/Coastal swell"
                 return smoothstep(-.31,.018,bed-level);
             }
 
-            float LocalWash(float2 p, float waterPath, float3 V, float4 detail, float2 drift, float pixels)
+            // Short cone tracing is sufficient here. The nearest ridge can
+            // eclipse the sky in a ripple even when it is outside the frame.
+            float OcclusionAt(float2 origin,float3 ray,float waterY,float distanceAlong,float lod)
+            {
+                float2 sampleUV=origin+ray.xz*distanceAlong/float2(64,16);
+                float height=SAMPLE_TEXTURE2D_LOD(_Shelf,sampler_Shelf,sampleUV,lod).r*3-3;
+                float clearance=height-waterY-distanceAlong*max(.08,ray.y);
+                return smoothstep(-.046-distanceAlong*.14,.032+distanceAlong*.12,clearance);
+            }
+
+            float LocalWash(float2 p, float waterPath, float3 V, float4 detail, float2 drift, float pixels, float speed)
             {
                 float t = _Time.y;
                 float storm = _BorisSky.z;
@@ -221,14 +239,23 @@ Shader "BORis/Coastal swell"
                 float datum = _WaterLevel + detail.y * (.82-.69*detail.x);
                 float front = WashFootprint(q-float2(.023,.164),1.45,datum);
                 float backwash = WashFootprint(p+eddy*.38-float2(.08,.39),2.63,datum-.09);
-                float strike = max(wet,front) * (.43+.54*lift+.13*storm);
-                float contact = rim*(.16+.18*lift) + strike*(.49*cover+.39*walls);
-                // Fragments ride back out after the impact, leaving holes
-                // between patches. Sheltered cracks only retain a narrow rim.
-                float islands = smoothstep(.32,.665,wisps.x+eddy.y*.56+.098*film.y);
-                float trail = backwash * islands * (.17+.56*walls+.21*cover);
-                float wash = lerp(rim*(.062+.23*walls+.17*islands),
-                    max(contact,trail)+.27*min(contact,trail),exposed);
+                // The incoming wave presses a short bright edge against the
+                // stone. On the retreat a separate torn film drifts out to sea.
+                float retreat=smoothstep(.037,.27+.49*storm,-speed);
+                float strike=max(wet,front)*(.47+.49*lift+.09*storm)*(1-.28*retreat);
+                float contact=rim*(.17+.23*lift)+strike*(.58*cover+.44*walls);
+                float2 residueUV=(p+eddy*.37)*float2(.255,.377)-t*float2(.033,.087);
+                float2 residue=SAMPLE_TEXTURE2D_LOD(_Breaker,sampler_Breaker,residueUV,lod-1.34).rg;
+                float islands=smoothstep(.32,.69,residue.x*.66+wisps.x*.34+eddy.y*.48);
+                float trail=backwash*islands*(.28+.74*retreat+.13*lift)*(.26+.69*residue.y+.38*walls);
+                // The lee of the eastern lip is also sheltered where the
+                // bed shoals. Break up the rim instead of outlining the basin.
+                float quiet=1-smoothstep(1.33,2.23,abs(p.x-1.1));
+                quiet*=smoothstep(8.1,8.92,p.y)*(1-smoothstep(9.78,10.34,p.y));
+                exposed*=1-quiet*(.95-.42*storm);
+                float wash=lerp(rim*(.026+.23*walls)*smoothstep(.26,.57,film.x+.17*eddy.x),
+                    max(contact,trail)+.31*min(contact,trail),exposed);
+                float froth=0;
 
                 // Spill and bore travel time come from the displaced surface.
                 // A submerged lip no longer produces a continuous white cascade.
@@ -237,28 +264,31 @@ Shader "BORis/Coastal swell"
                 {
                     float down = -lip.y;
                     float stream = lip.x + .102*down + .113*eddy.x;
-                    float width = .146 + .125*smoothstep(.26,.72,down);
+                    float width = .165 + .146*smoothstep(.26,.72,down);
                     float jet = (1-smoothstep(width*.31,width,abs(stream)))
                         * smoothstep(-.3,.082,down) * (1-smoothstep(.44,.69,down));
                     float2 threads = SAMPLE_TEXTURE2D_LOD(_TideTile,sampler_TideTile,
                         float2(stream*1.08,lip.y*.228+t*.216),lod+.27).ba;
-                    float fall = jet*(.094+.58*smoothstep(.24,.64,threads.x)+.28*threads.y);
+                    float fall = jet*(.21+.64*smoothstep(.24,.64,threads.x)+.28*threads.y);
                     float2 landing = float2(stream,down-.47) + .17*eddy;
                     float radius = length(landing*float2(1.14,.92));
                     float pool = smoothstep(.24,.54,down)*(1-smoothstep(.16,.62,radius));
-                    float beads = smoothstep(.29,.71,wisps.x+.27*film.y);
-                    float bubbles = pool*(.12+.56*beads+.29*walls);
-                    float swell = 1-.82*smoothstep(-.91,-.755,_WaterLevel);
-                    float froth = max(fall,bubbles) * detail.z * swell;
-                    wash = wash * (1-.6*jet) + froth*(1-saturate(wash));
+                    float2 micro=SAMPLE_TEXTURE2D_LOD(_TideTile,sampler_TideTile,
+                        landing*float2(1.22,.83)+float2(-.082,-.25)*t,lod+.41).ba;
+                    float beads=smoothstep(.4,.81,micro.x+.32*micro.y+.22*wisps.y);
+                    float bubbles=pool*(.065+.63*beads+.36*walls);
+                    float fizz=pool*islands*(.085+.52*beads+.23*micro.y);
+                    froth=max(fall,bubbles)*detail.z+fizz*detail.w;
+                    wash*=1-.66*jet;
                 }
                 float2 scum = SAMPLE_TEXTURE2D_LOD(_Breaker,sampler_Breaker,
                     (p+eddy*.28)*float2(.184,.253)+float2(-.026,.052)*t,lod-2.1).rg;
                 float sponge=smoothstep(.32,.68,.64*scum.r+.36*scum.g);
-                return wash*(.19+.74*sponge)*(.98-.34*storm);
+                float filmCover=wash*(.17+.92*sponge)*(.98-.28*storm);
+                return filmCover+(1-saturate(filmCover))*froth*(.74+.27*sponge);
             }
 
-            float Foam(float2 p, float waterPath, float3 V, float4 detail, float2 drift, float shore)
+            float Foam(float2 p, float waterPath, float3 V, float4 detail, float2 drift, float shore, float speed)
             {
                 // Capture derivatives before branching. Resolve the lace at the
                 // pixel footprint even when sighting down the coast at a grazing angle.
@@ -266,7 +296,7 @@ Shader "BORis/Coastal swell"
                 float coast = shore * smoothstep(-19,-16,p.x) * (1-smoothstep(42,45,p.x));
                 float wash = 0;
                 [branch] if (coast > 0)
-                    wash = LocalWash(p,waterPath,V,detail,drift,pixels);
+                    wash = LocalWash(p,waterPath,V,detail,drift,pixels,speed);
                 return saturate(wash*coast);
             }
 
@@ -286,9 +316,9 @@ Shader "BORis/Coastal swell"
                 float av=foam.r*.56+rough*.44;
                 float rise=saturate(.53+flow.w*.47);
                 float pressure=flow.z+.025*height+.38*(av-.5);
-                float edge=lerp(.246,.285,wind);
+                float edge=lerp(.246,.202,wind*wind);
                 float lip=smoothstep(edge-.046,edge+.19,pressure)*(.37+.63*rise);
-                float fall=smoothstep(.14,.75,height)*(1-rise)*smoothstep(-.01,.37,pressure);
+                float fall=smoothstep(.14,.54,height)*(1-rise)*smoothstep(-.01,.37,pressure);
                 float lace=smoothstep(.34,.71,.54*av+.46*torn.g);
                 float remnant=fall*(.025+.29*lace)*smoothstep(.26,.68,rough);
                 float tips=lip*(.141+.91*lace)*(.38+.62*smoothstep(.21,.81,foam.r));
@@ -358,7 +388,21 @@ Shader "BORis/Coastal swell"
                 float swellMask=smoothstep(7,16,p.z);
                 float2 slope=i.slope*resolved*(.81-.12*storm) + textureSlope*calm*(.73+.83*storm);
                 float2 bore=uv-float2(2.24,10.38);
-                slope+=i.detail.w*5.1*bore*shelter*saturate(1.55-length(bore));
+                // Fine ripples spread from the landing, not from the centre of
+                // the pool. Resolve their normals per pixel below the grid pitch.
+                [branch] if (shelter>.001)
+                {
+                    float2 centre=bore+float2(.057,.39);
+                    float r=length(centre);
+                    float2 dir=centre/max(.043,r);
+                    float spread=smoothstep(.02,.27,r)*(1-smoothstep(1.18,2.64,r));
+                    float crest=i.detail.z, tail=i.detail.w;
+                    float activity=(.74*crest+.52*tail+.46*abs(crest-tail))*spread*shelter;
+                    float phase=r+.016*longChop.x+.028*small.y+.022*dir.x;
+                    float ripple=sin(phase*24.8-t*17.4)+.48*sin(phase*39.5-t*21.7+.74*dir.y);
+                    slope+=dir*activity*ripple*(.054/(.58+r));
+                    slope+=textureSlope*shelter*crest*(1-smoothstep(.16,.68,r))*.78;
+                }
                 float rain = smoothstep(.41,.91,storm)*(1-_BorisAir.y)*(1-smoothstep(3.5,11,dist));
                 if (rain>.001)
                 {
@@ -392,7 +436,7 @@ Shader "BORis/Coastal swell"
                     float other = LinearEyeDepth(SampleSceneDepth(refracted),_ZBufferParams);
                     float safe = step(eyeDepth+.01,other);
                     beneath = SampleSceneColor(lerp(screen,refracted,safe));
-                    refractAmount = .57 * depthValid * safe;
+                    refractAmount = (.57+.15*shelter) * depthValid * safe;
                 }
                 // The measured shelf is finite. At shallow viewing angles
                 // rays can miss the seabed and expose sky under the water.
@@ -401,7 +445,7 @@ Shader "BORis/Coastal swell"
                 float shallow = (1-smoothstep(.29,3.02,path))*visibility;
                 float3 abyss=lerp(float3(.004,.021,.043),float3(.004,.039,.078),day);
                 float3 water=lerp(abyss,float3(.009,.058,.062),shallow*.91);
-                float lift=i.detail.y/(.34+.77*storm);
+                float lift=i.detail.y/(.34+.31*storm);
                 float crest=smoothstep(-.08,.92,lift)*calm;
                 float face=smoothstep(-.14,.27,i.slope.y+.084*longChop.y);
                 float curl=smoothstep(-.032,.32,i.flow.z);
@@ -431,24 +475,61 @@ Shader "BORis/Coastal swell"
                 float3 transmitted = extinction * (1-fresnel);
                 float3 col = water * (1-extinction) * (1-fresnel) + mirror*fresnel;
                 col += transmitted * refractAmount * beneath;
+                // In a sheltered pocket a dark basalt reflection breaks the
+                // band of sky. Tint the shallow contact with the same light.
+                float occlusion=0;
+                [branch] if (survey>.001 && p.z<14)
+                {
+                    float close=OcclusionAt(shelfUV,reflected,p.y,.116,.34);
+                    float middle=OcclusionAt(shelfUV,reflected,p.y,.312,1.03);
+                    float farSide=OcclusionAt(shelfUV,reflected,p.y,.667,1.66);
+                    occlusion=max(close,max(middle,farSide*.88))*survey;
+                    col*=1-occlusion*(.18+.57*fresnel);
+                }
                 float sunGlint = saturate(dot(reflected,_BorisSun.xyz));
                 float moonGlint = saturate(dot(reflected,_BorisMoon.xyz));
                 float light = smoothstep(-.052,.056,_BorisSun.y)*(1-night)*(1-storm)*(1-.88*_BorisCoast.z);
                 float3 tint = lerp(float3(1,.454,.149),float3(1,.92,.751),day);
                 float streak = pow(sunGlint,654)*(.24 + .49*fresnel) + pow(sunGlint,87)*.031;
                 float sparkle = pow(sunGlint,3560)*1.12;
-                col += tint * light * (streak + sparkle);
+                // The pool reflects a narrow band of the sunlit western sky.
+                // Trace the view in the solar frame. Short ripples break the
+                // reflection, the near rock rim masks it on the shaded side.
+                float sunlit=light*(1-.9*_BorisCloudShadow)*(1-.96*occlusion);
+                col+=tint*sunlit*(streak+sparkle);
+                float evening=shelter*(1-day)*smoothstep(.24,.83,_BorisSun.z)*sunlit;
+                [branch] if (evening>.001)
+                {
+                    float2 sunAxis=normalize(_BorisSun.xz);
+                    float across=dot(reflected.xz,float2(sunAxis.y,-sunAxis.x));
+                    float toward=saturate(dot(reflected.xz,sunAxis));
+                    float height=reflected.y-.55-.27*_BorisSun.y;
+                    float skyBand=height+.06*longChop.x+.042*ripples.y;
+                    float edge=exp2(-178*across*across-186*skyBand*skyBand);
+                    float haze=exp2(-18*across*across-56*skyBand*skyBand);
+                    float facet=saturate(.41+2.8*slope.y+1.07*ripples.y+.66*windRipples.x);
+                    float flicker=smoothstep(.25,.84,facet+.68*small.x);
+                    float energy=(.027*haze+.37*edge)*(.28+.94*facet)
+                        +.57*edge*edge*flicker*(.24+.76*i.detail.z);
+                    // A thin reflected cloud edge continues beyond the direct
+                    // path. Its broken colour is visible across the basin.
+                    float cloudEdge=skyBand-.052*across+.066*small.x;
+                    float copper=exp2(-1.9*across*across-415*cloudEdge*cloudEdge);
+                    energy+=.34*copper*(.13+.87*flicker)*(.51+.49*facet);
+                    float depthFade=smoothstep(.03,.25,path);
+                    col+=float3(1,.394,.112)*evening*smoothstep(.08,.62,toward)*energy*depthFade;
+                }
                 col += float3(.53,.73,1) * _BorisMoon.w * (1-storm) * night
                     * (.62*pow(moonGlint,648)+.15*pow(moonGlint,111)) * smoothstep(0,.072,_BorisMoon.y);
                 col += _BorisAir.w * (.061+.2*fresnel)*float3(.713,.85,1);
-                float foam=Foam(uv,path,V,i.detail,small+longChop,shore);
+                float foam=Foam(uv,path,V,i.detail,small+longChop,shore,i.flow.w);
                 float caps=Whitewater(uv,i.flow,i.detail.y,longChop,footprint)*smoothstep(9.5,14.8,p.z);
                 foam=saturate(foam+(1-foam)*caps);
                 float3 froth=AirTint(lerp(float3(.337,.243,.198),float3(.496,.55,.583),day));
                 froth*=lerp(.56,1.04,saturate(.43*face+.57*trough))*(1+.43*storm);
                 froth+=float3(.23,.29,.37)*_BorisAir.w;
                 col=lerp(col,froth,foam);
-                float mist = 1-exp(-dist*(.00038+.0027*storm+.029*_BorisCoast.z));
+                float mist = 1-exp(-dist*(.00038+.0027*storm))*MarineTransmission(dist,p.y,_BorisCoast.z);
                 mist = max(mist,smoothstep(60,245-storm*65,dist));
                 col = lerp(col,SeaHaze(-V),mist);
                 // Keep the contact dark even on a bright reflection of the

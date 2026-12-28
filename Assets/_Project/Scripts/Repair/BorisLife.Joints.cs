@@ -1,4 +1,5 @@
 #if UNITY_EDITOR
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace BORis
@@ -15,6 +16,7 @@ namespace BORis
         sealed class LimbLoom
         {
             public LineRenderer supply, returnLead, command;
+            public LineRenderer supplyInlet, returnInlet, commandInlet;
             public Pulse request, reply;
             public readonly Vector3[] centre = new Vector3[LoomPoints];
             public readonly float[] wave = new float[Ramp+1];
@@ -23,6 +25,23 @@ namespace BORis
             public Transform sensor, boot, cuff;
             public Renderer lens;
             public bool reporting, requested;
+            readonly List<Renderer> covers = new(), mechanisms = new();
+            bool? exposed;
+
+            public void Cover(params Transform[] roots)
+            {
+                foreach (var root in roots) covers.AddRange(root.GetComponentsInChildren<Renderer>(true));
+            }
+
+            public void Inside(Transform root) => mechanisms.AddRange(root.GetComponentsInChildren<Renderer>(true));
+
+            public void Cutaway(bool show)
+            {
+                if (exposed == show) return;
+                exposed = show;
+                foreach (var skin in covers) skin.enabled = !show;
+                foreach (var part in mechanisms) part.enabled = show;
+            }
         }
 
         LimbLoom BuildLimb(bool leg)
@@ -35,6 +54,10 @@ namespace BORis
                 request = Marker(instruction,.026f),
                 reply = Marker(glow,.029f)
             };
+            LineRenderer Inlet(LineRenderer cable) => Cable(cable.name+" inlet",cable.widthMultiplier,Root);
+            loom.supplyInlet = Inlet(loom.supply);
+            loom.returnInlet = Inlet(loom.returnLead);
+            loom.commandInlet = Inlet(loom.command);
             for (int i=1;i<Ramp;i++)
             {
                 float a = i*(Mathf.PI*2/Ramp);
@@ -104,7 +127,8 @@ namespace BORis
             var back = loom.returnLead;
             var command = loom.command;
             bool open = inspection.gameObject.activeSelf;
-            line.enabled = back.enabled = command.enabled = open;
+            bool exposed = open && jointFocus && closeUp >= .5f && focusSide == sign && kneeFocus == leg;
+            loom.Cutaway(exposed);
             if (open)
             {
                 loom.reporting = reading;
@@ -125,8 +149,23 @@ namespace BORis
                 }
                 PoseSection(loom,leg,sign,pivot,axis,powered,moving);
             }
-            loom.request.Show(command,moving,false);
-            loom.reply.Show(back,reading,finish:!leg && powered && moving);
+            // Keep the full moving path for timing and measurement. With the
+            // cover on, only the first run up to the cabinet gland is visible.
+            void Route(LineRenderer cable,LineRenderer inlet)
+            {
+                cable.enabled = open;
+                cable.forceRenderingOff = !exposed;
+                inlet.enabled = open && !exposed;
+                if (!inlet.enabled) return;
+                inlet.sharedMaterial = cable.sharedMaterial;
+                for (int i=0;i<Root;i++) inlet.SetPosition(i,cable.GetPosition(i));
+            }
+            Route(line,loom.supplyInlet);
+            Route(back,loom.returnInlet);
+            Route(command,loom.commandInlet);
+            int visible = exposed ? LoomPoints : Root;
+            loom.request.Show(command,moving,false,visiblePoints:visible);
+            loom.reply.Show(back,reading,finish:!leg && powered && moving,visiblePoints:visible);
         }
     }
 }

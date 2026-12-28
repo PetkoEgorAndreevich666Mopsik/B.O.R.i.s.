@@ -2,6 +2,7 @@ Shader "BORis/Spray on basalt"
 {
     Properties
     {
+        [HideInInspector] _WakeTime("Seconds after arrival",Float)=999
         _WaterLevel ("Datum",Float)=-1
         _TideTile ("Entrained air and streaks",2D)="gray" {}
     }
@@ -19,7 +20,7 @@ Shader "BORis/Spray on basalt"
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             CBUFFER_START(UnityPerMaterial)
-                float _WaterLevel;
+                float _WaterLevel, _WakeTime;
             CBUFFER_END
             #include "TideCommon.hlsl"
 
@@ -36,20 +37,42 @@ Shader "BORis/Spray on basalt"
                 Varyings v;
                 float t = _Time.y;
                 float storm = _BorisSky.z;
+                [branch] if (seed.w>=2)
+                {
+                    // The pulse reaches the landing a fraction of a second
+                    // after the sill. Launch once and preserve that impulse.
+                    float elapsed=frac(t*(1.04+.62*seed.x)+seed.z)/(1.04+.62*seed.x);
+                    float delay=.63*distance(site.xz,float2(2.24,10.38));
+                    float power=Spill(t-elapsed-delay);
+                    float3 speed=float3((seed.y-.5)*1.16,(.7+.76*seed.z)*power,-.19-.47*frac(seed.w));
+                    float3 side=normalize(float3(speed.y-9.81*elapsed,-speed.x,.41));
+                    float3 droplet=site+speed*elapsed;
+                    droplet.y+=BasinHeight(site.xz)+.032*power-4.905*elapsed*elapsed;
+                    droplet+=side*corner.x*(.0028+.0028*seed.y);
+                    droplet+=(corner.y-.5)*.012*(speed-float3(0,9.81*elapsed,0));
+                    float fade=smoothstep(.01,.038,elapsed)*(1-smoothstep(.12,.21,elapsed/max(.1,speed.y)));
+                    v.positionCS=TransformWorldToHClip(droplet);
+                    v.corner=corner;
+                    v.strand=0;
+                    v.strength=float2(.78*power*fade,0);
+                    return v;
+                }
                 float gale = smoothstep(.32,1,storm);
                 float stream = step(1,seed.w);
                 float spin = frac(seed.w);
                 float duration = 1.07+.36*spin;
                 float age = frac(t/duration + seed.y)*duration;
                 float release = t-age;
-                WaveField wave = Ocean(site.xz,release);
+                WaveField wave = Ocean(site.xz,release,_WakeTime-age);
                 float h = wave.height;
                 // Only the rising seaward face of a crest drives a strong
                 // jet. A deeply submerged lip loses its breaking action.
                 float head = _WaterLevel + h - site.y;
-                float front = smoothstep(-.17,.87,wave.speed+.53*wave.slope.y);
-                float flush = smoothstep(-.36,.035,head)*(1-smoothstep(.42,1.21,head));
-                float impact = flush*smoothstep(.071,.363,h+.097*front)*(.095+.905*front);
+                // The incoming crest loses energy on the submerged step.
+                // Its vertical run-up is small, but the lip still throws spray.
+                float front = smoothstep(-.08,.96,wave.incident);
+                float flush = smoothstep(-.23,.026,head)*(1-smoothstep(.42,1.21,head));
+                float impact = flush*smoothstep(.072,.224,h+.055*front)*(.084+.916*front);
                 // The exposed spur takes a direct hit. Recessed edges
                 // throw only a low spray across the pool.
                 float spur = smoothstep(2.95,4.08,site.x)*(1-smoothstep(6.1,8.52,site.x));

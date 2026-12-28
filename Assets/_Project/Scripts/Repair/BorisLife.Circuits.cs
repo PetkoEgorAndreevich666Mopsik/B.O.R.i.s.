@@ -96,9 +96,14 @@ namespace BORis
             var part = limbs[point.x>0 ? 1 : 0];
             LoomRun run = null;
             if (overPlug(mainBridge))
-                note = inputClosed ? "Ввод стенда\nПитает сердце.\nG разомкнёт цепь." : "Ввод разомкнут.\nАккумулятор отделён.\nG вернёт питание.";
+                note = onBattery ? "Вилка стенда снята.\nВыбран аккумулятор." :
+                    inputClosed ? "Ввод стенда\nПитает сердце.\nG разомкнёт цепь." : "Ввод разомкнут.\nАккумулятор отделён.\nG вернёт питание.";
+            else if (overPlug(packSwitch))
+                note = onBattery ? "Аккумулятор выбран.\nB вернёт стенд." : "Аккумулятор отключён.\nB выберет батарею.";
             else if (overPlug(headPlug))
-                note = headConnected ? "Вилка головы\nПитает шею, приёмники\nи голосовой блок." : "Голова отключена.\nКисти можно проверить\nотдельно.";
+                note = onBattery ? "Вилка головы\nДо контакта   " + (Power.HeadFeedPowered ? "есть" : "нет") +
+                    "\nПосле   " + (Power.HeadPowered ? "есть" : "нет") + (HeadLocked ? "\nСтопор закрыт" : "\nСтопор открыт") :
+                    headConnected ? "Вилка головы\nПитает шею, приёмники\nи голосовой блок." : "Голова отключена.\nКисти можно проверить\nотдельно.";
             else if (overPlug(part.plug))
                 note = part.connected ? "Вилка руки\nОтсюда питание идёт\nк плечу и кисти." : "Вилка руки вынута.\nПривод удерживает\nтормоз.";
             else if (overPlug(part.legPlug))
@@ -137,7 +142,8 @@ namespace BORis
                     run = part.driverRun;
             }
             SelectRun(run);
-            if (run==isolatorRun) note = "Аккумулятор отключён\nот силовой цепи. Пара\nот изолятора сообщает\nоб этом плате.";
+            if (run==isolatorRun) note = onBattery && inputClosed ? "Питание от батареи.\nПлата видит положение\nпереключателя." :
+                "Аккумулятор отключён\nот силовой цепи. Пара\nот изолятора сообщает\nоб этом плате.";
             else if (run==fanRun) note = "Датчик оборотов\nВозвращает плате\nскорость вентилятора.\nРеле над памятью.";
             else if (run==controllerRun) note = "Питание платы\nОт сердца к процессору.\nВилки рук и ног\nего не прерывают.";
             else if (run==encoderRun) note = "Датчик поворота\nСообщает процессору\nо движении шеи.";

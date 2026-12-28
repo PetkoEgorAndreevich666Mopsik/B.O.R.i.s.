@@ -9,7 +9,8 @@ namespace BORis
     {
         static readonly int Optics = Shader.PropertyToID("_Optics");
         static readonly int Direction = Shader.PropertyToID("_Rotor");
-        static readonly Vector3 Station = new(15.7f, -1, 80);
+        // Seen through the sliding leaf, clear of both stiles from the workbench.
+        static readonly Vector3 Station = new(39.5f, -1, 80);
         static readonly Vector3 Lens = Station + 12.115f * Vector3.up;
         static readonly Vector3 Target = new(1.1f, 1.68f, 3.07f);
         static readonly Vector3 Bearing = (Target - Lens).normalized;
@@ -39,7 +40,7 @@ namespace BORis
             Shader.SetGlobalVector("_BorisTower",new Vector4(Lens.x,Lens.y,Lens.z,1));
             surface = new Material(Resources.Load<Shader>("HarborModels/HarborSurface"));
             scatter = new Material(Resources.Load<Shader>("HarborModels/HarborBeam"));
-            Place("SignalStation", "Old harbour light", Station, 14);
+            Place("SignalStation", "Old harbour light", Station, 30);
             Place("PassengerPier", "Passenger pier and factory gate", new Vector3(37.1f, .74f, 3.4f), 0);
             var beam = new GameObject("Fresnel beam", typeof(MeshFilter), typeof(MeshRenderer));
             beam.transform.SetParent(frontage, false);

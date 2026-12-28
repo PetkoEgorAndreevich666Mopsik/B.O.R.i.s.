@@ -239,10 +239,7 @@ namespace BORis
             wristCarriage.localPosition = arm.palm.position;
             sensorLight.transform.localPosition = arm.palm.position + new Vector3(0,.034f,-.137f);
             replyLight.transform.localPosition = arm.palm.position + new Vector3(-.358f,.035f,-.093f);
-            arm.finger.localRotation = Quaternion.Euler(30*(1-Ease(stroke,0,PadContact)),0,0);
-            arm.pad.localRotation = arm.finger.localRotation;
-            arm.pad.localPosition = arm.finger.localPosition +
-                arm.pad.localRotation * new Vector3(0,-.059f,.029f);
+            PoseFingers(arm,30*(1-Ease(stroke,0,PadContact)));
             float pressure = Ease(stroke,PadContact,1);
             foreach (var pad in arm.pads)
             {

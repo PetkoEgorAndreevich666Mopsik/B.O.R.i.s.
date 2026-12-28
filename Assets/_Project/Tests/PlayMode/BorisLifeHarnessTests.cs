@@ -7,7 +7,7 @@ using UnityEngine.TestTools;
 
 public sealed partial class BorisLifeTests
 {
-    // Test the apparent route in the wide view. Joint tests measure its depth.
+    // The full harness is simulated even when only its inlet can be seen.
     Vector2 OnBench(Vector3 point) => camera.transform.InverseTransformPoint(point);
 
     static Vector3 EndOf(LineRenderer line) => line.GetPosition(line.positionCount-1);
@@ -62,6 +62,58 @@ public sealed partial class BorisLifeTests
             a = b;
         }
         Assert.Fail($"{line.name} never reached the shoulder");
+    }
+
+    [UnityTest]
+    public IEnumerator OpeningChestKeepsCoversUntilOneJointIsInspected()
+    {
+        yield return Tap(keys.cKey);
+        var rails = chest.GetComponentsInChildren<Renderer>().Where(r=>r.name=="Section lip").ToArray();
+        Assert.That(rails.Length,Is.EqualTo(16));
+        void Check(Transform selected)
+        {
+            Assert.That(rails.Count(r=>r.enabled),Is.EqualTo(selected ? 4 : 0));
+            foreach (int sign in new[] {-1,1})
+            {
+                var side = stand.Find(sign<0 ? "Left of frame" : "Right of frame");
+                bool arm = selected == side.Find("Elbow"), leg = selected == side.Find("Knee");
+                void Cover(string path,bool exposed) =>
+                    Assert.That(side.Find(path).GetComponent<Renderer>().enabled,Is.EqualTo(!exposed),path);
+                Cover("Upper arm",arm);
+                Cover("Forearm",arm);
+                Cover("Leg/Thigh",leg);
+                Cover("Strut/Shin",leg);
+                Cover("Foot/Boot",leg);
+                void Wire(string name,bool exposed)
+                {
+                    var cable = Trace(name,sign);
+                    Assert.That(cable.forceRenderingOff,Is.EqualTo(!exposed),name);
+                    if (exposed) return;
+                    var inlet = Trace(name+" inlet",sign);
+                    Assert.That(inlet.sharedMaterial,Is.SameAs(cable.sharedMaterial));
+                    Assert.That(EndOf(inlet),Is.EqualTo(cable.GetPosition(5)));
+                }
+                Wire("Arm harness",arm);
+                Wire("Grip command",arm);
+                Wire("Feedback",arm);
+                Wire("Leg harness",leg);
+                Wire("Step command",leg);
+                Wire("Foot return",leg);
+            }
+        }
+        Check(null);
+        foreach (var joint in new[] {stand.Find("Left of frame/Elbow"),stand.Find("Right of frame/Knee")})
+        {
+            PlayInput.Move(mouse,At(joint));
+            yield return null;
+            PlayInput.Set(keys.leftShiftKey,true);
+            yield return new WaitForSeconds(.32f);
+            Check(joint);
+            PlayInput.Set(keys.leftShiftKey,false);
+            yield return new WaitForSeconds(.32f);
+            Check(null);
+        }
+        Frame("covered-chest");
     }
 
     [UnityTest]

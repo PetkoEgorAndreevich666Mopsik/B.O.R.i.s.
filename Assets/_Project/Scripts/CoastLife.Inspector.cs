@@ -5,15 +5,51 @@ namespace BORis
 {
     public sealed partial class CoastLife
     {
-        Transform sled, casing, oldCover, newCover, probe, probeTip, winch;
+        Transform hoist, sled, casing, oldCover, newCover, probe, probeTip, winch;
         readonly Transform[] cables=new Transform[2];
+        const float BerthHeight=42.4f, StandOff=.38f, CableInset=.105f;
+        float carriageHeight=BerthHeight, lastInspectionClock=-1;
+        bool recalled, parked;
         Light scanLight;
         public bool Inspecting {get; private set;}
         public float ProbeTravel {get; private set;}
         public Vector3 InspectorPosition => sled.position;
 
+        // Station coordinates follow the 3° concrete face. The origin is on
+        // the wall directly behind the centre of the parked inspector.
+        static Vector3 Fairlead(int side) =>
+            new(side==0 ? -.35f : .35f,.86f,StandOff-CableInset);
+
+        void BuildInspectorStation()
+        {
+            // Bottom-entry weather hood. The retracted probe reaches X=-.804,
+            // the cover reaches Z=.745. Keep the whole throat clear below Y=.86.
+            for(int i=0;i<2;i++)
+            {
+                float x=i==0 ? -.94f : .94f;
+                Case(new(x,.29f,.036f),new(.16f,1.64f,.096f),Ink);
+                Case(new(x,.3f,.476f),new(.082f,1.53f,.872f),Graphite);
+                Case(new(x,.275f,.904f),new(.11f,1.48f,.074f),Slate);
+                foreach(float y in new[]{-.43f,1.01f})
+                    Shaft(new(x,y,.054f),new(x,y,.13f),.051f,Slate,6);
+                var eye=Fairlead(i);
+                Shaft(eye,eye+.129f*Vector3.up,.043f,Ochre,10,.082f);
+                Shaft(eye+.085f*Vector3.up,eye+.18f*Vector3.up,.097f,Ink,10);
+            }
+            Case(new(0,1.064f,.47f),new(2.08f,.126f,.951f),Slate);
+            Case(new(0,.985f,.902f),new(2.02f,.158f,.116f),Ink);
+            Case(new(0,.262f,.887f),new(1.88f,1.33f,.071f),Graphite);
+            Case(new(0,-.397f,.887f),new(1.96f,.082f,.104f),Slate);
+            hoist=Finish(habitat,"C-08 • inspector hoist");
+            hoist.localRotation=Quaternion.Euler(-3,0,0);
+            var rise=hoist.localRotation*Vector3.up;
+            float along=(BerthHeight-4.4f+StandOff*rise.z)/rise.y;
+            hoist.localPosition=new Vector3(14.94f,4.4f,3.4f)+rise*along;
+        }
+
         void BuildInspector()
         {
+            BuildInspectorStation();
             sled=Group(habitat,"C-08 • seam inspector");
             // Rubber wheels and their forks run on the concrete plane, with
             // 38 cm from the running surface to the centre of the housing.
@@ -85,34 +121,68 @@ namespace BORis
             {
                 Shaft(Vector3.zero,Vector3.up,.012f,Graphite,7);
                 cables[i]=Finish(sled,"Suspension line");
-                cables[i].localPosition=new(i==0 ? -.35f : .35f,.51f,-.105f);
-                cables[i].localScale=new(1,105,1);
+                cables[i].localPosition=new(Fairlead(i).x,.51f,-CableInset);
             }
+        }
+
+        void MoveInspector(float height,float sway,float clearance)
+        {
+            carriageHeight=height;
+            var rise=hoist.localRotation*Vector3.up;
+            float along=(height-BerthHeight+clearance*rise.z)/rise.y;
+            Vector3 offset=new(sway,along,StandOff+clearance);
+            sled.SetLocalPositionAndRotation(hoist.localPosition+hoist.localRotation*offset,hoist.localRotation);
+            for(int i=0;i<cables.Length;i++)
+            {
+                var cable=cables[i];
+                Vector3 span=Fairlead(i)-offset-cable.localPosition;
+                // Even a fraction of a degree matters over the 34 m drop.
+                cable.localRotation=Quaternion.LookRotation(Vector3.Cross(Vector3.right,span),span);
+                cable.localScale=new(1,span.magnitude,1);
+            }
+            winch.localRotation=Quaternion.Euler(height*530,0,0);
         }
 
         void Inspection(float clock,float t)
         {
             var job=weather.Progress;
-            float route=Repeat(clock-18.5f*115+6,183);
-            Inspecting=!job.inspectorAway && weather.Storm<.85f && route<73;
-            Show(sled,Inspecting);
-            if(!Inspecting) { ProbeTravel=0; return; }
+            // Use the preceding idle interval for the descent. The four scan
+            // windows and the end of the trip stay on the original clock.
+            const float lead=9.5f;
+            float route=Repeat(clock-18.5f*115+6+lead,183)-lead;
+            float dt=clock-lastInspectionClock;
+            lastInspectionClock=clock;
+            bool continuous=dt>=0 && dt<1 && session.Day==lastDay;
+            if(!continuous || route>=73) recalled=false;
+            if(weather.Storm>=.85f || job.inspectorAway) recalled=true;
+            bool running=route<73 && !recalled;
+            Inspecting=running && route>=0;
+            Show(sled,!job.inspectorAway);
             Show(newCover,job.inspectorReturned && job.newCover);
             Show(oldCover,!job.inspectorReturned || !job.newCover);
+            if(!running && parked) return;
 
             // Four scans. Brake against the wall, extend the contact pin, scan
             // the seam, retract the pin and only then wind both cables.
-            int row=FloorToInt(route/18);
-            float u=route-row*18;
+            int row=Clamp(FloorToInt(route/18),0,3);
+            float u=running ? route-row*18 : 0;
             float travel=SmoothStep(0,1,(u-13.2f)/4.8f);
             float h=8.4f+4*(row+travel);
             float clearance=.046f*Sin(PI*travel);
-            // On return to the gantry the reel follows the slope to the next floor.
-            if(route<2.5f) h+=SmoothStep(16,0,route/2.5f);
-            if(route>67) h+=SmoothStep(0,18,(route-67)/6);
-            sled.SetPositionAndRotation(new(14.94f+.016f*Sin(1.4f*t)*clearance,h,
-                3.4f-(h-4.4f)*.05241f+.38f+clearance),Quaternion.Euler(-3,0,0));
-            winch.localRotation=Quaternion.Euler(h*530,0,0);
+            if(!running)
+            {
+                // Reel in on a storm warning. Wait for the next departure
+                // instead of jumping back onto a half-completed scan.
+                h=continuous && !job.inspectorAway ? MoveTowards(carriageHeight,BerthHeight,5*dt) : BerthHeight;
+            }
+            else if(route<2.5f) h=SmoothStep(BerthHeight,8.4f,(route+lead)/(lead+2.5f));
+            else if(route>67)
+            {
+                h=SmoothStep(20.4f,BerthHeight,(route-67)/6);
+                clearance=0;
+            }
+            parked=!running && h==BerthHeight;
+            MoveInspector(h,.016f*Sin(1.4f*t)*clearance,clearance);
             float reach=SmoothStep(0,1,(u-2.8f)/1.15f)*(1-SmoothStep(0,1,(u-11.6f)/1.3f));
             float sweep=SmoothStep(0,1,(u-4)/6);
             if(!job.inspectorReturned)

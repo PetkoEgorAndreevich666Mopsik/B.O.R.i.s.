@@ -1,0 +1,30 @@
+#pragma kernel Measure
+
+// Play Mode regression probe. One sample per 1/30 s across the balcony,
+// a second row under the grating, a channel gauge and a sweep of the bay.
+static const float4 _BorisSky=float4(1,0,1,1);
+#include "../../Resources/SeaWaves.hlsl"
+RWStructuredBuffer<float4> Heights;
+
+[numthreads(64,1,1)]
+void Measure(uint3 id:SV_DispatchThreadID)
+{
+    float t=id.x/30.0;
+    float arrival=fmod(t,11.0)-3;
+    float lip=-10;
+    [loop] for(int i=0;i<=40;i++)
+    {
+        float x=-3.9+.25*i;
+        lip=max(lip,Ocean(float2(x,6.66),t,arrival).height);
+        lip=max(lip,Ocean(float2(x,6.35),t,arrival).height);
+    }
+    float crest=-10, trough=10;
+    [loop] for(int j=0;j<96;j++)
+    {
+        float2 p=float2(-55+120*frac(j*.618034+id.x*.00391),7+1.7*j);
+        float h=Ocean(p,t,arrival).height;
+        crest=max(crest,h);
+        trough=min(trough,h);
+    }
+    Heights[id.x]=float4(lip,Ocean(float2(1.1,41),t,arrival).height,crest,trough);
+}

@@ -119,6 +119,16 @@ namespace BORis
             part.forearm.SetPositionAndRotation(centre,Quaternion.LookRotation(axis,forward));
         }
 
+        const float JawLength = .080f, PadReach = .048f;
+
+        // Keep the rubber pads and knuckles on the same pivot on both stands.
+        static void PoseFingers(Side part,float angle)
+        {
+            var turn = Quaternion.Euler(angle,0,0);
+            part.finger.localRotation = part.pad.localRotation = turn;
+            part.pad.localPosition = part.finger.localPosition + turn * new Vector3(0,-PadReach,.029f);
+        }
+
         void BuildGrip(Side part, Transform root, int s)
         {
             var palm = part.palm = Child(root,"Grip",default);
@@ -134,15 +144,15 @@ namespace BORis
 
             // Two rubber pads pitch about a common axis. The opposing thumb
             // locates the back of the lip while the palm takes its top face.
-            Piece(palm,"Thumb",new(0,-.042f,.082f),new(.061f,.108f,.041f),cream,fingerShell);
-            Piece(palm,"Heel",new(0,-.064f,.053f),new(.055f,.052f,.018f),rubber,rounded);
+            Piece(palm,"Thumb",new(0,-.035f,.082f),new(.061f,.094f,.041f),cream,fingerShell);
+            Piece(palm,"Heel",new(0,-.056f,.053f),new(.055f,.052f,.018f),rubber,rounded);
             part.finger = Child(palm,"Finger",new(0,-.026f,-.098f));
             part.pad = Child(palm,"Pad",default);
             for (int i=0; i<2; i++)
             {
                 Piece(palm,"Finger socket",new((2*i-1)*.032f,.008f,-.098f),
                     new(.051f,.032f,.053f),jade,rounded);
-                Piece(part.pad,"Knuckle",new((2*i-1)*.032f,.059f,-.029f),Vector3.one*.036f,cream,ball);
+                Piece(part.pad,"Knuckle",new((2*i-1)*.032f,PadReach,-.029f),Vector3.one*.036f,cream,ball);
                 part.jaws[i] = Piece(part.finger,"Jaw",default,Vector3.one,cream,fingerShell);
                 part.pads[i] = Piece(part.pad,"Tip",default,Vector3.one,rubber,rounded);
             }
@@ -156,9 +166,9 @@ namespace BORis
             float width = slimGrip ? .049f : .053f;
             for (int i=0; i<2; i++)
             {
-                part.jaws[i].localScale = new(width,.094f,.046f);
+                part.jaws[i].localScale = new(width,JawLength,.046f);
                 float x = (2*i-1)*(.115f-width)*.5f;
-                part.jaws[i].localPosition = new(x,-.047f,-.007f);
+                part.jaws[i].localPosition = new(x,-JawLength*.5f,-.007f);
                 part.pads[i].localScale = new(width-.005f,.054f,.029f);
                 part.pads[i].localPosition = new(x,0,0);
             }
