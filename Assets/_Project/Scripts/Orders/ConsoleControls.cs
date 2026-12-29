@@ -27,7 +27,6 @@ namespace BORis
         readonly Dictionary<Material, Color> reflected = new();
         readonly Dictionary<string, Material> consolePaint = new();
         Material glass;
-        Texture2D phosphor;
         float dialAngle, focusReady, oldFov;
         Pose previousEye;
         bool powered, dialing, rotating, stepped;
@@ -82,6 +81,12 @@ namespace BORis
             string kind = data.Length > 1 ? data[1] : "";
             string slot = kind is "Selection" or "Key" or "Crimson" ? id + key : id;
             if (consolePaint.TryGetValue(slot, out var existing)) return existing;
+            if (kind == "Glass")
+            {
+                glass = new Material(Resources.Load<Shader>("C07Console/Phosphor")) { name = slot };
+                consolePaint.Add(slot, glass);
+                return glass;
+            }
             var paint = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = slot };
             consolePaint.Add(slot, paint);
             if (data.Length >= 5 && ColorUtility.TryParseHtmlString("#" + data[2], out var color))
@@ -94,50 +99,28 @@ namespace BORis
             // Warm bounce from the tube catches the front faces even with the ceiling lights off.
             if (kind is "Key" or "Crimson" or "Sage" or "Enamel" or "Frame")
             {
-                if (kind == "Key") paint.color = new Color32(137, 123, 111, 255);
-                if (kind == "Sage") paint.color = new Color32(98, 145, 108, 255);
+                // Keep the dark key stock from the model. The thumb polish is
+                // satin so the cast symbols survive the low window sun.
+                if (kind == "Key") paint.SetFloat("_Smoothness", .36f);
+                if (kind == "Sage") paint.color = new Color32(78, 105, 78, 255);
                 if (key >= 0 && kind is "Key" or "Crimson") caps[key] = paint;
-                float bounce = kind switch { "Key" => .18f, "Crimson" or "Sage" => .22f, _ => .075f };
+                float bounce = kind switch { "Key" => .32f, "Crimson" or "Sage" => .18f, _ => .075f };
                 reflected.Add(paint, paint.color.linear * bounce);
                 paint.EnableKeyword("_EMISSION");
                 paint.SetTexture("_EmissionMap", enamel);
             }
-            if (kind is "Selection" or "Pointer" or "Amber" or "Glass" or "Filament")
+            if (kind is "Selection" or "Pointer" or "Amber" or "Filament")
             {
                 paint.EnableKeyword("_EMISSION");
                 if (kind == "Selection" && key >= 0 && key < 5) indicators[key] = paint;
-                if (kind == "Glass")
-                {
-                    glass = paint;
-                    phosphor = PhosphorTexture();
-                    paint.SetTexture("_EmissionMap", phosphor);
-                }
             }
             return paint;
-        }
-
-        static Texture2D PhosphorTexture()
-        {
-            const int w = 512, h = 210;
-            var texture = new Texture2D(w, h, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
-            var pixels = new Color32[w * h];
-            for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-            {
-                float u = Mathf.Abs((x + .5f) * 2 / w - 1), v = Mathf.Abs((y + .5f) * 2 / h - 1);
-                float border = Mathf.Pow(u, 12) + Mathf.Pow(v, 10);
-                float light = .16f + .06f * (1 - u * v) + border * .23f;
-                if ((y & 1) == 0) light *= .84f;
-                pixels[y * w + x] = new Color(light, light * .46f, light * .12f);
-            }
-            texture.SetPixels32(pixels);
-            texture.Apply(true, true);
-            return texture;
         }
 
         void PowerConsole(bool on)
         {
             powered = on;
+            if (glass) glass.SetFloat("_Power", on ? 1f : 0f);
             foreach (var paint in consolePaint.Values)
             {
                 if (!paint.IsKeywordEnabled("_EMISSION")) continue;
@@ -146,9 +129,9 @@ namespace BORis
                     paint.SetColor("_EmissionColor", on ? bounce : Color.black);
                     continue;
                 }
-                bool lens = paint == glass, rim = paint.name.StartsWith("C07_Filament_");
-                if (!lens) paint.color = on ? new Color(.85f, .45f, .09f) : new Color(.18f, .13f, .09f);
-                paint.SetColor("_EmissionColor", !on ? Color.black : lens ? Color.white
+                bool rim = paint.name.StartsWith("C07_Filament_");
+                paint.color = on ? new Color(.85f, .45f, .09f) : new Color(.18f, .13f, .09f);
+                paint.SetColor("_EmissionColor", !on ? Color.black
                     : rim ? new Color(.35f, .08f, .01f) : new Color(1.25f, .41f, .035f));
             }
             readout.gameObject.SetActive(on);
@@ -164,7 +147,6 @@ namespace BORis
         {
             if (session && session.Window) session.Window.Paid -= OrderPaid;
             foreach (var material in consolePaint.Values) Destroy(material);
-            if (phosphor) Destroy(phosphor);
         }
 
         void ApproachConsole()

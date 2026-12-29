@@ -176,7 +176,12 @@ namespace BORis
             float limit = Mathf.Min(goal.position.y + lift, ceiling - Bounds.max.y);
             if (detour > float.NegativeInfinity)
             {
-                if (Path(from,goal,out _)) detour = float.NegativeInfinity;
+                // A low pickup can require a detour around a drawer. When the
+                // grip rises, let the normal swept climb handle obstructions
+                // that now fit below the load, even if the path isn't clear yet.
+                if (Path(from,goal,out _) ||
+                    (!limb && obstacle && obstacle.bounds.max.y - Bounds.min.y <= limit))
+                    detour = float.NegativeInfinity;
                 else
                 {
                     float back = detour - Vector3.Dot(detourSide,goal.position);

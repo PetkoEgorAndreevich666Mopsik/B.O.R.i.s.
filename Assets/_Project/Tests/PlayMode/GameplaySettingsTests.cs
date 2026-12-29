@@ -31,6 +31,65 @@ public sealed class GameplaySettingsTests
     }
 
     [UnityTest]
+    public IEnumerator BenchMotionAppliesOnlyOnConfirmationAndFitsGameplayTab()
+    {
+        PlayerPrefs.DeleteKey("BORis.Input.BenchMotion");
+        Assert.That(GameplaySettings.BenchMotion, Is.EqualTo(65));
+        yield return SceneManager.LoadSceneAsync("main_menu");
+        yield return null;
+        yield return null;
+        void Click(string name) => GameObject.Find(name).GetComponent<Button>().onClick.Invoke();
+        Slider Motion() => GameObject.Find("BenchMotion").GetComponentInChildren<Slider>();
+        void Open()
+        {
+            Click("SettingsButton");
+            Click("GameTab");
+        }
+
+        Open();
+        var slider = Motion();
+        Assert.That(slider.wholeNumbers, Is.True);
+        Assert.That(slider.minValue, Is.Zero);
+        Assert.That(slider.maxValue, Is.EqualTo(100));
+        Assert.That(slider.value, Is.EqualTo(65));
+        var page = slider.transform.parent.parent;
+        Canvas.ForceUpdateCanvases();
+        float bottom = 0;
+        foreach (var name in new[] { "Sensitivity", "BenchMotion", "HoldModeButton", "Subtitles",
+                     "UiScale", "ControlHints", "EasyLine", "Explanation", "ApplyButton" })
+        {
+            var row = (RectTransform)page.Find(name);
+            float top = -row.anchoredPosition.y - row.rect.yMax;
+            Assert.That(top, Is.GreaterThanOrEqualTo(bottom), $"Overlapping settings row {name}");
+            bottom = top + row.rect.height;
+            foreach (var text in row.GetComponentsInChildren<Text>())
+            {
+                Assert.That(text.preferredHeight, Is.LessThanOrEqualTo(text.rectTransform.rect.height), text.text);
+                if (text.name == "Title")
+                    Assert.That(text.preferredWidth, Is.LessThanOrEqualTo(text.rectTransform.rect.width), text.text);
+            }
+        }
+
+        slider.value = 100;
+        Click("BackButton");
+        Assert.That(GameplaySettings.BenchMotion, Is.EqualTo(65));
+        Open();
+        Motion().value = 0;
+        Click("SoundTab");
+        Click("GameTab");
+        Assert.That(Motion().value, Is.Zero);
+        Assert.That(GameplaySettings.BenchMotion, Is.EqualTo(65));
+        Click("ApplyButton");
+        Assert.That(GameplaySettings.BenchMotion, Is.Zero);
+        Open();
+        Assert.That(Motion().value, Is.Zero);
+        Click("ResetButton");
+        Assert.That(Motion().value, Is.EqualTo(65));
+        Click("BackButton");
+        Assert.That(GameplaySettings.BenchMotion, Is.Zero);
+    }
+
+    [UnityTest]
     public IEnumerator SensitivityChangesYawAndTextOnlyRepliesFitAtMaximumHudScale()
     {
         GameplaySettings.UiScale = 80;

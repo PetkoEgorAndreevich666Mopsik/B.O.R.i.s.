@@ -25,6 +25,7 @@ Shader "BORis/Basalt and splash zone"
                 float _WaterLevel, _WakeTime;
             CBUFFER_END
             #include "TideCommon.hlsl"
+            float4 _BorisSquall;
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
             TEXTURE2D(_RockNormal);
@@ -36,7 +37,9 @@ Shader "BORis/Basalt and splash zone"
                 float4 positionCS : SV_POSITION;
                 float3 p : TEXCOORD0;
                 float3 n : TEXCOORD1;
-                float2 finish : TEXCOORD2;
+                // The inner and outer lips of a barnacle can be narrower
+                // than one pixel. Read tint at a covered MSAA sample.
+                centroid float2 finish : TEXCOORD2;
                 float2 runup : TEXCOORD3;
                 float2 form : TEXCOORD4;
             };
@@ -189,12 +192,13 @@ Shader "BORis/Basalt and splash zone"
                 }
                 else if(weed)
                 {
-                    base=lerp(float3(.048,.038,.014),float3(.24,.217,.044),i.finish.y);
+                    base=lerp(float3(.048,.038,.014),float3(.24,.217,.044),saturate(i.finish.y));
                     rough=.38;
                 }
                 else base=float3(.35,.303,.243);
 
-                float magnitude=weed?1:i.finish.y;
+                // Stone tints can exceed one. Shell pigment is a fraction.
+                float magnitude=weed ? 1 : (kind>3.5 ? saturate(i.finish.y) : i.finish.y);
                 float depthFill=.64+.36*saturate((p.y+1.32)*1.05);
                 float darkening=lerp(1,stone ? .5 : .67,wet);
                 base*=magnitude*depthFill*darkening;
@@ -264,9 +268,11 @@ Shader "BORis/Basalt and splash zone"
                 float beads=smoothstep(.29,.79,runoff.a+.26*grit)*thread;
                 float drainage=exposed*fall*wall*(.022+.138*thread+.197*beads);
                 col+=drainage*lerp(float3(.72,.64,.57),float3(.55,.74,.93),day);
-                float snowfall=_BorisAir.y*smoothstep(.54,.82,face.y+.18*(grit-.5))
-                    *smoothstep(.12,.49,p.y-recent)*(.73+.2*variation);
-                col=lerp(col,float3(.53,.602,.697),snowfall);
+                // Spray and tidal wash clear the shelf long before the higher ledges.
+                float snowLine=smoothstep(.21,.69,p.y-recent+.12*(variation-.5));
+                float crust=smoothstep(.18,.55,_BorisAir.y*snowLine+.44*(variation-.5)+.24*(grit-.5));
+                float snowfall=crust*snowLine*saturate(_BorisAir.y*5)*smoothstep(.56,.89,face.y+.19*(grit-.5));
+                col=lerp(col,float3(.45,.524,.628)*(.74+.21*variation+.14*grit),snowfall);
 
                 // Two slowly crossing caustic fields on the sheltered floor.
                 // Each boundary survives even if the other is between peaks.
@@ -278,7 +284,16 @@ Shader "BORis/Basalt and splash zone"
                 col*=1+below*shelter*float3(.42,.31,.17);
                 col*=exposure;
                 col=lerp(col,col*float3(.12,.19,.32)+float3(.002,.003,.008),night);
-                col+=_BorisAir.w*(.072+.11*sky)*float3(.55,.71,.89);
+                // A cold glint on wet facets facing the stroke. Preserve the
+                // shadowed recesses and occlusion of the submerged basalt.
+                [branch] if(_BorisAir.w>.001)
+                {
+                    float3 strikeDir=normalize(float3(_BorisSquall.x,.22,1));
+                    float catchLight=pow(saturate(dot(reflect(-V,filmNormal),strikeDir)),27);
+                    float flashRim=saturate(dot(filmNormal,strikeDir));
+                    col+=_BorisAir.w*(.009*sky+.04*flashRim+.184*catchLight)
+                         *float3(.55,.71,.89)*exposure*(1-.91*below);
+                }
                 float visibility=exp(-dist*(.0014+.007*storm))*MarineTransmission(dist,p.y,_BorisCoast.z);
                 return half4(lerp(SeaHaze(-V),col,visibility),1);
             }

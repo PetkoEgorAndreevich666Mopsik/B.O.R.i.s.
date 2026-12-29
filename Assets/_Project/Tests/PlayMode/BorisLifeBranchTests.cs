@@ -95,10 +95,10 @@ public sealed partial class BorisLifeTests
             yield return Hold(false);
             yield return new WaitForSeconds(3.2f);
             var lip = panel.Find("Lip").GetComponent<Renderer>();
-            var palm = near.Find("Grip/Crosshead").GetComponent<Renderer>();
+            var palm = near.Find("Grip/Palm contact").GetComponent<Renderer>();
             IEnumerator RedirectWhileHeld(int direction,string frame)
             {
-                var pad = near.Find("Grip/Pad");
+                var pad = near.Find("Grip/Index/Middle/Distal/Tip");
                 var farBoot = stand.Find(sign < 0 ? "Right of frame/Foot" : "Left of frame/Foot");
                 var anchors = new[] {panel,pad,chest,boot,farBoot};
                 var poses = System.Array.ConvertAll(anchors,p => new Pose(p.position,p.rotation));

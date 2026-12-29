@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System.Collections;
+using System.Linq;
 using BORis;
 using NUnit.Framework;
 using UnityEditor;
@@ -93,8 +94,9 @@ public sealed class BorisCardTests
     [UnityTest]
     public IEnumerator BothDetectTheEdgeButOnlyTheWorkingHandKeepsIt()
     {
-        var pad = palm.Find("Pad/Tip");
-        float rubberDepth = pad.localScale.z;
+        var pads = palm.GetComponentsInChildren<Transform>().Where(t=>t.name=="Tip").ToArray();
+        Assert.That(pads.Length, Is.EqualTo(4));
+        float rubberDepth = pads[0].localScale.z;
         foreach (bool healthy in new[] { false, true })
         {
             if (healthy) yield return Tap(keys.digit2Key);
@@ -106,7 +108,13 @@ public sealed class BorisCardTests
             Assert.That(Vector3.Distance(glove.position,card.TransformPoint(.153f,-.217f,-.013f)),Is.LessThan(.17f));
             MainMenuFlowTests.SaveFrame(camera,card.parent.GetComponentInChildren<UnityEngine.UI.Text>(),
                 healthy ? "master-card-fixed" : "master-card");
-            Assert.That(pad.localScale.z, Is.LessThan(rubberDepth));
+            foreach (var pad in pads) Assert.That(pad.localScale.z, Is.LessThan(rubberDepth));
+            var land = card.Find("Thumb land");
+            var heel = palm.Find("Opposition/Thumb/Distal/Heel");
+            var contact = land.InverseTransformPoint(heel.TransformPoint(0,0,-.5f));
+            Assert.That(contact.z, Is.EqualTo(.5f).Within(.001f));
+            Assert.That(Mathf.Abs(contact.x), Is.LessThan(.5f));
+            Assert.That(Mathf.Abs(contact.y), Is.LessThan(.5f));
             Assert.That(sensor.sharedMaterial, Is.Not.SameAs(idleSensor));
             Assert.That(reply.sharedMaterial != idleReply, Is.EqualTo(healthy));
             float height = card.position.y;
@@ -122,7 +130,7 @@ public sealed class BorisCardTests
         yield return Tap(keys.spaceKey);
         yield return new WaitForSeconds(1);
         OnMat();
-        Assert.That(pad.localScale.z, Is.EqualTo(rubberDepth).Within(.0001f));
+        foreach (var pad in pads) Assert.That(pad.localScale.z, Is.EqualTo(rubberDepth).Within(.0001f));
     }
 
     [UnityTest]
@@ -229,7 +237,7 @@ public sealed class BorisCardTests
         PlayInput.Set(mouse.leftButton, false);
         yield return null;
         Assert.That(Vector3.Distance(card.position, home), Is.LessThan(.002f));
-        var finger = palm.Find("Finger");
+        var finger = palm.Find("Index");
         var open = finger.localRotation;
         yield return Tap(keys.spaceKey);
         yield return new WaitForSeconds(.3f);

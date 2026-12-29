@@ -76,11 +76,45 @@ namespace BORis
         internal void CloseReception()
         {
             windowLight.Set(false);
-            benchLight.Set(true);
+            benchLight.Set(!lightingIsolated);
             SetRocker();
         }
 
         bool holdCurtainsOpen;
+        bool lightingIsolated;
+
+        internal void RestoreFeeds(bool lighting, bool outlets)
+        {
+            lightingIsolated = !lighting;
+            if (lightingIsolated)
+            {
+                mainLight.Set(false);
+                benchLight.Set(false);
+                windowLight.Set(false);
+                calibrationLight.Set(false);
+                stockLight.Set(false);
+                SetRocker();
+            }
+            SetOutletFeed(outlets);
+        }
+
+        internal void SetOutletFeed(bool on)
+        {
+            if (ventilation) ventilation.SetFeed(on);
+        }
+
+        internal void SetLightingFeed(bool on, ref int saved)
+        {
+            lightingIsolated = !on;
+            var groups = new[] { mainLight, benchLight, windowLight, calibrationLight, stockLight };
+            if (!on) saved = 0;
+            for (int i=0; i<groups.Length; i++)
+            {
+                if (!on && groups[i].IsOn) saved |= 1<<i;
+                groups[i].Set(on && (saved & (1<<i)) != 0);
+            }
+            SetRocker();
+        }
 
         internal void ReserveBalcony(bool reserved)
         {
@@ -121,7 +155,7 @@ namespace BORis
             captured = true,
             mainLight = mainLight.IsOn, benchLight = benchLight.IsOn, windowLight = windowLight.IsOn,
             calibrationLight = calibrationLight.IsOn, stockLight = stockLight.IsOn,
-            ventilation = ventilation != null && ventilation.IsOn,
+            ventilation = ventilation != null && ventilation.SwitchOn,
             entrance = entryDoor.SavedPosition,
             // Even during the reveal, the view is locked until reception is committed.
             curtainsOpen = !AwaitingBoris && curtainsOpen,
@@ -131,11 +165,11 @@ namespace BORis
         internal void Restore(SavedState state)
         {
             if (!state.captured) return;
-            mainLight.Set(state.mainLight);
-            benchLight.Set(state.benchLight);
-            windowLight.Set(state.windowLight);
-            calibrationLight.Set(state.calibrationLight);
-            stockLight.Set(state.stockLight);
+            mainLight.Set(!lightingIsolated && state.mainLight);
+            benchLight.Set(!lightingIsolated && state.benchLight);
+            windowLight.Set(!lightingIsolated && state.windowLight);
+            calibrationLight.Set(!lightingIsolated && state.calibrationLight);
+            stockLight.Set(!lightingIsolated && state.stockLight);
             SetRocker();
             if (ventilation != null) ventilation.SetPower(state.ventilation);
             entryDoor.RestorePosition(state.entrance);
@@ -228,6 +262,7 @@ namespace BORis
         public string ActionFor(Collider target)
         {
             if (!isActiveAndEnabled || target == null) return "";
+            if (lightingIsolated && IsLight(target)) return "Нет питания · C-07";
             if (Locked(target) || holdCurtainsOpen && IsCurtain(target)) return "";
             if (signs != null)
             {
@@ -253,7 +288,10 @@ namespace BORis
             return false;
         }
 
-        bool Locked(Collider target) => AwaitingBoris && (IsCurtain(target)
+        bool IsLight(Collider target) => target==mainLight.control || target==benchLight.control ||
+            target==windowLight.control || target==calibrationLight.control || target==stockLight.control;
+
+        bool Locked(Collider target) => lightingIsolated && IsLight(target) || AwaitingBoris && (IsCurtain(target)
             || balcony != null && target.GetComponentInParent<WorkshopDoor>() == balcony);
 
         public void Interact(Collider target)

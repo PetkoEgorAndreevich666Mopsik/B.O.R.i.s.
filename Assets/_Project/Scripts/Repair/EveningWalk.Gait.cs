@@ -28,8 +28,9 @@ namespace BORis
                 head.localRotation = Quaternion.Slerp(rest, Quaternion.Euler(3, -35, -4), Ease(t, 0, .43f));
                 yield return null;
             }
-            Vector3 bend = new(-1.93f, 0, BesideDoor.z);
-            yield return WalkLeg(ramp.Counter, bend);
+            Vector3 bend = new(CounterApproach.x, 0, BesideDoor.z);
+            yield return WalkLeg(ramp.Counter, CounterApproach);
+            yield return WalkLeg(CounterApproach, bend);
             yield return WalkLeg(bend, BesideDoor);
             yield return Turn(BesideDoor, Across);
         }

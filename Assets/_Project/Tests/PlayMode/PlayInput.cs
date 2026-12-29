@@ -20,6 +20,12 @@ internal static class PlayInput
         };
     }
 
+    // Partial-turn tests measure the stroke after the approach, which can
+    // start at the tray or partway through a return.
+    public static WaitUntil WaitForThread(BORis.ScrewdriverTool driver) =>
+        new WaitUntil(() => driver.IsTurning && driver.ActionProgress >= .03f, TimeSpan.FromSeconds(2),
+            () => NUnit.Framework.Assert.Fail("Driver did not engage the thread"));
+
     public static System.Collections.IEnumerator WaitForPlacement(BORis.InteractionController input)
     {
         yield return new WaitUntil(() => !input.IsPlacingPart, TimeSpan.FromSeconds(3),

@@ -134,9 +134,18 @@ namespace BORis
                 && !Physics.Raycast(ray, distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
         }
 
-        internal bool AimingAtMat(Camera view) => view && !placed
-            && Physics.Raycast(Aim(view), out var hit, 3f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
-            && hit.collider == mat;
+        internal bool AimingAtMat(Camera view)
+        {
+            if (!view || placed) return false;
+            var ray = Aim(view);
+            if (!Physics.Raycast(ray, out var hit, 3f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                return false;
+            if (hit.collider == mat) return true;
+            // The round top and the mat are flush. Resolve only a tie on
+            // this bench, without reaching past the rim or through a prop.
+            return hit.collider.name == "TableTop" && hit.transform.parent == mat.transform.parent
+                && mat.Raycast(ray, out var pad, 3f) && Mathf.Abs(pad.distance - hit.distance) < .0005f;
+        }
 
         internal bool AimingAtNote(Camera view)
         {

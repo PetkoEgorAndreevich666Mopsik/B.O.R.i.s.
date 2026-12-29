@@ -28,6 +28,7 @@ namespace BORis
         WorkshopSession session;
         EveningFerry ferry;
         CoastLife traffic;
+        HarborModels harbour;
 
         public float SeaLevel { get; private set; } = -1;
         internal float WakeAge => Time.time - wakeTime;
@@ -46,23 +47,22 @@ namespace BORis
             Vector4 packet = Vector4.zero, launch = Vector4.zero;
             if (traffic && traffic.isActiveAndEnabled)
             {
-                // FerryPassing is exclusively the regular line. The separate
-                // first-shift ferry retains its own glints and wake.
-                if (traffic.FerryPassing)
+                // The first evening and the timetable share the same reflection.
+                if (traffic.FerryVisibility > 0)
                 {
                     Vector3 p = traffic.FerryPosition, axis = traffic.FerryAxis;
                     packet = new Vector4(p.x, p.z, axis.x, axis.z);
                 }
                 if (traffic.MotorboatPassing)
                 {
-                    Vector3 p = traffic.MotorboatPosition;
-                    launch = new Vector4(p.x, p.z, 1, 0);
+                    Vector3 p = traffic.MotorboatPosition, axis = traffic.LaunchAxis;
+                    launch = new Vector4(p.x, p.z, axis.x, axis.z);
                 }
             }
             water.SetVector(Packet, packet);
             water.SetVector(Launch, launch);
             water.SetVector(RouteVisibility, traffic
-                ? new Vector4(traffic.FerryVisibility,traffic.LaunchVisibility,0,0) : Vector4.zero);
+                ? new Vector4(traffic.FerryVisibility,traffic.LaunchVisibility,traffic.FerryPower,0) : Vector4.zero);
         }
 
         // Heights are in metres relative to the C-07 walking surface.
@@ -89,6 +89,7 @@ namespace BORis
             if (!seaShader || !cliffShader || !seaShader.isSupported || !cliffShader.isSupported) return;
 
             session = FindAnyObjectByType<WorkshopSession>();
+            TryGetComponent(out harbour);
             shore = new TideShore().Build(out shelf);
             ocean = WaterGrid();
             stone = new Material(cliffShader) { name = "Salt, basalt and weed" };
@@ -152,6 +153,7 @@ namespace BORis
             SeaLevel = Height(coast.w, coast.x, Shader.GetGlobalVector(Sky).z);
             water.SetFloat(Level, SeaLevel);
             stone.SetFloat(Level, SeaLevel);
+            if (harbour) harbour.SetWaterLevel(Level, SeaLevel);
             if (spindrift) spindrift.SetFloat(Level, SeaLevel);
             if(wind)
             {
@@ -182,7 +184,8 @@ namespace BORis
         {
             // Fragments of a breaking sheet each cover only two short
             // flight intervals. The finer drops get a single segment.
-            const int streams = 512, intervals = 2, lipDrops = 128, drops = 3840 + lipDrops;
+            const int streams = 512, intervals = 2, lipDrops = 128;
+            const int mist = 320, tower = 224, drops = 3840 + lipDrops + mist + tower;
             const int vertices = streams * 2 * (intervals + 1) + drops * 4;
             var positions = new Vector3[vertices];
             var corners = new Vector2[vertices];
@@ -211,7 +214,20 @@ namespace BORis
                 var seed = new Vector4(Unit(),Unit(),Unit(),Unit() + (stream ? 1 : 0));
                 // Reuse the spray draw for tiny beads thrown up on the
                 // pool side. Seeds above 2 carry a separate, short flight.
-                if (i >= streams + drops - lipDrops)
+                int extra = i - (streams + drops - tower - mist - lipDrops);
+                if (extra >= lipDrops + mist)
+                {
+                    // Local to the lens axis registered by HarborModels.
+                    // The stone footing is offset 1.25 m west in the model.
+                    // Follow the visible arc, including both wave-facing ends.
+                    float angle = 3.78f*u;
+                    float radius = 6.68f + .49f*seed.x;
+                    p = Quaternion.Euler(0,30,0) * new Vector3(
+                        radius*Mathf.Sin(angle)-1.25f,-1,-radius*Mathf.Cos(angle));
+                    seed.w += 4;
+                }
+                else if (extra >= lipDrops) seed.w += 3;
+                else if (extra >= 0)
                 {
                     p = new Vector3(2.19f + .28f*u, 0, 9.83f + .15f*seed.x);
                     seed.w += 2;
@@ -236,7 +252,7 @@ namespace BORis
             }
             var mesh = new Mesh { name = "Spray origins", vertices = positions, uv = corners, triangles = indices };
             mesh.SetUVs(1, seeds);
-            mesh.bounds = new Bounds(new Vector3(3, 0, 6), new Vector3(31, 12, 18));
+            mesh.bounds = new Bounds(new Vector3(21, 0, 43), new Vector3(68, 12, 94));
             mesh.UploadMeshData(true);
             return mesh;
         }

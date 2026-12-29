@@ -62,12 +62,12 @@ namespace BORis
                 TideDial(brass,small);
             }
 
-            foreach(var root in gameObject.scene.GetRootGameObjects())
+            var pad = session.BenchTarget;
+            if (pad && pad.parent)
             {
-                if (!root.TryGetComponent<Workbench>(out _)) continue;
-                MatAndSupport(root.transform,rim,small);
-                BenchFittings(root.transform,rim,small);
-                break;
+                var bench = pad.parent;
+                if (joineryParts == null) MatAndSupport(bench,rim,small);
+                BenchFittings(bench,rim,small,joineryParts == null);
             }
 
             void Pin(Vector3 p, Vector3 face, float radius)

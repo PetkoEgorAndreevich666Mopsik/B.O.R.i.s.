@@ -63,7 +63,7 @@ namespace BORis
         // Only the coastal introduction starts with a loose supply plug. The existing
         // successful reception checkpoint also restores the terminal on older saves.
         public bool TerminalReady => session != null && session.IsProgressReady
-            && (session.Arrival == null || !session.IsIntroductionPending);
+            && (session.Arrival == null || !session.IsIntroductionPending && session.Arrival.Circuit(1));
         internal TerminalSupply Supply { get; private set; }
         public ServiceWindowPhase Phase { get; private set; } = ServiceWindowPhase.Loading;
         public bool IsBusy => sequence != null;
@@ -454,7 +454,8 @@ namespace BORis
             PrepareParcel();
             displayedOrder = session.ActiveOrder;
             HasHeardRequest = displayedOrder != null;
-            parcel.SetOn(SmallParcel ? post : platform);
+            if (SmallParcel) post.GetComponentInParent<C07Workshop>().SeatMail(parcel);
+            else parcel.SetOn(platform);
             Phase = ServiceWindowPhase.ParcelReady;
         }
 
@@ -464,18 +465,7 @@ namespace BORis
             PrepareParcel();
             if (SmallParcel)
             {
-                motor.Play();
-                yield return new WaitForSeconds(.62f);
-                parcel.SetOn(post);
-                parcel.Hitbox.enabled = false;
-                for (float t = 0; t < 1; t += Time.deltaTime * 2.8f)
-                {
-                    parcel.Root.position = post.position + Vector3.up * (.39f * (1 - t*t));
-                    yield return null;
-                }
-                motor.Stop();
-                parcel.SetOn(post);
-                WorkshopAudio.Play(WorkshopSound.ModuleOnMat, .43f, post.position);
+                yield return post.GetComponentInParent<C07Workshop>().ReceiveMail(parcel);
             }
             else
             {

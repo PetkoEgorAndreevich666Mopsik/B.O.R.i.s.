@@ -12,7 +12,7 @@ Shader "BORis/Coast glazing"
    #pragma target 3.5
    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
    float4 _BorisSky, _BorisAir, _BorisCoast, _BorisRoom;
-   float4 _BorisReflectionRect;
+   float4 _BorisReflectionRect, _BorisAssembly;
    TEXTURE2D(_BorisReflection); SAMPLER(sampler_BorisReflection);
    float3 _BorisSun;
    float _BorisCloudShadow;
@@ -22,55 +22,17 @@ Shader "BORis/Coast glazing"
    {
        V o;
        o.world=TransformObjectToWorld(p);o.pos=TransformWorldToHClip(o.world);
-       o.local=p.xy*float2(length(unity_ObjectToWorld._m00_m10_m20),length(unity_ObjectToWorld._m01_m11_m21));return o;
+       // A per-pane phase independent of the sliding door's translation.
+       float2 size=float2(length(unity_ObjectToWorld._m00_m10_m20),length(unity_ObjectToWorld._m01_m11_m21));
+       o.local=p.xy*size+frac(size.xx*float2(7.17,13.21))*5;
+       return o;
    }
    float hash21(float2 p)
    {
        float3 q=frac(p.xyx*float3(.1031,.11369,.13787));
        q+=dot(q,q.yzx+19.19);return frac((q.x+q.y)*q.z);
    }
-   // Distances are in pane metres. Each rivulet keeps its own vertical track.
-   float2 drops(float2 p,float scale,float speed)
-   {
-       float2 uv=p*scale;
-       float lane=hash21(floor(uv.xx));
-       float t=_Time.y*speed;
-       uv.y+=t*(.29+lane)+.17*sin(t*1.6+lane*56);
-       float2 id=floor(uv);
-       float k=hash21(id);
-       float2 q=frac(uv)-.224-.552*float2(hash21(id+5.6),hash21(id+13));
-       float r=.021+.068*k*k;
-       float width=clamp(fwidth(p.x)*scale*.69,.007,.16);
-       float trail=saturate(speed)*(1-smoothstep(.0,.031,abs(q.x+.006*sin(27*q.y))))*
-                   smoothstep(.0,.11,q.y)*(1-smoothstep(.11,.36,q.y));
-       q.x*=1+saturate(speed)*smoothstep(.0,.15,q.y)*1.3;
-       q.y*=lerp(1,.54,saturate(speed));
-       float body=1-smoothstep(r-width,r+width,length(q));
-       float mask=smoothstep(.32,.84,k)*saturate(r/width);
-       float kick=1-smoothstep(.006,.024+width,length(q-float2(-.35,-.46)*r));
-       float rim=smoothstep(.63,.94,length(q)/r)*saturate(.42+.59*q.y/r);
-       return float2(.22*body+.12*trail,body*(.45*kick+.24*rim))*mask;
-   }
-
-   // A few heavy drops find a channel. The path is fixed on the pane
-   // while the meniscus moves down and the thin wake dries behind it.
-   float2 runnel(float2 p)
-   {
-       float lane=floor(p.x*5.6);
-       float seed=hash21(float2(lane,13.6));
-       float channel=(lane+.18+.64*seed)/5.6;
-       float x=p.x-channel-.0029*sin(p.y*23+seed*17)-.0013*sin(p.y*71+lane);
-       float y=frac(p.y*.81+_Time.y*(.071+.18*seed)+9.8*seed)-.22;
-       float film=smoothstep(-.005,.014,y)*(1-smoothstep(.031,.53,y));
-       float w=.00058+.0013*film;
-       float px=max(.0001,.75*fwidth(p.x));
-       float strength=saturate(w/px)*smoothstep(.26,.81,seed);
-       float lobe=length(float2(x,y*.31));
-       float head=1-smoothstep(.002-px,.0037+px,lobe);
-       float streak=film*(1-smoothstep(w-px,w+px,abs(x)));
-       float specular=saturate(.42+.38*x/max(w,px));
-       return float2(.14*streak+.22*head,specular*(.19*streak+.36*head))*strength;
-   }
+   #include "../Art/CoastRainGlass.hlsl"
    // Intersect the reflected view ray with the real lamp planes. The
    // reflections move across individual panes when the viewer moves.
    float3 RoomLights(float3 p,float3 d)
@@ -111,10 +73,24 @@ Shader "BORis/Coast glazing"
        float3 outside=lerp(lerp(sea,sky,horizon),MarineFog(),_BorisCoast.z);
        float3 col=lerp(float3(.087,.066,.052),outside,exterior);
        float tint=lerp(.014,.087,exterior)+f*.68;
-       if(i.world.x<-6.9)tint*=.31;
        float3 reflected=0;
        float3 wetGlow=0;
        half4 furniture=0;
+       [branch] if(i.world.x<-6.9)
+       {
+           // C-06. The deep upper reveal shades the weathered laminated pane.
+           // Keep the horizon visible at grazing angles without obscuring the tool.
+           float2 glass=i.world.xy-float2(-8.87,1.68);
+           float border=min(.587-abs(glass.x),.522-abs(glass.y));
+           float salt=(1-smoothstep(.006,.105,border))*(.29+.71*hash21(floor(glass*float2(145,68))));
+           float fade=MarineTransmission(distance(i.world,_WorldSpaceCameraPos),i.world.y,_BorisCoast.z);
+           float2 lamp=glass-float2(.263,.43);
+           float2 tool=i.world.xy-_BorisAssembly.xy;
+           float halo=.11*exp2(-27*dot(lamp,lamp))+.027*exp2(-29*dot(tool,tool))*_BorisAssembly.w;
+           tint=.024+.275*f+.044*salt;
+           reflected=fade*(halo*float3(1,.53,.177)+.012*salt*float3(.85,.86,.91));
+           col=lerp(MarineFog(),col*.73,fade);
+       }
        if(exterior<.5 && i.world.x>-6.9)
        {
            float low=max(_BorisSky.y,.54*_BorisSky.z);
@@ -138,19 +114,18 @@ Shader "BORis/Coast glazing"
            // reflection. Respect the actual circuits and curtain travel.
            wetGlow=lamps*low;
        }
-       float wet=_BorisAir.x*(1-.88*_BorisAir.y);
-       float2 rain=0;
-       if(wet>.001)
+       float4 rain=0;
+       float3 refracted=0;
+       float bent=0;
+       [branch] if(_BorisRain.w+_BorisWinter.x>.001)
        {
-           float2 q=i.local;
-           float cluster=sin(q.x*6.3+q.y*1.9)*sin(q.y*7.7-q.x*1.5);
-           float2 beads=.85*drops(q,34,0)+drops(q+17,16,1.64);
-           rain=wet*(beads*(.71+.36*cluster)+runnel(q)*smoothstep(.26,.9,wet));
+           rain=GlassWater(i.local);
+           bent=GlassRefraction(i.pos,i.world,eye,rain.zw,refracted);
        }
        float3 light=lerp(float3(.51,.68,.83),float3(1,.525,.21),_BorisRoom.w)*(1-.81*_BorisSky.y)
            +float3(1,.64,.27)*_BorisCoast.y+float3(.43,.64,.89)*_BorisAir.w;
-       float weight=tint+rain.x+rain.y+reflected.r+furniture.a;
-       float3 radiance=col*tint+rain.x*float3(.029,.049,.068)
+       float weight=tint+rain.x+rain.y+reflected.r+furniture.a+bent;
+       float3 radiance=col*tint+rain.x*float3(.016,.026,.043)*(1-.8*_BorisSky.y)+refracted*bent
            +(light+wetGlow*.54)*rain.y+reflected*(1+2*rain.y)+furniture.rgb;
        return half4(radiance/max(weight,.001),saturate(weight));
    }

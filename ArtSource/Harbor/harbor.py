@@ -3,14 +3,15 @@ blender -b -t 4 --factory-startup --python-exit-code 1 --python ArtSource/Harbor
 
 The lighthouse origin is mean water level. The pier origin is its threshold
 at the factory wall. Each is a single draw with UV0 in metres, UV1 surface
-type / seeded tonal variation, vertex RGB linear albedo. Optional
+type / seeded tonal variation, vertex RGB linear albedo, pier alpha contact shading. Optional
 -- --review <folder> saves the editable scene for checking outside Assets.
-Use -- --pier-only to export just PassengerPier, keeping both seed sequences intact.
+Use -- --pier-only or -- --station-only to export either asset independently.
 """
 from math import cos, sin, tau, pi
 from pathlib import Path
 import random
 import sys
+from runpy import run_path
 
 import bmesh
 import bpy
@@ -95,6 +96,7 @@ class Kit:
         uv = bm.loops.layers.uv.new('Surface')
         style = bm.loops.layers.uv.new('Finish')
         colors = bm.loops.layers.float_color.new('Albedo')
+        occlusion = pier_occlusion(bm) if self.name == "PassengerPier" else {}
         for f in bm.faces:
             rgb, kind, shade = self.paints[f.material_index]
             f.material_index = 0
@@ -103,7 +105,7 @@ class Kit:
                 x, z, y = loop.vert.co
                 loop[uv].uv = ((-z, y), (-x, y), (-x, -z))[k]
                 loop[style].uv = (kind, shade)
-                loop[colors] = (*rgb, 1)
+                loop[colors] = (*rgb, occlusion.get(loop.vert, 1))
         mesh = bpy.data.meshes.new(self.name)
         bm.to_mesh(mesh)
         bm.free()
@@ -179,26 +181,53 @@ def block(c, a, b, base, top, r, r2, depth, color, edge=0):
           for y,radius in ((base,r),(top,r2))],color,edge)
 
 
+def basalt(foot, width, depth, h, strike, tilt, tint):
+    # Broad inclined caps break along the same joint set. Independent erosion
+    # of the two shoulders keeps the wet band from looking like a cut prism.
+    outline = []
+    for k in range(9):
+        a = (k+j(-.19,.19))*tau/9
+        d = ray(a)
+        outline.append((rot(strike) @ V((width*d.x,0,depth*d.z)), j(.89,1.07)))
+    rings = []
+    toe = -1.848+.009*len(kit.paints)
+    for elevation, scale, spread in ((toe,1,0),(.16,.98,.08),(.58,.86,.137),
+                                      (.88,.64,.16),(1,.38,.12)):
+        ring = []
+        for direction, rough in outline:
+            p = direction * (rough*scale+j(-spread,spread))
+            y = elevation if elevation<0 else h*elevation*(1+j(-.065,.065))+p.x*tilt
+            ring.append(foot+p+Y*y+X*(max(0,elevation)*.17))
+        rings.append(ring)
+    loft(rings,tint)
+
+
 def island():
-    # Battered basalt rubble, broad at the waterline, irregular fracture planes.
-    # Every stone continues under the lowest tide.
+    # Preserve the stair approach on the east side. The lower shelf is
+    # exposed at ebb, while the high fractured ridge stays above the foam.
+    basalt_grey = paint("4d4d51",3)
     for row in range(3):
         for i in range(19):
             t = i/18
-            x = -13.4 + 23.8*t + j(-.46,.46)
-            z = -3.55 + 3.6*row + j(-1.3,1.3)
-            if (x+1.4)**2+z*z < 4.1**2:
+            x = -13.08 + 23.35*t + j(-.33,.33)
+            z = -3.93 + 3.98*row + j(-.7,.7)
+            if (x+1.25)**2+z*z < 4.84**2 or (row==1 and 3.3<x<10.2):
                 continue
-            h = j(.66,1.55) * (.4+.6*sin(t*pi))
-            size = j(1.05,2)
-            r = j(.35,.74)
-            pts = [ray((s+j(-.22,.22))*tau/7) for s in range(7)]
-            foot = V((x,0,z))
-            off = V((j(-.46,.46),0,j(-.45,.45)))
-            rings = [[foot+size*pt-Y*(1.16+.037*i+.011*row) for pt in pts],
-                     [foot+size*pt*j(.71,.99)+Y*h*j(.16,.55) for pt in pts],
-                     [foot+off+size*pt*r+Y*h*(1+pt.x*.22-pt.z*.1) for pt in pts]]
-            loft(rings,rnd.choice((stone,rock,rock,rock)))
+            h = j(.61,1.52)*(.37+.63*sin(t*pi))
+            if row == 0:
+                # Taller slabs at the foot of the annex. The rocks break
+                # away on the landing side, keeping the lower steps legible.
+                if -10.3 < x < -7.3:
+                    h *= 1.33
+                elif 4.75 < x < 8.4:
+                    h *= .48
+            basalt(V((x,0,z)),j(1.12,1.95),j(1.48,2.07),h,
+                   j(-.24,.35),j(.08,.26),rnd.choice((basalt_grey,rock,rock)))
+    for i in range(16):
+        x = -12.38+1.398*i+j(-.31,.31)
+        z = j(-5.18,-4.67)-1.045*sin(i*pi/15)
+        h = .47 if x>4.5 else (1.43 if i in (3,9) else .86)
+        basalt(V((x,0,z)),j(.47,1.28),j(.59,1.09),j(.33,.8)*h,.32,.14,rock)
     base = V((-1.25,0,0))
     drum(base,[(-1,6.46),(1.94,6.03)],seal,28)
     for row in range(3):
@@ -207,16 +236,28 @@ def island():
             a = (i+.5*row)*tau/28
             r = 6.66-.13*row
             block(base,a+.002,a+tau/28-.002,y,y+.74,r,r-.13,.65,stone,.032)
-    drum(base,[(1.88,6.5),(2.23,6.45),(2.31,6.37)],screed,28,.029)
-    # Lower steps disappear into the water. Outer end follows the rock shoal.
-    for i in range(7):
-        h=2.15-.274*i
-        box((5.12+i*.38,(h-.9)*.5,-.35),(.377,h+.9,2.42),stone,.034)
+    drum(base,[(1.88,6.31),(2.28,6.28),(2.31,6.24)],screed,28)
+    for i in range(28):
+        a = (i+.24)*tau/28
+        block(base,a+.0017,a+tau/28-.0017,1.886,2.306,6.51,6.46,.42,
+              stone if i==26 else screed,.039 if i%5 else .063)
+    # Projecting stair cheeks key into the circular stone plinth. Two
+    # replacement treads are lighter and less worn than the lower flight.
+    for i in range(12):
+        h=2.12-.19*i
+        box((5.26+i*.334,(h-1.49)*.5,-.38),(.331,h+1.49,2.28+j(-.065,.065)),
+            screed if i in (1,4) else stone,.029 if i<6 else .046)
+    for side in (-1,1):
+        for i in range(3):
+            box((5.33+1.3*i,.25-.31*i,-.38+side*1.098),(1.305,2.56-.42*i,.21),stone,.031)
 
 
 def tower():
     island()
     drum(ORIGIN,[(2.278,2.94),(2.524,2.92)],grey,12,.033)
+    for i in range(12):
+        n = ray((i+.5)*tau/12)
+        rod(n*2.8+Y*2.5,n*2.8+Y*2.58,.076,bolt,6)
     drum(ORIGIN,[(2.49,2.69),(10.87,1.972)],seal)
     # Five belts of pressed sheet. Corner bolts sit on the panel seams.
     for ring in range(5):
@@ -224,11 +265,16 @@ def tower():
         r=2.74-ring*.14
         for side in range(12):
             a=(side-.5)*tau/12
-            block(ORIGIN,a+.002,a+tau/12-.002,y,y+1.615,r,r-.14,.14,
-                  stripe if ring%2 else ivory,.014)
+            enamel = stripe if ring%2 else ivory
+            # Narrower mill finish on two later replacement skins.
+            if (ring,side) == (1,11):
+                enamel=paint("a92f24")
+            elif (ring,side) == (2,1):
+                enamel=paint("eee1c9")
+            block(ORIGIN,a+.002,a+tau/12-.002,y,y+1.615,r,r-.14,.14,enamel,.014)
             if side>4 and side<8:
                 continue
-            for h in (.11,1.49):
+            for h in (.11,.805,1.49):
                 normal=ray(a+.037)
                 p=normal*(r-h*.14/1.63-.035)+Y*(y+h)
                 rod(p-normal*.04,p+normal*.054,.046,bolt,5)
@@ -239,68 +285,102 @@ def tower():
         a=(i+.5)*tau/12
         n=ray(a)
         beam(n*1.97+Y*10.28,n*2.68+Y*10.98,.14,grey,.018)
-        rod(n*2.73+Y*11.14,n*2.73+Y*12.07,.041,steel)
+        rod(n*2.73+Y*11.14,n*2.73+Y*12.07,.046,steel)
+        rod(n*2.73+Y*11.18,n*2.73+Y*11.32,.086,grey,8)
+        rod(n*2.084+Y*10.054,n*2.084+Y*10.57,.121,steel,6)
         if i!=2:
             for h in (11.61,12.05):
-                rod(n*2.73+Y*h,ray(a+tau/12-.006)*2.73+Y*h,.037,lip)
+                rod(n*2.73+Y*h,ray(a+tau/12-.006)*2.73+Y*h,.043,lip)
     # Lantern glazing, lead flashing and copper standing seams.
     drum(ORIGIN,[(11.16,1.88),(11.35,1.88)],grey)
     for i in range(12):
         a=(i-.5)*tau/12
         block(ORIGIN,a+.005,a+tau/12-.005,11.31,12.932,1.8,1.8,.09,spare if i==1 else lens)
-        rod(ray(a)*1.8+Y*11.26,ray(a)*1.8+Y*12.961,.065,steel)
+        rod(ray(a)*1.8+Y*11.26,ray(a)*1.8+Y*12.961,.069,steel)
+        rod(ray(a)*1.8+Y*11.32,ray(a)*1.8+Y*11.5,.102,grey,6)
     drum(ORIGIN,[(12.87,1.87),(12.99,2.02)],steel)
+    drum(ORIGIN,[(12.93,2.062),(12.975,2.084)],lip)
     drum(ORIGIN,[(12.98,2.07),(13.14,1.98),(13.94,.17)],roof)
     for i in range(12):
         v=ray((i+.5)*tau/12)
         rod(v*2.01+Y*13.138,v*.145+Y*13.99,.029,oxide,5)
-    drum(ORIGIN,[(13.85,.21),(14.03,.21),(14.05,.12),(14.36,.12)],grey,9)
+    drum(ORIGIN,[(13.85,.21),(14.03,.21),(14.05,.12),(14.294,.12)],grey,9)
+    drum(ORIGIN,[(14.27,.16),(14.33,.158),(14.36,.097)],lip,9)
     # Cleated personnel hatch with protective flashing.
     box((-.21,3.32,-2.62),(1.13,2.06,.29),steel,.029)
     box((-.21,3.32,-2.77),(.95,1.93,.069),grey,.022)
     for y in (2.79,3.94):
         box((-.68,y,-2.818),(.16,.16,.061),bolt,.008)
+        rod((-.692,y-.114,-2.848),(-.692,y+.122,-2.848),.048,steel)
+    box((-.21,4.356,-2.714),(1.228,.066,.536),lip,.011,rot(-.131,'X'))
+    box((-.21,2.412,-2.914),(1.219,.209,.469),stone,.028)
     rod((.056,3.38,-2.82),(.23,3.38,-2.82),.032,bolt)
     box((1.15,3.48,-2.39),(.58,.7,.46),saffron,.042)
-    rod((1.15,3.79,-2.42),(1.15,7.01,-2.05),.038,saffron)
+    box((1.15,3.48,-2.625),(.509,.625,.058),saffron,.015)
+    box((1.368,3.459,-2.661),(.049,.18,.041),grey)
+    rod((1.15,3.79,-2.42),(1.15,7.01,-2.05),.047,saffron)
+    rod((1.15,7.01,-2.05),(1.15,7.018,-1.832),.054,grey)
     for y in (4.16,5.32,6.51):
-        rod((1.15,y,-2.54+.117*(y-3)),(1.15,y,-1.74),.045,steel)
+        p = V((1.15,y,-2.42+.115*(y-3.79)))
+        rod(p,(1.15,y,-1.74),.046,steel)
+        rod(p-Y*.044,p+Y*.048,.073,bolt)
     ladder()
     annex()
 
 def ladder():
-    # The upper flight steps in from a cantilevered intermediate landing.
-    for y1,y2,x,z in ((2.3,7.76,2.91,-.64),(6.63,12.03,2.75,-.32)):
+    # Offset the two flights so the climber can step sideways off the lower
+    # flight. Keep the landing open above it and clear of the climbing cage.
+    for y1,y2,x,z,turn in ((2.3,7.68,2.94,-1.21,.48),(6.63,12.08,2.939,0,0)):
+        tangent=rot(turn) @ Z
+        axis=rot(turn) @ X
+        centre=V((x,0,z))
         for side in (-1,1):
-            rod((x,y1,z+side*.276),(x,y2,z+side*.276),.051,saffron)
-            for y in (y1+.42,y2-1.24):
-                rod((x,y,z+side*.276),(1.75,y,z+side*.276),.045,grey)
-        for k in range(14):
-            y=y1+.21+.305*k
-            rod((x,y,z-.283),(x,y,z+.283),.032,saffron)
-    # Safety hoop. The mast is recessed behind the walk so the exit stays open.
-    for h in (7.53,8.64,9.75,10.86,11.94):
-        arc((3.018,h,-.32),X,Z,.414,.036,saffron,14)
+            u=centre+tangent*(side*.289)
+            rod(u+Y*y1,u+Y*y2,.054,saffron)
+            for y in (y1+.42,y1+2.17,y2-1.44):
+                p = u+Y*y
+                rod(p,p-axis*1.28,.045,grey)
+                rod(p-axis*.042,p+axis*.068,.072,lip,6)
+        for k in range(15):
+            p=centre+Y*(y1+.205+.293*k)
+            rod(p-tangent*.299,p+tangent*.299,.039,saffron)
+    # Half-round safety hoops return to the stiles. No bar across the exit.
+    for h in (7.66,8.68,9.79,10.88,12.026):
+        arc((3.24,h,0),X,Z,.428,.041,saffron,10,limit=pi,start=-pi/2)
+        for side in (-1,1):
+            rod((3.24,h,side*.428),(2.939,h,side*.289),.042,saffron,6)
     for a in (-1.39,0,1.39):
-        n=V((cos(a),0,sin(a)))*.414
-        rod(V((3.018,7.51,-.32))+n,V((3.018,11.98,-.32))+n,.028,saffron,5)
-    box((2.72,6.59,-.76),(1.66,.158,1.69),steel,.023)
-    for z in (-1.43,-.16):
-        beam((1.68,5.77,z),(3.28,6.55,z),.132,grey,.015)
-    for x,z in ((1.93,-1.56),(3.51,-1.56),(3.51,.047)):
-        rod((x,6.59,z),(x,7.494,z),.033,steel)
-    for y in (7.056,7.49):
-        rod((1.93,y,-1.56),(3.51,y,-1.56),.034,grey)
-        rod((3.51,y,-1.56),(3.51,y,.047),.034,grey)
+        n=V((cos(a),0,sin(a)))*.428
+        rod(V((3.24,7.64,0))+n,V((3.24,12.047,0))+n,.031,saffron,5)
+    for y in (11.62,12.05):
+        for side in (-1,1):
+            rod((2.637,y,.707*side),(2.939,y,.303*side),.046,lip)
+    box((2.783,6.59,-.095),(1.83,.156,1.371),steel,.023)
+    box((2.169,6.586,-1.267),(1.066,.157,1.085),steel,.019)
+    for z in (-1.747,.485):
+        beam((1.528,5.77,z),(3.573,6.56,z),.134,grey,.013)
+        box((2.716,6.518,z),(1.949,.215,.14),steel,.015)
+    box((3.674,6.572,-.631),(.135,.196,2.352),grey,.014)
+    corners = [(1.897,-1.748),(3.687,-1.748),(3.687,.508),(2.178,.508)]
+    for x,z in corners:
+        rod((x,6.594,z),(x,7.637,z),.044,steel)
+    for y in (7.103,7.61):
+        for (x,z),(xx,zz) in zip(corners,corners[1:]):
+            rod((x,y,z),(xx,y,zz),.041 if x==xx else .044,grey)
 
 
 def annex():
-    box((-4.13,3.234,-.396),(4.86,1.95,3.02),plaster,.048)
+    # The high end of the roof bears on a sloping gable, without leaving
+    # daylight above the back wall. Small blocks show patch repairs.
+    loft([[V((x,y,z)) for z,y in ((-1.906,2.259),(1.114,2.259),
+                                  (1.114,4.632),(-1.906,4.145))]
+          for x in (-6.56,-1.7)],plaster,.035)
     for x in (-6.49,-6.02,-5.51,-4.88,-4.29,-3.69,-3.02):
         box((x,2.462,-1.942),(.46,.32,.16),stone,.031)
     for y in (2.82,3.136,3.456,3.79,4.10):
         box((-6.432,y,-1.926),(j(.23,.46),.304,.088),stone,.019)
     box((-4.14,4.419,-.43),(5.17,.16,3.61),steel,.03,rot(-.162,'X'))
+    box((-4.14,4.138,-2.21),(5.187,.153,.098),oxide,.016)
     for i in range(11):
         x=-6.60+i*.487
         rod((x,4.216,-2.20),(x,4.79,1.33),.04,oxide)
@@ -314,172 +394,237 @@ def annex():
         for y in (2.954,3.61):
             box((x,y,-2.088),(.463,.067,.078),grey)
     box((-4.641,2.72,-2.038),(1.61,.12,.28),stone,.014)
+    box((-4.641,3.869,-2.024),(1.626,.068,.326),lip,.012,rot(-.09,'X'))
+    for x in (-5.318,-3.964):
+        rod((x,2.775,-2.105),(x,3.827,-2.105),.045,grey)
+    for y in (2.864,3.164,3.467):
+        box((-6.108,y,-1.936),(.339,.269,.117),stone,.02)
 
 
-def factory_gate():
-    # A splayed entrance makes the doors visible from C-07 along the wall.
-    kit.rot=rot(-.558)
-    kit.pos=V((0,0,1.56))
-    box((0,1.86,-1.68),(4.88,3.72,3.3),stone,.047)
-    for x in (-2.025,2.025):
-        box((x,1.986,.143),(.57,3.98,.542),screed,.036)
-    box((0,3.672,.154),(4.646,.656,.559),screed,.038)
-    box((0,1.695,.026),(3.524,3.396,.171),seal,.021)
-    for sign in (-1,1):
-        x=.822*sign
-        box((x,1.634,.112),(1.614,3.19,.134),panel,.024)
-        box((x,.26,.197),(1.53,.38,.066),grey,.014)
-        box((x-.203*sign,2.059,.197),(.558,1.189,.062),bolt,.011)
-        box((x-.203*sign,2.059,.224),(.481,1.125,.058),seal,.01)
-        for k in (-1,1):
-            rod((x-.203*sign,1.526+.005*k,.255),(x-.203*sign+.21*k,2.06,.255),.016,steel,5)
-            rod((x-.203*sign+.21*k,2.069,.255),(x-.203*sign,2.594+.005*k,.255),.016,steel,5)
-        for h in (1.01,1.592):
-            rod((sign*.198,h,.172),(sign*.198,h,.31),.041,bolt)
-        rod((sign*.198,1.01,.31),(sign*.198,1.602,.31),.039,bolt)
-        for h in (.62,2.74):
-            box((sign*1.618,h,.207),(.187,.256,.099),grey,.012)
-    # Clamped conduit to a caged fitting. The power is off.
-    rod((0,3.866,.447),(2.125,3.866,.447),.034,steel)
-    rod((2.125,3.864,.447),(2.125,.022,.447),.034,steel)
-    for y in (.32,1.446,2.814,3.716):
-        box((2.125,y,.446),(.141,.049,.122),bolt,.012)
-    box((2.125,1.157,.505),(.283,.368,.189),grey,.017)
-    rod((0,3.686,.29),(0,3.686,.607),.062,grey)
-    box((0,3.55,.593),(.337,.45,.279),screed,.047)
-    box((0,3.799,.576),(.481,.125,.371),steel,.025)
-    for x in (-.154,0,.154):
-        rod((x,3.758,.74),(x,3.306,.74),.019,grey,5)
-    for h in (3.317,3.508):
-        rod((-.16,h,.74),(.16,h,.74),.02,grey,5)
-    kit.pos, kit.rot = ORIGIN, I
+def pier_occlusion(bm):
+    """Bake local contact shading into vertex alpha without a lightmap atlas."""
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromBMesh(bm)
+    # Equal solid angles on the sphere, projected against the vertex normal.
+    rays = []
+    for i in range(48):
+        h = (i+.5)/24-1
+        r = (1-h*h)**.5
+        rays.append(V((r*cos(i*2.39996),r*sin(i*2.39996),h)))
+    result = {}
+    for vertex in bm.verts:
+        n = vertex.normal
+        src = vertex.co + .007*n
+        shadow = 0
+        for d in rays:
+            cosine = n.dot(d)
+            if cosine <= 0:
+                continue
+            dist = tree.ray_cast(src,d,1.55)[3]
+            if dist is not None:
+                shadow += cosine*(1-dist/1.55)**2
+        result[vertex] = 1-.62*min(1,shadow/12)
+    return result
 
 
 def pier():
-    # TideShore.Floor bottoms at -5.48 m, the pier datum is +0.74 m.
-    # Keep every pile at least 0.65 m into the bed, including the broken bay.
-    toe = -6.90
-    # Existing vertical wall is z=0. Level threshold and threshold-to-timber joint.
-    box((0,-1.672,3.35),(7.07,3.21,6.92),stone,.034)
-    box((0,-.222,3.343),(7.285,.441,6.927),screed,.029)
-    for x in (-3.542,3.542):
-        box((x,-1.058,6.729),(.227,1.817,.247),grey,.028)
-    factory_gate()
-    for side in (-1,1):
-        x=side*3.063
-        box((x,-.391,13.677),(.282,.394,13.854),tar,.023)
-        for i in range(7):
-            z=7.197+i*2.114
-            rod((x,-3.257,z),(x,-.205,z),.208,tar,9,.231,toe_y=toe)
-            box((x,-.494,z),(.582,.462,.517),grey,.032)
-            rod((x+.182*side,-.505,z),(x+.347*side,-.505,z),.078,bolt,7)
-            if i<6:
-                for s in (-1,1):
-                    x2=x+s*.097
-                    beam((x2,-.966+.595*s,z),(x2,-.966-.595*s,z+2.114),.137,tar,.017)
-    for x in (-1.535,0,1.535):
-        box((x,-.424,13.66),(.191,.407,13.716),tar)
-    for i in range(44):
-        z=6.969+i*.311
-        # The last few planks stop at broken supports.
-        x0 = -3.55+j(-.044,.044)+(j(.1,.35) if i>40 else 0)
-        x1 = 3.55+j(-.036,.036)-(j(.35,1.855) if i>40 else 0)
-        box(((x0+x1)/2,j(-.114,-.10),z),(x1-x0,.19,.298),timber,.012)
-        if i<40:
-            box((x0-.013,-.082,z),(.096,.212,.265),saffron if i%7 else timber,.009)
+    # The caisson terminates at the true plane of the factory. The recessed
+    # walls and floor inside the lip belong to CoastArchitecture.PierLobby.
+    curb = paint("565962", 3)
+    box((0,-3.62,3.36),(6.99,6.54,6.80),paint("4c5058",3),.052)
     for i in range(4):
-        x=-2.81+i*.47
-        end=V((x+j(-.145,.096),j(-1.19,-.751),j(21.75,22.47)))
-        beam((x,-.191,20.245),end,.173,tar,.018)
-        beam(end,end+V((j(-.067,.067),-.26,.34)),.064,timber)
-    box((0,.013,6.806),(7.11,.061,.398),grey,.006)
-    for i in range(18):
-        x=-3.281+i*.387
-        rod((x,.031,6.816),(x,.077,6.816),.036,bolt,6)
-    # The missing outer bay survives as two pairs of leaning piles.
-    for z in (21.964,23.421):
-        for x in (-2.71,1.96):
-            h=j(-.494,-.123)
-            rod((x,-3.346,z),(x+.137,h,z+.104),.258,tar,10,.193,toe_y=toe)
-            rod((x+.116,h-.278,z+.083),(x+.143,h-.151,z+.106),.218,steel,10)
-    for i in range(8):
-        z=5.165+2.0*i
-        rod((3.45,-.069,z),(3.45,1.01,z),.048,steel)
-    for y in (.48,.993):
-        rod((3.45,y,5.161),(3.45,y,19.174),.046,lip)
-    canopy()
-    bench()
-    fittings()
-
-
-def canopy():
-    # Six frames. Battens over the outer bay are bare after a storm.
-    x, y = .592,2.744
-    for side in (-1,1):
-        col=x+side*1.49
-        box((col,y,12.234),(.168,.148,13.61),steel,.019)
-        for i in range(6):
-            z=5.64+2.624*i
-            rod((col,-.062,z),(col,2.788,z),.087,grey,8)
-            box((col,.048,z),(.35,.135,.355),oxide,.018)
-            rod((col,.086,z),(col,.333,z),.146,oxide,8,.106)
-            beam((col,2.41,z),(col,2.763,z+(.4 if i<5 else -.4)),.073,oxide)
-            box((col,2.665,z),(.234,.226,.224),bolt,.028)
-    for i in range(6):
-        z=5.64+2.624*i
-        arc((x,y,z),X,Y,1.49,.091,oxide,22,6,pi+.026)
-        arc((x,y,z),X,Y,1.41,.041,steel,22,5,pi-.043,.022)
-    # Rolled sheet with a ragged edge, retaining a continuous double skin.
-    rings=[]
-    for i in range(23):
-        a=.017+i*(pi-.034)/22
-        v=cos(a)*X+sin(a)*Y
-        p=V((x,y,0))
-        end=(16.112 if i>=9 else 14.044)+j(-.428,.289)
-        rings.append([p+v*r+Z*z for r,z in ((1.508,5.581),(1.508,end),(1.556,end),(1.556,5.581))])
-    loft(rings,roof)
-    for k in range(1,8,2):
-        arc((x,y,5.64+1.312*k),X,Y,1.57,.034,bolt,22,5,pi+.036)
-    for a in (.54,1.61,2.46):
-        v=cos(a)*X+sin(a)*Y
-        p=V((x,y,0))+v*1.393
-        rod(p+Z*5.599,p+Z*18.809,.034,grey)
-
-
-def bench():
-    x,z=2.76,5.32
-    for i in (-1,1):
+        z=.773+1.72*i if i else .814
+        length=1.709 if i else 1.628
+        box((0,-.1925,z),(7.244,.385,length),paint("65676e",3),.014)
         for s in (-1,1):
-            beam((x+.239*i,0,z+.87*s),(x+.149*i,.426,z+.87*s),.071,steel,.008)
-        beam((x+.27,.332,z+.87*i),(x+.38,.966,z+.87*i),.068,steel)
-        box((x,.388,z+.87*i),(.59,.11,.092),grey,.017)
-    for i in range(3):
-        box((x-.167+i*.162,.471,z),(.151,.073,2.191),oak,.016)
-        box((x+.292+i*.023,.615+i*.15,z),(.061,.132,2.193),timber,.013,rot(-.144,'Z'))
+            box((s*3.477,-1.838,z),(.171,3.076,length),curb,.018)
+    run_path(str(Path(__file__).with_name("pier_gate.py")), init_globals=globals())["factory_gate"]()
+    pier_bents()
+    pier_deck()
+    # Inspection strip over the joint. The ferrules are set flush with the
+    # thin ramp; the steel bears on both the timber and the coping.
+    box((0,.002,6.795),(7.107,.046,.352),grey,.011)
+    for i in range(16):
+        for dz in (-.105,.105):
+            x=-3.33+i*.444
+            rod((x,.019,6.795+dz),(x,.034,6.795+dz),.033,bolt,7)
+    for i in range(11):
+        z=.108+1.903*i
+        rod((3.363,-.073,z),(3.363,1.034,z),.049,steel,8)
+        rod((3.363,-.032,z),(3.363,.076,z),.117,oxide,8,.092)
+        for y in (.484,1.008):
+            rod((3.363,y-.063,z),(3.363,y+.062,z),.067,grey,8)
+    for y in (.484,1.008):
+        rod((3.363,y,.006),(3.363,y,19.219),.045,lip,8)
+    # Each subassembly receives the same mesh builder and world-space axes.
+    # Keep local variables (and changes to either file) out of the other.
+    for module, parts in (("pier_shelter", ("canopy", "bench")), ("pier_iron", ("fittings",))):
+        library = run_path(str(Path(__file__).with_name(module + ".py")), init_globals=globals())
+        for part in parts:
+            library[part]()
 
 
-def fittings():
-    # Swan-neck lantern, mooring bollard, chain and tyre fender.
-    x,z=-2.669,18.959
-    box((x,.028,z),(.39,.116,.386),oxide,.021)
-    rod((x,.064,z),(x,.482,z+.051),.196,grey,9,.126)
-    rod((x,.381,z+.048),(x+.28,3.552,z+.534),.103,lip,10,.066)
-    p=V((x+.28,3.552,z+.104))
-    arc(p,Z,Y,.43,.071,grey,14,7,pi+.023)
-    rod(p-.43*Z,p-.43*Z-.211*Y,.094,grey)
-    drum(p-.43*Z,[(-.368,.281),(-.293,.257),(-.181,.109)],steel)
-    drum(p-.43*Z,[(-.512,.065),(-.391,.15),(-.31,.145)],bolt)
-    box((-3.104,.059,10.756),(.654,.154,.714),oxide,.035)
-    drum(V((-3.104,.119,10.756)),[(0,.229),(.097,.194),(.321,.19),(.347,.243),(.393,.299),
-                                         (.454,.306),(.514,.261),(.558,.154)],grey,12)
-    arc((-3.657,-.64,8.817),Y,Z,.387,.127,seal,20,9)
+def pier_bents():
+    # Pile caps take the five longitudinal stringers. Cross braces lap on
+    # opposite sides of each timber; through bolts secure the ends.
+    tarred = paint("574437", 2)
+    collar = paint("554f48", 1)
+    toe = -6.90  # 68 cm into TideShore.Floor even at the deepest point.
+    for x in (-3.063,-1.535,0,1.535,3.063):
+        box((x,-.354,13.38),(.265,.319,13.464),tar,.019)
     for i in range(7):
-        n=(X if i%2 else Z)
-        arc((-3.598,-.321+i*.066,8.817),n,Y,.056,.013,oxide,8,4)
-    rod((-3.595,.07,8.825),(-3.21,-.049,8.825),.028,grey)
+        z=7.197+i*2.114
+        box((0,-.634,z),(6.89,.264,.349),tarred,.024)
+        for s in (-1,1):
+            x=3.063*s
+            rod((x,-3.257,z),(x,-.719,z),.245,tarred,12,.219,toe_y=toe)
+            # Rolled shoe wraps the end grain on the sea face.
+            box((s*3.438,-.628,z),(.073,.293,.381),collar)
+            for dz in (-.092,.092):
+                rod((3.452*s,-.632,z+dz),(3.506*s,-.632,z+dz),.042,bolt,6)
+            rod((x,-.911,z),(x,-.78,z),.238,collar,12)
+            for y in (-.933,-1.749):
+                rod((s*3.185,y,z),(s*3.425,y,z),.054,oxide,8)
+                rod((s*3.412,y,z),(s*3.467,y,z),.036,bolt,6)
+            if i<6:
+                for facing in (-1,1):
+                    u=x+facing*.233
+                    beam((u,-1.328+.472*facing,z-.081),
+                         (u,-1.328-.472*facing,z+2.195),.155,tar,.011)
+    # Two broken double piles, strapped above the tide. One leans away
+    # from the other. Water remains visible between these and the header.
+    for index,z in enumerate((21.864,23.246)):
+        for side in (-1,1):
+            centre=V((-3.254-.099*side,0,z+.264*side))
+            height=.045-.053*index+j(-.071,.048)
+            head=centre+height*Y
+            foot=centre+V((-.019*side,-3.23,-.08))
+            # Split heartwood and ragged end grain, not sawn-off cylinders.
+            rings=[[],[],[],[]]
+            for k in range(12):
+                d=ray(k*tau/12)
+                rings[0].append(head+(foot-head)*((toe-height)/(foot.y-height))+d*.259)
+                rings[1].append(head+d*.209-.18*Y)
+                rings[2].append(head+d*j(.183,.212)+Y*j(-.055,.043))
+                rings[3].append(head+d*j(.06,.156)+Y*j(-.067,.093))
+            loft(rings,tarred)
+            rod(head-.30*Y,head-.181*Y,.228,collar,12)
+        beam((-3.334,-.349,z-.478),(-3.656,-.349,z+.373),.111,collar,.009)
+        for s in (-1,1):
+            x=-3.254-.099*s
+            rod((x-.047,-.345,z+.264*s),(x-.327,-.345,z+.164*s),.044,bolt,7)
+
+
+def pier_deck():
+    edge = paint("c58b39", 8)
+    repairs = {7: "907960", 8: "89725e", 25: "69625b", 32: "8a7c6a"}
+    # The dry side of each timber shrinks across the grain. Keep the ends
+    # seated on both bolt lines and let only the unsupported spans sag.
+    def cupped_board(i, x0, x1, z, top, color):
+        cup = .007 + .005*cos(2.7*i)
+        twist = .008*sin(1.65*i)
+        rings = []
+        for x in (x0,x0+.014,-3.063,-2.31,-1.535,0,.768,1.535,3.063,x1-.014,x1):
+            bevel = .014 if x in (x0,x1) else 0
+            sag = .009+.007*sin(2.78*i+x) if x in (-2.31,.768) else 0
+            roll = twist*sin(x*1.16+i)
+            # Let the weathered stripe wrap over the left end without a gap.
+            u = min(1,(x-x0)*3,(x1-x)*3)
+            section = [(-.14,-.196),(-.151,-.185),(-.151,-.012),
+                       (-.139,0),(.015,-max(.0015,cup*u)),(.139,0),
+                       (.151,-.012),(.151,-.185),(.14,-.196)]
+            rings.append([V((x,top+h-sag+roll*u*d/.151+(-bevel if h>-.1 else bevel),z+d))
+                          for d,h in section])
+        loft(rings,color)
+
+    # Each tuple describes the centre and reach of a split running with
+    # the grain, plus the chipped corner on the remaining tongue. The last
+    # three planks have lost different amounts at the opposite end as well.
+    splits = {18:(-.074,.168,.042), 31:(.041,.253,.029), 39:(.069,.205,.096),
+              40:(-.049,.271,.069), 41:(.087,.155,.024), 42:(-.024,.389,.212)}
+    def broken_board(i, x0, x1, z, top, color):
+        cut,depth,chip = splits[i]
+        rings = []
+        for d,loss in ((-.151,chip),(-.138,chip*.84),(-.106,.008),
+                       (cut-.019,.017),(cut-.005,depth),(cut+.012,.032),
+                       (.124,chip*.39),(.138,chip*.89),(.151,chip)):
+            left = x0+loss
+            right = x1-(.012+.71*chip*(1+sin(41*d+i)) if i>=40 else 0)
+            y = top-(.013 if abs(d)>.14 else 0)
+            # Ease the corners on the upper face. Vary the length of the
+            # bottom fibres so that the exposed split is raked, not vertical.
+            rings.append([V((x,h,z+d)) for x,h in (
+                (left-.12*loss,top-.196),(left,y-.024-.19*loss),
+                (left+.018,y),(right-.016,y),(right,y-.017),(right+.006,top-.196))])
+        loft(rings,color)
+
+    # Ochre paint is confined to the wearing edge of each plank. The nail
+    # heads follow the two outside stringers. Keep daylight between boards.
+    driftwood = paint('756c64',2)
+    boards = paint('82776e',2)
+    for i in range(43):
+        z=6.969+i*.311
+        x0=-3.55+j(-.025,.025)
+        x1=3.55+j(-.03,.03)
+        if i>=40:
+            x0+=(.13,.39,1.36)[i-40]
+            x1-=(.18,.81,2.55)[i-40]
+        top=j(-.015,-.006)
+        color=driftwood if i%11 in (0,3,8) else boards
+        if i in splits:
+            broken_board(i,x0,x1,z,top,color)
+        elif i in (1,5,9,14,15,20,24,28,34,37):
+            cupped_board(i,x0,x1,z,top,color)
+        else:
+            if i in repairs:
+                color=paint(repairs[i],2)
+            box(((x0+x1)*.5,top-.098,z),(x1-x0,.196,.302),color,.011)
+        if i<40 and i not in (6,18,31,32,39):
+            width=j(.104,.148)
+            box((x0+width*.5-.008,top-.042,z+j(-.007,.007)),
+                (width,.091,j(.228,.28)),edge)
+        for x in (-3.063,3.063):
+            if x0+.07<x<x1-.07:
+                if i in repairs:
+                    # Refasten to sound wood on either side of the old hole.
+                    rod((x,top-.024,z-.071),(x,top+.009,z-.071),.024,steel,6)
+                    state=rnd.getstate()
+                    rod((x,top-.024,z+.071),(x,top+.009,z+.071),.024,steel,6)
+                    rnd.setstate(state)  # Preserve subsequent timber lengths.
+                else:
+                    rod((x,top-.024,z),(x,top+.007,z),.027,grey,6)
+    # The transverse decking stops short. Narrow stringer fragments and
+    # torn fibres are still caught beneath the cap. Vary their rake and split.
+    for x,z,rake,length in ((-3.065,19.68,.88,1.47),(-2.81,19.632,.63,1.36),
+                            (-1.535,19.82,.89,1.34),(-1.32,19.78,.44,1.573),
+                            (0,19.81,.21,1.27),(1.535,19.84,.72,1.42),
+                            (3.063,19.56,.55,1.48)):
+        origin=V((x,-.274,z))
+        axis=rot((-.11 if x<0 else .084)+x*.017) @ rot(rake,'X')
+        w=j(.111,.153)
+        for side in (-1,1):
+            rings=[]
+            for h in (0,length*.687,length):
+                rings.append([origin+axis@V((side*(w*.49+a),b,h if h<length else h+j(-.189,.121)))
+                              for a,b in ((-w*.50,-.063),(w*.50,-.063),(w*.50,.063),(-w*.50,.063))])
+            loft(rings,tar if side<0 else timber)
+    # Shattered end of the near board, still pinned at the last spike.
+    for i,(z,angle) in enumerate(((19.614,1.09),(19.827,.693),(20.024,.888))):
+        start=V((-3.124,-.14,z))
+        line=rot(-angle,'Y') @ rot(.52+i*.147,'X')
+        for u in (-.059,.059):
+            length=1.08+.14*i+j(-.117,.117)
+            loft([[start+line@V((u+a,b,t if t==0 else t+j(-.164,.079)))
+                   for a,b in ((-.061,-.066),(.061,-.066),(.061,.066),(-.061,.066))]
+                  for t in (0,length)],timber)
 
 
 for name, build in [('SignalStation', tower), ('PassengerPier', pier)]:
+    if name == 'PassengerPier':
+        # Freeze the original pier stream at its legacy 32-bit offset. New
+        # station parts must never alter pier boards, repairs or wear.
+        rnd.seed(12597)
+        rnd.getrandbits(3697*32)
     kit=Kit(name)
     build()
     kit.finish()
@@ -492,8 +637,9 @@ if '--' in sys.argv:
         bpy.context.preferences.filepaths.save_version = 0
         bpy.ops.wm.save_as_mainfile(filepath=str(folder/'Harbor.blend'), compress=True)
 
-# Build both in order even on a partial export, as they share the same RNG.
 for ob in models:
+    if '--station-only' in sys.argv and ob.name != 'SignalStation':
+        continue
     if '--pier-only' in sys.argv and ob.name != 'PassengerPier':
         continue
     bpy.ops.object.select_all(action='DESELECT')

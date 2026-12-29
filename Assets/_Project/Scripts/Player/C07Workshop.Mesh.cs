@@ -16,6 +16,16 @@ namespace BORis
             public readonly List<Vector2> uv = new();
             public readonly List<int> indices = new();
 
+            public void Triangle(Vector3 a, Vector3 b, Vector3 c)
+            {
+                int i = vertices.Count;
+                vertices.Add(a); vertices.Add(b); vertices.Add(c);
+                uv.Add(Vector2.zero);
+                uv.Add(new((b-a).magnitude, 0));
+                uv.Add(new(0, (c-a).magnitude));
+                indices.Add(i); indices.Add(i+1); indices.Add(i+2);
+            }
+
             public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
             {
                 int i = vertices.Count;
@@ -39,6 +49,18 @@ namespace BORis
             node.SetParent(transform, false);
             node.position = position;
             return node;
+        }
+
+        void ContactPad(Material occlusion, Vector3 o, float width, float depth)
+        {
+            var sheet = Part(occlusion);
+            var a = Vector3.right * (width * .5f);
+            var b = Vector3.forward * (depth * .5f);
+            sheet.Quad(o-a+b,o+a+b,o+a-b,o-a-b);
+            int end = sheet.uv.Count;
+            sheet.uv[end-3] = Vector2.right;
+            sheet.uv[end-2] = Vector2.one;
+            sheet.uv[end-1] = Vector2.up;
         }
 
         void Flush(Transform parent)
@@ -79,6 +101,52 @@ namespace BORis
             }
         }
 
+        // Tangent arc strips share the footprint of the original panel, including
+        // the eight spherical corner patches. The batches stay split by finish.
+        void Fillet(Material m, Vector3 centre, Vector3 size, float radius, Quaternion rotation = default)
+        {
+            if (rotation == default) rotation = Quaternion.identity;
+            float r = Mathf.Min(radius, .49f * Mathf.Min(size.x, Mathf.Min(size.y, size.z)));
+            if (r <= .00001f) { Box(m, centre, size, rotation); return; }
+            Vector3 h = size * .5f - Vector3.one*r;
+            Vector3 u = rotation * Vector3.right, v = rotation * Vector3.up, w = rotation * Vector3.forward;
+            var surface = Part(m);
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                Vector3 a = u*h[axis], b = v*h[(axis+1)%3], c = w*h[(axis+2)%3];
+                for (int k = -1; k <= 1; k += 2)
+                {
+                    Vector3 f = centre + c*k + w*(k*r);
+                    surface.Quad(f-a-b*k, f+a-b*k, f+a+b*k, f-a+b*k);
+                    for (int j = -1; j <= 1; j += 2)
+                    {
+                        var p = centre + b*j + c*k;
+                        var e = a * (j*k);
+                        Vector3 lo = p + v*(j*r), hi = p + w*(k*r);
+                        Vector3 mid = p + (v*j + w*k)*(.70710678f*r);
+                        surface.Quad(lo-e, mid-e, mid+e, lo+e);
+                        surface.Quad(mid-e, hi-e, hi+e, mid+e);
+                    }
+                }
+                (u,v,w) = (v,w,u);
+            }
+            for (int i = -1; i <= 1; i += 2)
+            for (int j = -1; j <= 1; j += 2)
+            for (int k = -1; k <= 1; k += 2)
+            {
+                var p = centre + u*(i*h.x) + v*(j*h.y) + w*(k*h.z);
+                Vector3 x = u*(i*r), y = v*(j*r), z = w*(k*r);
+                if (i*j*k < 0) (x,y) = (y,x);
+                var xy = p + (x+y)*.70710678f;
+                var yz = p + (y+z)*.70710678f;
+                var zx = p + (z+x)*.70710678f;
+                surface.Triangle(p+x, xy, zx);
+                surface.Triangle(p+y, yz, xy);
+                surface.Triangle(p+z, zx, yz);
+                surface.Triangle(xy, yz, zx);
+            }
+        }
+
         void Tube(Material m, Vector3 a, Vector3 b, float radius, int count = 12, float endRadius = -1, bool caps = true)
         {
             Vector3 axis = (b - a).normalized;
@@ -94,8 +162,8 @@ namespace BORis
                 surface.Quad(a+p*radius, a+q*radius, b+q*endRadius, b+p*endRadius);
                 if (caps)
                 {
-                    surface.Quad(a, a+q*radius, a+p*radius, a);
-                    surface.Quad(b, b+p*endRadius, b+q*endRadius, b);
+                    surface.Triangle(a, a+q*radius, a+p*radius);
+                    surface.Triangle(b, b+p*endRadius, b+q*endRadius);
                 }
                 p = q;
             }
@@ -148,13 +216,13 @@ namespace BORis
             glass.renderQueue = 3000;
         }
 
-        void Sign(string message, Vector3 position, float height, Color color)
+        UnityEngine.UI.Text Sign(string message, Vector3 position, float height, Color color)
         {
             var canvas = new GameObject(message, typeof(Canvas)).GetComponent<Canvas>();
             canvas.renderMode = RenderMode.WorldSpace;
             var node = canvas.transform;
-            node.SetParent(transform,false);
-            node.SetPositionAndRotation(position,Quaternion.Euler(0,-90,0));
+            node.SetParent(intake,false);
+            node.SetLocalPositionAndRotation(position,Quaternion.Euler(0,-90,0));
             node.localScale = Vector3.one * (height / 48f);
             var label = new GameObject("Ink",typeof(RectTransform),typeof(UnityEngine.UI.Text)).GetComponent<UnityEngine.UI.Text>();
             label.transform.SetParent(node, false);
@@ -166,6 +234,7 @@ namespace BORis
             label.raycastTarget = false;
             label.color = color;
             label.text = message;
+            return label;
         }
 
         void OnDestroy()

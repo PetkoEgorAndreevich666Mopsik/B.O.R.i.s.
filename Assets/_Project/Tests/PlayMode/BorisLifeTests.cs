@@ -270,12 +270,21 @@ public sealed partial class BorisLifeTests
             var stop = far.Find("Stop").GetComponent<Renderer>().bounds;
             Assert.That(freeHand,Is.Not.Empty);
             var panel = near.Find("Panel");
-            var pad = near.Find("Grip/Pad");
+            var pad = near.Find("Grip/Index/Middle/Distal/Tip");
             var lip = panel.Find("Lip").GetComponent<Renderer>();
             var arm = near.Find("Forearm").GetComponent<Renderer>();
-            var bridge = near.Find("Grip/Crosshead").GetComponent<Renderer>();
-            var heelPad = near.Find("Grip/Heel").GetComponent<Renderer>();
-            float Clearance() => sign < 0 ? arm.bounds.min.x-lip.bounds.max.x : lip.bounds.min.x-arm.bounds.max.x;
+            var bridge = near.Find("Grip/Palm contact").GetComponent<Renderer>();
+            var heelPad = near.Find("Grip/Opposition/Thumb/Distal/Heel").GetComponent<Renderer>();
+            // The centred wrist approaches over the top and then behind the lip.
+            // Measure separation along the actual surfaces as the sleeve turns.
+            var sleeve = new Envelope(arm);
+            var edge = new Envelope(lip);
+            float Clearance()
+            {
+                sleeve.Read();
+                edge.Read();
+                return sleeve.Gap(edge);
+            }
             if (trial == 5)
             {
                 yield return Tap(keys.tabKey);
@@ -352,7 +361,7 @@ public sealed partial class BorisLifeTests
                 if (!contact && chest.position.x*sign < -.01f)
                 {
                     grip = pad.position-panel.position;
-                    Assert.That(grip.z+.0145f,Is.EqualTo(-.0545f).Within(.001f), "Rubber meets enamel");
+                    Assert.That(grip.z+pad.localScale.z*.5f,Is.EqualTo(-.0545f).Within(.001f), "Rubber meets enamel");
                     Assert.That(Mathf.Abs(grip.x), Is.LessThan(.29f));
                     contact = true;
                     if (trial < 2) Frame(prefix+"4-contact");

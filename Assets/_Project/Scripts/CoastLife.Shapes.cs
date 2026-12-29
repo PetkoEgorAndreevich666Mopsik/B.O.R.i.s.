@@ -144,11 +144,16 @@ namespace BORis
         {
             foreach(var mesh in meshes) Destroy(mesh);
             if(coating) Destroy(coating);
+            if(inspectorPaint) Destroy(inspectorPaint);
+            if(plumage) Destroy(plumage);
+            if(contactInk) Destroy(contactInk);
             if(vesselPaint) Destroy(vesselPaint);
             if(launchPaint) Destroy(launchPaint);
             if(cargoPaint) Destroy(cargoPaint);
             if(launchSpray) Destroy(launchSpray);
             if(ferrySpray) Destroy(ferrySpray);
+            if(packetSmoke) Destroy(packetSmoke);
+            if(launchSmoke) Destroy(launchSmoke);
             if(habitat) Destroy(habitat.gameObject);
         }
     }

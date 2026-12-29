@@ -32,8 +32,8 @@ public sealed class BorisMenuPoseTests
         // collision boundary at Boris's station, not the previous window mesh.
         var counter = GameObject.Find("Рабочее место приёмщика").GetComponent<BoxCollider>();
         Assert.That(counter.enabled, Is.True);
-        Assert.That(arm.position.z, Is.InRange(counter.bounds.min.z, counter.bounds.max.z));
-        float edge = counter.bounds.max.x;
+        Assert.That(arm.position.x, Is.InRange(counter.bounds.min.x, counter.bounds.max.x));
+        float edge = counter.bounds.max.z;
 
         // Sample both looks, including the greeting, without waiting on real frame timing.
         var sample = (System.Action<float>)typeof(BorisWalk)
@@ -49,7 +49,7 @@ public sealed class BorisMenuPoseTests
         for (int frame = 0; frame <= 19 * 30; frame++)
         {
             sample(frame / 30f);
-            foreach (var part in parts) gap = Mathf.Min(gap, part.bounds.min.x - edge);
+            foreach (var part in parts) gap = Mathf.Min(gap, part.bounds.min.z - edge);
             for (int i = 0; i < feet.Length; i++)
             {
                 Assert.That(Vector3.Distance(feet[i].position, planted[i].position), Is.LessThan(.0001f));

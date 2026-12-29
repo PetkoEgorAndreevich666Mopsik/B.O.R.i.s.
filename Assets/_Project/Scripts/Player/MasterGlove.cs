@@ -12,21 +12,16 @@ namespace BORis
         readonly bool right;
         readonly Transform forearm;
         readonly Mesh handMesh, sleeveMesh;
-        readonly Shape open, half, closed, precision;
-        readonly Vector3[] points, normals;
-        float lastGrip, lastPinch;
+        readonly bool ownsPattern;
+        readonly SkinnedMeshRenderer leather;
+        readonly Transform sleeveEnd;
+        readonly MaterialPropertyBlock contact = new();
+        static readonly int HandleOS = Shader.PropertyToID("_HandleOS");
+        float handleRadius;
+        float lastGrip, lastPinch, lastBrace;
 
-        readonly struct Shape
-        {
-            internal readonly Vector3[] positions, normals;
-            internal Shape(Cut cut)
-            {
-                positions = cut.positions.ToArray();
-                normals = cut.normals.ToArray();
-            }
-        }
-
-        public MasterGlove(Transform parent, bool right, MasterWardrobe materials, bool widePinch = false)
+        public MasterGlove(Transform parent, bool right, MasterWardrobe materials,
+            bool widePinch = false, MasterGlove pattern = null)
         {
             this.right = right;
             Root = new GameObject(right ? "Glove.R" : "Glove.L").transform;
@@ -36,25 +31,41 @@ namespace BORis
             forearm.SetParent(Root, false);
             // The skin meets the bound edge on the elbow side of the cuff.
             // Pivot here so flexing the wrist can't pull the skin off the rim.
-            forearm.localPosition = new Vector3(0,0,-.022f);
+            forearm.localPosition = new Vector3(0,0,-.017f);
             forearm.gameObject.layer = Root.gameObject.layer;
+            sleeveEnd = new GameObject(pattern == null ? "Sleeve extension" : "Elbow").transform;
+            sleeveEnd.gameObject.layer = Root.gameObject.layer;
+            sleeveEnd.SetParent(forearm,false);
 
+            ownsPattern = pattern == null;
+            if (!ownsPattern)
+            {
+                // Same fingers and cloth pattern, separate elbow weights for
+                // the bent work sleeve. Never change the walking rig's mesh.
+                handMesh = pattern.handMesh;
+                leather = Cut.Bind(handMesh, Root, null, pattern.leather.sharedMaterials);
+                sleeveMesh = Arm(true).Attach(forearm, sleeveEnd,
+                    pattern.forearm.GetComponent<SkinnedMeshRenderer>().sharedMaterials);
+                // Both joints are posed in LateUpdate, including when an
+                // inspection camera renders more than once in a frame.
+                forearm.GetComponent<SkinnedMeshRenderer>().forceMatrixRecalculationPerRender = true;
+                return;
+            }
             var cut = Hand(0, false);
-            open = new Shape(cut);
-            half = new Shape(Hand(.5f, false));
-            closed = new Shape(Hand(1, false));
-            precision = new Shape(Hand(0, true, widePinch));
-            points = new Vector3[open.positions.Length];
-            normals = new Vector3[points.Length];
-            handMesh = cut.Attach(Root, true, materials.Leather, materials.Worn,
+            handMesh = cut.Attach(Root, null, materials.Leather, materials.Worn,
                 materials.Dark, materials.Stitch, materials.Brass);
-            sleeveMesh = Arm().Attach(forearm, false, materials.Skin, materials.Cloth,
+            leather = Root.GetComponent<SkinnedMeshRenderer>();
+            cut.AddPose(handMesh,"Cradle",Hand(.5f,false));
+            cut.AddPose(handMesh,"Wrap",Hand(1,false));
+            cut.AddPose(handMesh,"Pinch",Hand(0,true,widePinch));
+            if (!right) cut.AddPose(handMesh,"Brace",Hand(0,false,brace:true));
+            sleeveMesh = Arm().Attach(forearm, sleeveEnd, materials.Skin, materials.Cloth,
                 materials.Hem, materials.Stitch, materials.Brass);
         }
 
         public void Dispose()
         {
-            Object.Destroy(handMesh);
+            if (ownsPattern) Object.Destroy(handMesh);
             Object.Destroy(sleeveMesh);
         }
 
@@ -64,26 +75,46 @@ namespace BORis
             new Vector3(0, -.034f, Mathf.Lerp(.098f,.085f,grip)),
             new Vector3(right ? -.033f : .033f, -.050f,.130f), pinch);
 
-        public void Pose(float grip, float pinch)
+        public void Handle(float radius)
+        {
+            if (radius == handleRadius) return;
+            handleRadius = radius;
+            if (radius <= 0) { leather.SetPropertyBlock(null); return; }
+            contact.SetVector(HandleOS, new Vector4(0,-.034f,.086f,radius));
+            leather.SetPropertyBlock(contact);
+        }
+
+        public void Pose(float grip, float pinch) => PoseSupported(grip,pinch,0);
+
+        public void PoseSupported(float grip, float pinch, float brace)
         {
             grip = Mathf.Clamp01(grip);
             pinch = Mathf.Clamp01(pinch);
-            if (Mathf.Abs(grip-lastGrip) < .001f && Mathf.Abs(pinch-lastPinch) < .001f) return;
+            if (Mathf.Abs(grip-lastGrip) < .001f && Mathf.Abs(pinch-lastPinch) < .001f && brace == lastBrace) return;
             lastGrip = grip;
             lastPinch = pinch;
+            lastBrace = brace;
             // A separate intermediate bend keeps the fingertips from cutting
             // straight through a handle when going from an open hand to a fist.
-            Shape a = grip < .5f ? open : half;
-            Shape b = grip < .5f ? half : closed;
-            float t = grip < .5f ? grip*2 : grip*2-1;
-            float w0 = (1-t)*(1-pinch), w1 = t*(1-pinch);
-            for (int i = 0; i < points.Length; ++i)
-            {
-                points[i] = a.positions[i]*w0 + b.positions[i]*w1 + precision.positions[i]*pinch;
-                normals[i] = (a.normals[i]*w0 + b.normals[i]*w1 + precision.normals[i]*pinch).normalized;
-            }
-            handMesh.SetVertices(points);
-            handMesh.SetNormals(normals);
+            float curl = grip*2;
+            float remaining = (1-pinch)*(1-brace)*100;
+            leather.SetBlendShapeWeight(0,(1-Mathf.Abs(curl-1))*remaining);
+            leather.SetBlendShapeWeight(1,Mathf.Max(0,curl-1)*remaining);
+            leather.SetBlendShapeWeight(2,100*pinch*(1-brace));
+            if (!right) leather.SetBlendShapeWeight(3,100*brace);
+        }
+
+        // The two panels pivot about the stitched elbow. Neither the cuff
+        // nor the folds are scaled as the shoulder advances over the bench.
+        public const float Forearm = .285f;
+        public Vector3 SleeveOrigin => forearm.position;
+        public void Bend(Vector3 towardElbow, Vector3 towardShoulder)
+        {
+            forearm.localRotation = Quaternion.FromToRotation(Vector3.back,Root.InverseTransformDirection(towardElbow));
+            var joint = Vector3.back * Forearm;
+            Vector3 upper = forearm.InverseTransformDirection(towardShoulder);
+            Quaternion bend = Quaternion.FromToRotation(Vector3.back,upper);
+            sleeveEnd.SetLocalPositionAndRotation(joint - bend*joint,bend);
         }
 
         public void Sleeve(Vector3 elbow)
@@ -91,7 +122,12 @@ namespace BORis
             Vector3 reach = forearm.localPosition - Root.InverseTransformPoint(elbow);
             if (reach.sqrMagnitude < .0001f) return;
             forearm.localRotation = Quaternion.FromToRotation(Vector3.forward, reach);
-            forearm.localScale = new Vector3(1, 1, Mathf.Max(.65f, (reach.magnitude+.175f)/.475f));
+            // Keep the wrist, bare skin and the cuff at their actual size.
+            // Only the cloth above the fold takes up the changing reach.
+            float extension = Mathf.Max(-.115f,reach.magnitude-.30f);
+            sleeveEnd.localPosition = new Vector3(0,0,-extension);
+            float width = 1 + .10f*Mathf.Clamp(extension,-.1f,.55f);
+            sleeveEnd.localScale = new Vector3(width,width,1);
         }
 
         // Swept sections shared by the leather pattern, piping and canvas folds.
@@ -110,34 +146,102 @@ namespace BORis
         sealed class Cut
         {
             internal readonly List<Vector3> positions = new(), normals = new();
-            readonly List<Vector2> uv = new();
-            readonly List<Color32> colours = new();
+            internal readonly List<Vector2> uv = new();
+            internal readonly List<Color32> colours = new();
             readonly List<int>[] indices = {new(),new(),new(),new(),new()};
             readonly bool right;
 
-            public Cut(bool right) => this.right = right;
+            readonly bool articulated;
+            public Cut(bool right, bool articulated = false)
+            {
+                this.right = right;
+                this.articulated = articulated;
+            }
 
-            public Mesh Attach(Transform root, bool dynamic, params Material[] materials)
+            public void AddPose(Mesh mesh, string name, Cut pose)
+            {
+                if (pose.positions.Count != positions.Count)
+                    throw new System.InvalidOperationException("Glove topologies differ for " + name);
+                // Rebuild the tangent frame once per authored shape. A tangent
+                // from the open palm points in the wrong direction in a fist.
+                var original = mesh.tangents;
+                mesh.SetVertices(pose.positions);
+                mesh.SetNormals(pose.normals);
+                mesh.RecalculateTangents();
+                var bent = mesh.tangents;
+                var tangentDelta = new Vector3[bent.Length];
+                for (int i=0; i<bent.Length; ++i)
+                {
+                    pose.positions[i]-=positions[i];
+                    pose.normals[i]-=normals[i];
+                    tangentDelta[i]=bent[i]-original[i];
+                }
+                mesh.SetVertices(positions);
+                mesh.SetNormals(normals);
+                mesh.tangents=original;
+                mesh.AddBlendShapeFrame(name,100,pose.positions.ToArray(),pose.normals.ToArray(),tangentDelta);
+            }
+
+            public Mesh Attach(Transform root, Transform extension, params Material[] materials)
             {
                 var mesh = new Mesh { name = root.name, subMeshCount = indices.Length };
-                if (dynamic) mesh.MarkDynamic();
+                var weights = new BoneWeight[positions.Count];
+                var surface = new Vector2[positions.Count];
+                var bake = Resources.Load<TextAsset>(extension ? "MasterSleeveAO" : "MasterHandAO");
+                var visibility = bake ? bake.bytes : null;
+                for (int i=0; i<weights.Length; ++i)
+                {
+                    // Dirt stays in the pattern as the leather flexes. The thumb,
+                    // knuckle ridges and the lip of the folded sleeve polish first.
+                    Vector3 p = positions[i];
+                    float grain = Mathf.PerlinNoise(37*p.x + 17*p.y + (right ? 3 : 5.6f),52*p.z+9);
+                    float rubbing = extension ? Bell((p.z+.122f)/.036f) :
+                        .72f*Bell((p.z-.083f)/.016f) + .94f*Mathf.InverseLerp(.13f,.173f,p.z);
+                    float stain = extension ? Bell((p.z+(right ? .16f : .225f))/.042f)*Bell((p.x-.037f)/.029f) :
+                        Bell((p.x+.019f)/.026f)*Bell((p.z-.056f)/.03f) +
+                        .75f*Bell((p.x-.03f)/.02f)*Bell((p.z-.123f)/.028f);
+                    surface[i] = new Vector2(rubbing*grain*.84f,stain*Mathf.Clamp01(1.75f-grain*2.4f));
+                    if (visibility != null && (visibility.Length == weights.Length || articulated && i < visibility.Length))
+                    {
+                        var color = colours[i];
+                        color.a = visibility[i];
+                        colours[i] = color;
+                    }
+                    float w = articulated ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(Forearm-.065f,Forearm+.065f,-p.z))
+                        : extension ? Mathf.InverseLerp(.145f,.465f,-p.z) : 0;
+                    weights[i] = new BoneWeight {boneIndex0=0,weight0=1-w,boneIndex1=extension?1:0,weight1=w};
+                }
                 mesh.SetVertices(positions);
                 mesh.SetNormals(normals);
                 mesh.SetColors(colours);
                 mesh.SetUVs(0, uv);
+                mesh.SetUVs(1, surface);
                 for (int i = 0; i < indices.Length; ++i)
                     mesh.SetTriangles(indices[i], i, false);
                 mesh.RecalculateBounds();
                 mesh.RecalculateTangents();
-                root.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
-                var renderer = root.gameObject.AddComponent<MeshRenderer>();
-                renderer.sharedMaterials = materials;
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
-                renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+                mesh.bindposes = extension ? new[]{Matrix4x4.identity, Matrix4x4.identity} : new[]{Matrix4x4.identity};
+                mesh.boneWeights = weights;
+                Bind(mesh, root, extension, materials);
                 return mesh;
             }
 
-            void Triangle(int material, int a, int b, int c)
+            public static SkinnedMeshRenderer Bind(Mesh mesh, Transform root, Transform extension, Material[] materials)
+            {
+                var renderer = root.gameObject.AddComponent<SkinnedMeshRenderer>();
+                renderer.bones = extension ? new[]{root,extension} : new[]{root};
+                renderer.rootBone = root;
+                renderer.sharedMesh = mesh;
+                renderer.localBounds = extension ? new Bounds(new Vector3(0,0,-.76f),new Vector3(.4f,.4f,1.8f))
+                    : new Bounds(new Vector3(0,-.025f,.06f),new Vector3(.26f,.24f,.31f));
+                renderer.sharedMaterials = materials;
+                renderer.shadowCastingMode = ShadowCastingMode.On;
+                renderer.receiveShadows = true;
+                renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+                return renderer;
+            }
+
+            internal void Triangle(int material, int a, int b, int c)
             {
                 var tris = indices[material];
                 tris.Add(a); tris.Add(right ? b : c); tris.Add(right ? c : b);

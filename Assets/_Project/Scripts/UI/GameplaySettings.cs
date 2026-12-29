@@ -7,6 +7,8 @@ namespace BORis
     public static class GameplaySettings
     {
         const string SensitivityKey = "BORis.Input.Sensitivity";
+        const string BenchMotionKey = "BORis.Input.BenchMotion";
+        internal const int DefaultBenchMotion = 65;
         const string SubtitlesKey = "BORis.UI.Subtitles";
         const string ScaleKey = "BORis.UI.Scale";
         internal static event System.Action ScaleChanged;
@@ -26,6 +28,12 @@ namespace BORis
         // Equal travel on either side of the old default halves/doubles the turn.
         // Even at zero the player can still look around and reach the pause menu.
         internal static float TurnMultiplier => Mathf.Pow(2f, (Sensitivity - 50) / 50f);
+
+        public static int BenchMotion
+        {
+            get => Mathf.Clamp(PlayerPrefs.GetInt(BenchMotionKey, DefaultBenchMotion), 0, 100);
+            set => PlayerPrefs.SetInt(BenchMotionKey, Mathf.Clamp(value, 0, 100));
+        }
 
         public static bool Subtitles
         {

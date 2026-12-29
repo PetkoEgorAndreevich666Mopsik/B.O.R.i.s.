@@ -40,6 +40,7 @@ namespace BORis
         public Vector3 Handle => Part.TransformPoint(0, -.26f, 0);
         public string Label { get; private set; }
         public bool Seated { get; private set; }
+        internal bool IsShoulder { get; private set; }
         public bool Welded => filledCount == beads.Length;
         public float Progress => (float)filledCount / beads.Length;
         public Vector3 Point(float t) => Seam.TransformPoint((t - .5f) * Length, 0, -.011f);
@@ -56,6 +57,7 @@ namespace BORis
             paint = source.GetComponent<Renderer>().sharedMaterial;
             source.gameObject.SetActive(false);
             bool arm = index == 0;
+            IsShoulder = arm;
             installedRotation = arm ? Quaternion.Euler(0, 0, -74) : Quaternion.Euler(90, 0, 0);
             // Stowed parts belong to the bench inventory, outside the transported body bounds.
             Part = Child(slot.parent, label, Vector3.zero);

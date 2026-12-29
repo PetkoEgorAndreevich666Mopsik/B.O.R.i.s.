@@ -49,8 +49,8 @@ namespace BORis
 
             // Broad, inward-facing spill from the two sides of the panorama.
             // Keep the cones off the sea and let them graze the side walls.
-            westReveal=Spot("C-07 • свет у приёмки",new(-1.64f,2.87f,3.02f),
-                new(-5.28f,1.8f,-.45f),10.7f,111,46);
+            westReveal=Spot("C-07 • свет у приёмки",new(-2.25f,2.52f,2.89f),
+                new(-4.78f,1.25f,.18f),9.7f,108,56);
             eastReveal=Spot("C-07 • свет у калибровки",new(3.91f,2.87f,3.02f),
                 new(6.66f,1.72f,-.38f),10.2f,111,44);
 
@@ -103,7 +103,7 @@ namespace BORis
                 Glow(source,Color.Lerp(tint,new(.56f,.74f,1),flash),scale*
                     (6.42f*soft+3.8f*beam+night*(.39f+.55f*window.cloud)+12f*flash));
             }
-            Reveal(westReveal,window.shadow.x,1);
+            Reveal(westReveal,window.shadow.x,1.66f);
             Reveal(eastReveal,window.shadow.z,.83f);
             Glow(northBounce,inspecting ? new(.81f,.878f,1) : spill,
                 inspecting ? 2.2f*window.aperture : 10.7f*pearl+1.5f*amber+.47f*night+4*flash);
@@ -124,7 +124,7 @@ namespace BORis
             }
         }
 
-        void BenchFittings(Transform bench, Material rim, Material small)
+        void BenchFittings(Transform bench, Material rim, Material small, bool rectangular)
         {
             Texture enamelGrain=Resources.Load<Texture2D>("C07Console/Enamel");
             var teal=Paint("Износостойкая эмаль",0x52777a,.19f,.44f);
@@ -134,22 +134,6 @@ namespace BORis
             var casing=Paint("Корпус прибора",0x393d40,.24f,.43f);
             var legend=Paint("Сегменты индикатора",0x2ba49a,.03f,.39f,.87f);
             var metal=Paint("Никелированная сталь",0xc2bdb2,.44f,.54f);
-            // The vertical apron and shelf keep their darker old oil finish.
-            // The more frequently resurfaced top uses its own, lighter oak.
-            var apron=transform.Find("Workbench · oak and oxide");
-            if (apron && apron.TryGetComponent<MeshRenderer>(out var front))
-            {
-                var palette=front.sharedMaterials;
-                for(int i=0;i<palette.Length;i++)
-                {
-                    if(!palette[i] || palette[i].name!="Aged oak") continue;
-                    var oak=new Material(palette[i]){name="Дуб подстолья",color=new Color32(149,154,153,255)};
-                    oak.SetFloat("_Smoothness",.69f);
-                    owned.Add(oak);
-                    palette[i]=oak;
-                }
-                front.sharedMaterials=palette;
-            }
             // Only the original imported tool models. Leave sockets, outlines,
             // transport, the customer's parts and all stateful displays intact.
             foreach(string path in new[]{"SolderingStationInstalled/SolderingStationModel",
@@ -175,6 +159,106 @@ namespace BORis
                 }
             }
 
+            if (rectangular) RectangularBenchTrim(rim,small,metal);
+            // Reuse the workshop's soft occlusion mask only under fixed feet.
+            // No contact patch under instruments which can be picked up.
+            var contact=owned.Find(o=>o is Material m && m.name=="Contact • workshop") as Material;
+            void Footprint(float x,float z,float width,float depth,float y)
+            {
+                if(!contact) return;
+                var layer=Part(contact);
+                Vector3 p=new(x,y,z);
+                var a=Vector3.right*(width*.5f);
+                var b=Vector3.forward*(depth*.5f);
+                layer.Quad(p-a+b,p+a+b,p+a-b,p-a-b);
+                int end=layer.uv.Count;
+                layer.uv[end-3]=Vector2.right;
+                layer.uv[end-2]=Vector2.one;
+                layer.uv[end-1]=Vector2.up;
+            }
+            if (rectangular || contact)
+            {
+                float height = rectangular ? 1.103f : 1.104f;
+                Footprint(-.9f,-.65f,.74f,.45f,height);
+                Footprint(1.13f,-.63f,.69f,.417f,height);
+                Footprint(.6f,-.75f,.397f,.26f,height);
+                if (rectangular) Footprint(0,0,1.09f,1.09f,.259f);
+                var structure=Node(rectangular ? "Обвязка стола и крепёж" : "Тени опор приборов",bench.position);
+                structure.rotation=bench.rotation;
+                Flush(structure);
+            }
+
+            var station=bench.Find("SolderingStationInstalled");
+            if (!station) return;
+            // The solder spool and the stand are existing functional objects.
+            // Detail their edges, secure the cord behind the case, keep the
+            // front display and the lateral iron pickup completely unoccluded.
+            Vector3 up=Vector3.up;
+            Vector3 spool=new(-.14f,.31f,.02f);
+            Footprint(0,0,.683f,.518f,.013f);
+            Tube(rim,spool-up*.047f,spool+up*.047f,.0715f,34);
+            for(int i=0;i<7;i++)
+            {
+                Vector3 p=spool+up*(i*.012f-.041f);
+                Tube(metal,p,p+up*.009f,.072f,34,.073f,false);
+            }
+            for(int s=-1;s<=1;s+=2)
+            {
+                var end=spool+s*up*.047f;
+                Tube(graphite,end,end+up*(.011f*s),.079f,36);
+                Tube(rim,end+up*(.011f*s),end+up*(.014f*s),.029f,24);
+            }
+            Tube(small,spool+up*.059f,spool+up*.064f,.016f,16);
+            for(int j=0;j<7;j++)
+            {
+                float z=-.111f+j*.039f;
+                Box(shadow,new(-.2705f,.152f,z),new(.004f,.069f,.019f));
+                Box(rim,new(-.2725f,.188f,z),new(.008f,.004f,.021f));
+            }
+            for(int k=0;k<3;k++)
+                Tube(steel,new(.19f,.297f+k*.018f,.04f),new(.19f,.303f+k*.018f,.04f),.035f,18);
+            var cord=new Vector3(.056f,.112f,.201f);
+            Tube(graphite,cord,cord+Vector3.forward*.057f,.022f,10,.014f);
+            for(int j=0;j<5;j++)
+            {
+                var p=cord+Vector3.forward*(.011f*j);
+                Tube(rim,p,p+Vector3.forward*.003f,.022f-.0014f*j,12);
+            }
+            Vector3 previous=cord+Vector3.forward*.057f;
+            for(int j=1;j<=16;j++)
+            {
+                float u=j/16f, v=1-u;
+                Vector3 point=new(.056f-.081f*u*u,.112f+.102f*u*v-.112f*u*u,
+                    .258f+.159f*u*(1.46f-.52f*u));
+                Tube(shadow,previous,point,.012f,9,.012f,false);
+                previous=point;
+            }
+            Tube(graphite,previous,previous-up*.134f,.017f,10);
+            Box(graphite,new(-.023f,-.107f,.386f),new(.127f,.101f,.074f));
+            var service=Node("Катушка припоя и ввод питания",station.position);
+            service.rotation=station.rotation;
+            Flush(service);
+            service.SetParent(station,true);
+        }
+
+        void RectangularBenchTrim(Material rim,Material small,Material metal)
+        {
+            // The vertical apron and shelf keep their darker old oil finish.
+            // The more frequently resurfaced top uses its own, lighter oak.
+            var apron=transform.Find("Workbench · oak and oxide");
+            if (apron && apron.TryGetComponent<MeshRenderer>(out var front))
+            {
+                var palette=front.sharedMaterials;
+                for(int i=0;i<palette.Length;i++)
+                {
+                    if(!palette[i] || palette[i].name!="Aged oak") continue;
+                    var oak=new Material(palette[i]){name="Дуб подстолья",color=new Color32(149,154,153,255)};
+                    oak.SetFloat("_Smoothness",.69f);
+                    owned.Add(oak);
+                    palette[i]=oak;
+                }
+                front.sharedMaterials=palette;
+            }
             // The ServiceMat is also the interaction plane. The splines,
             // rebates and scuffs stop short of the centre pad and the tool feet.
             var seam=Paint("Шов дубовых ламелей",0x633e2b,.04f,.28f);
@@ -235,81 +319,6 @@ namespace BORis
                     Box(rim,new(x,1.161f,-.93f),new(.0026f,.002f,i%5==0?.024f:.013f));
                 }
             }
-            // Reuse the workshop's soft occlusion mask only under fixed feet.
-            // No contact patch under instruments which can be picked up.
-            var contact=owned.Find(o=>o is Material m && m.name=="Contact • workshop") as Material;
-            void Footprint(float x,float z,float width,float depth,float y)
-            {
-                if(!contact) return;
-                var layer=Part(contact);
-                Vector3 p=new(x,y,z);
-                var a=Vector3.right*(width*.5f);
-                var b=Vector3.forward*(depth*.5f);
-                layer.Quad(p-a+b,p+a+b,p+a-b,p-a-b);
-                int end=layer.uv.Count;
-                layer.uv[end-3]=Vector2.right;
-                layer.uv[end-2]=Vector2.one;
-                layer.uv[end-1]=Vector2.up;
-            }
-            Footprint(-.9f,-.65f,.74f,.45f,1.103f);
-            Footprint(1.13f,-.63f,.69f,.417f,1.103f);
-            Footprint(.6f,-.75f,.397f,.26f,1.103f);
-            Footprint(0,0,1.09f,1.09f,.259f);
-            var structure=Node("Обвязка стола и крепёж",bench.position);
-            structure.rotation=bench.rotation;
-            Flush(structure);
-
-            var station=bench.Find("SolderingStationInstalled");
-            if (!station) return;
-            // The solder spool and the stand are existing functional objects.
-            // Detail their edges, secure the cord behind the case, keep the
-            // front display and the lateral iron pickup completely unoccluded.
-            Vector3 up=Vector3.up;
-            Vector3 spool=new(-.14f,.31f,.02f);
-            Footprint(0,0,.683f,.518f,.013f);
-            Tube(rim,spool-up*.047f,spool+up*.047f,.0715f,34);
-            for(int i=0;i<7;i++)
-            {
-                Vector3 p=spool+up*(i*.012f-.041f);
-                Tube(metal,p,p+up*.009f,.072f,34,.073f,false);
-            }
-            for(int s=-1;s<=1;s+=2)
-            {
-                var end=spool+s*up*.047f;
-                Tube(graphite,end,end+up*(.011f*s),.079f,36);
-                Tube(rim,end+up*(.011f*s),end+up*(.014f*s),.029f,24);
-            }
-            Tube(small,spool+up*.059f,spool+up*.064f,.016f,16);
-            for(int j=0;j<7;j++)
-            {
-                float z=-.111f+j*.039f;
-                Box(shadow,new(-.2705f,.152f,z),new(.004f,.069f,.019f));
-                Box(rim,new(-.2725f,.188f,z),new(.008f,.004f,.021f));
-            }
-            for(int k=0;k<3;k++)
-                Tube(steel,new(.19f,.297f+k*.018f,.04f),new(.19f,.303f+k*.018f,.04f),.035f,18);
-            var cord=new Vector3(.056f,.112f,.201f);
-            Tube(graphite,cord,cord+Vector3.forward*.057f,.022f,10,.014f);
-            for(int j=0;j<5;j++)
-            {
-                var p=cord+Vector3.forward*(.011f*j);
-                Tube(rim,p,p+Vector3.forward*.003f,.022f-.0014f*j,12);
-            }
-            Vector3 previous=cord+Vector3.forward*.057f;
-            for(int j=1;j<=16;j++)
-            {
-                float u=j/16f, v=1-u;
-                Vector3 point=new(.056f-.081f*u*u,.112f+.102f*u*v-.112f*u*u,
-                    .258f+.159f*u*(1.46f-.52f*u));
-                Tube(shadow,previous,point,.012f,9,.012f,false);
-                previous=point;
-            }
-            Tube(graphite,previous,previous-up*.134f,.017f,10);
-            Box(graphite,new(-.023f,-.107f,.386f),new(.127f,.101f,.074f));
-            var service=Node("Катушка припоя и ввод питания",station.position);
-            service.rotation=station.rotation;
-            Flush(service);
-            service.SetParent(station,true);
         }
 
         void ReturnFittings(Material rim,Material small)

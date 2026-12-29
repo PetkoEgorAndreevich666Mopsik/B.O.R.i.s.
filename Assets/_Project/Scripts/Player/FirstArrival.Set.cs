@@ -33,32 +33,35 @@ namespace BORis
             Material amber = Paint(0xeca73c, .54f);
             signal = Paint(0xce812f, .38f);
             Material ivory = Paint(0xffe6b3, .15f);
-            var lift = Group("Lift controls", transform,
-                session.Opening.CorridorStart.position + new Vector3(.88f, -.05f, .2f));
-            lift.localRotation = Quaternion.Euler(0, 90, 0);
             var cabin = session.Opening.CorridorStart;
             needle = Group("Needle", cabin, new(0, 2.226f, .69f));
             leftDoor = Group("Lift gate", cabin, GatePosition(-1, 0));
             rightDoor = Group("Lift gate", cabin, GatePosition(1, 0));
 
-            trolley = Group("Porter's trolley", transform, lift.position);
-            trolley.rotation = lift.rotation;
-            Box(trolley, new(0, .77f, 0), new(.76f, .044f, .45f), charcoal);
-            Box(trolley, new(0, .148f, 0), new(.73f, .056f, .418f), caseGreen);
+            // The workshop stand stays at working height. The freight cart has a
+            // separate low deck, so placing the case still uses RestingCase.
+            stand = Group("Suitcase stand", transform, new(-4.19f, 0, -5.48f));
+            stand.rotation = Quaternion.Euler(0, 180, 0);
+            Box(stand, new(0, .77f, 0), new(.76f, .044f, .45f), charcoal);
+            Box(stand, new(0, .148f, 0), new(.73f, .056f, .418f), caseGreen);
             foreach (int x in new[] { -1, 1 })
             foreach (int z in new[] { -1, 1 })
             {
-                Box(trolley, new(.335f * x, .45f, .18f * z), new(.034f, .694f, .034f), charcoal);
-                Disc(trolley, new(.335f * x, .063f, .18f * z), .127f, .049f, charcoal, true);
+                Box(stand, new(.335f * x, .45f, .18f * z), new(.034f, .694f, .034f), charcoal);
+                Disc(stand, new(.335f * x, .063f, .18f * z), .127f, .049f, charcoal, true);
             }
-            stand = Instantiate(trolley, transform);
-            stand.name = "Suitcase stand";
-            stand.position = new(-.35f, 0, -5.89f);
-            stand.rotation = Quaternion.Euler(0, 180, 0);
+            trolley = Group("Porter's trolley", transform, cabin.TransformPoint(-1.46f, -.05f, 1.21f));
+            trolley.rotation = Quaternion.Euler(0, -60, 0);
+            var platform = trolley.gameObject.AddComponent<BoxCollider>();
+            platform.center = new(0, CartDeck * .5f, 0);
+            platform.size = new(.86f, CartDeck, .49f);
+            var bow = trolley.gameObject.AddComponent<BoxCollider>();
+            bow.center = new(-.397f, .61f, 0);
+            bow.size = new(.047f, .84f, .345f);
             placement = stand.gameObject.AddComponent<BoxCollider>();
             placement.center = new(0, .7f, 0);
             placement.size = new(.82f, .25f, .52f);
-            var body = Group("Master's case", trolley, RestingCase);
+            var body = Group("Master's case", trolley, Vector3.up * CartDeck);
             var tag = Group("Case label", stand, new(0, .68f, -.225f));
             Box(tag, Vector3.zero, new(.54f, .106f, .015f), charcoal);
             Box(tag, new(0, .045f, -.01f), new(.532f, .008f, .012f), amber);
@@ -160,7 +163,8 @@ namespace BORis
 
             // Keep the archive shortcut on the lower cabinet, clear of the independent call button.
             var lamp = Group("Incoming mail", transform, Vector3.zero);
-            lamp.SetPositionAndRotation(new(-4.878f, .59f, -3.39f), Quaternion.Euler(0, 90, 0));
+            var bay = session.Window.transform;
+            lamp.SetPositionAndRotation(bay.TransformPoint(1.84f, .59f, .422f), bay.rotation);
             Box(lamp, new(0, 0, -.009f), new(.73f, .139f, .032f), charcoal);
             Box(lamp, new(.313f, 0, .009f), new(.041f, .089f, .009f), signal);
             var label = Sign(lamp, "ПОЧТА    /    01", new(-.023f, 0, .014f), .545f, Gold);
@@ -280,6 +284,8 @@ namespace BORis
 
         void OnDestroy()
         {
+            ReleaseOcclusion();
+            DisposeInk();
             GameplaySettings.ScaleChanged -= ApplyScale;
             if (harbourPrint != null) Destroy(harbourPrint);
             DisposeInterior();

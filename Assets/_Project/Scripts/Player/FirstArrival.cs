@@ -12,6 +12,8 @@ namespace BORis
             public bool visited, caseOpen, tabletTaken, connected, messageSeen, messageRead;
             public bool packedByHand, photoTaken, leaseTaken, keyTaken, caseCarried, unlocked, casePlaced, buzzPending;
             public bool photoHanging;
+            public int isolatedFeeds, suspendedLights;
+            public string panelInk, boardInk;
         }
 
         internal const string MiraLetter = "«Вы вернулись! Когда можно заехать?\nПод крышкой песок. Только бы не задеть\nнаклейку на плече…\n\nБорису привет!»";
@@ -50,6 +52,7 @@ namespace BORis
             get
             {
                 if (InPrelude || Riding) return "";
+                if (!Circuit(0) && !session.Opening.HasStartedShift) return "В C-07 нет света · щиток в диспетчерской";
                 if (!session.Opening.HasStartedShift)
                     return player.transform.position.z < session.Opening.EntryDoor.transform.position.z - .2f
                         ? "На ключе — C-07" : "В мастерской темно";
@@ -67,6 +70,7 @@ namespace BORis
             player = master;
             interaction = player.GetComponent<InteractionController>();
             state = saved;
+            owner.Opening.RestoreFeeds(Circuit(0),Circuit(2));
             state.visited = true;
             state.tabletTaken |= state.connected;
             state.caseOpen |= state.tabletTaken;
@@ -80,6 +84,7 @@ namespace BORis
             BuildSet();
             PrepareInterior();
             BuildDisplay();
+            InitInk();
             PrepareLuggage();
             PoseCase();
             if (Riding) PlayLift();
@@ -87,7 +92,8 @@ namespace BORis
             {
                 // End the look up at the dial in the same pose used by mouse look.
                 var cabin = session.Opening.CorridorStart;
-                player.FaceObject(player.View.transform.position + cabin.forward + cabin.right * .72f - Vector3.up * .56f);
+                // Let the case sit below centre with the doors still in view.
+                player.FaceObject(Vector3.Lerp(lid.position - trolley.forward * .2f, cabin.TransformPoint(0,1.04f,2.38f), .25f));
                 rotation = player.View.transform.localRotation;
                 Prelude();
             }
@@ -100,6 +106,8 @@ namespace BORis
                 interaction.ReadingJournal || interaction.IsAtEquipmentShop || interaction.IsAtOrderDesk) return "";
             if (CarryingPhoto) return target == photoMount ? "Повесить фотографию"
                 : target == caseHandle ? "Вернуть снимок в чемодан" : "";
+            if (HallPrompt(target) is string prompt) return prompt;
+            if (target == screen && !Circuit(1)) return "Терминал обесточен";
             if (target == screen && session.IsIntroductionPending) return "Терминал неисправен";
             if (target == mailbox && ShowMail) return "Архив · Письмо Миры";
             if (target == photoHit) return inRoom ? "Взять фотографию парома" : "Рассмотреть снимок";
@@ -121,8 +129,10 @@ namespace BORis
         {
             if (ActionFor(target).Length == 0) return;
             noticeUntil = 0;
+            if (UseHall(target)) return;
             if (target == screen)
             {
+                if (!Circuit(1)) { Say("Надо проверить щиток в диспетчерской."); return; }
                 Say(session.Opening.HasStartedShift ? "Ручная выдача ещё работает." : "Терминал не работает.");
                 return;
             }
@@ -180,7 +190,7 @@ namespace BORis
             if (!BlocksInput && !session.IsBorisWalking)
             {
                 if (state.tabletTaken) Show(Page.Tablet);
-                else Say(inRoom ? "Планшет остался в чемодане справа от входа." : "Планшет в чемодане.");
+                else Say(inRoom ? "Планшет остался в чемодане слева от входа." : "Планшет в чемодане.");
             }
             return true;
         }
@@ -190,7 +200,7 @@ namespace BORis
             if (!session.SaveArrival()) Notify(session.SaveStatus);
         }
 
-        internal void RemindStand() => Say("Руки заняты. Оставлю чемодан на тележке справа от входа.");
+        internal void RemindStand() => Say("Руки заняты. Оставлю чемодан на тележке слева от входа.");
 
         void Say(string message)
         {
@@ -207,8 +217,10 @@ namespace BORis
 
         void Update()
         {
+            TickInk();
             if (Time.timeScale == 0) return;
             TickLuggage();
+            TickHall();
             var keys = Keyboard.current;
             if (InPrelude)
             {
@@ -218,7 +230,7 @@ namespace BORis
                     keys?.spaceKey.wasPressedThisFrame == true || keys?.wKey.isPressed == true ||
                     keys?.aKey.isPressed == true || keys?.sKey.isPressed == true || keys?.dKey.isPressed == true ||
                     Mouse.current?.leftButton.wasPressedThisFrame == true ||
-                    session.Opening.HasStartedShift || player.transform.position.z > -11.4f)
+                    session.Opening.HasStartedShift || player.transform.position.z > session.Opening.CorridorStart.position.z + RiderSetback + 1f)
                     SkipPrelude();
                 else Prelude();
                 return;
@@ -279,7 +291,7 @@ namespace BORis
             var glance = Quaternion.Slerp(cabin.rotation * Quaternion.Euler(-11, 0, 0), dial, gaze);
             view.transform.SetPositionAndRotation(Vector3.Lerp(start, player.transform.TransformPoint(eye), settle),
                 Quaternion.Slerp(glance, player.transform.rotation * rotation, settle));
-            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(74, 27, gaze), fov, settle);
+            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(63, 15.5f, gaze), fov, settle);
             curtain.color = Color.Lerp(Color.black, new Color(.25f, .12f, .025f, 0),
                 Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.18f, 1.32f, elapsed)));
             eyelids.Open(Mathf.SmoothStep(0, 1, elapsed / 1.55f));

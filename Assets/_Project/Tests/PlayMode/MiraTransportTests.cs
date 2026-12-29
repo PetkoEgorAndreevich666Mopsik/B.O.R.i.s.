@@ -62,16 +62,18 @@ public sealed partial class MiraServiceTests
         try
         {
             Time.captureFramerate = 40;
-            foreach (float offset in new[] { 1.12f, .7f, 0f })
+            foreach (var (offset, height) in new[] { (1.12f, .65f), (.7f, .65f), (0f, .65f), (1.12f, 1.65f) })
             {
                 transport.ReceiveRobot();
                 Assert.That(transport.TryPickUp(out var reason), Is.True, reason);
-                var start = transport.Reception.position + new Vector3(1.65f, .65f, -1.25f);
+                var window = session.Window.transform;
+                var start = transport.Reception.position + window.TransformDirection(1.25f, height, 1.65f);
+                var facing = Quaternion.Euler(0, 41, 0) * -window.forward;
                 var end = home + new Vector3(offset, 1.65f, -2.15f);
                 for (int i = 0; i < 109; i++)
                 {
                     Vector3 eye = Vector3.Lerp(start, end, (i - 8) / 58f);
-                    Aim(eye, Quaternion.Euler(0, Mathf.Lerp(-49, 0, i / 40f), 0) * Vector3.forward);
+                    Aim(eye, Vector3.Slerp(facing, Vector3.forward, i / 40f));
                     yield return null;
                     Assert.That(face.bounds.max.y, Is.LessThan(lamp.position.y - .1f));
                 }

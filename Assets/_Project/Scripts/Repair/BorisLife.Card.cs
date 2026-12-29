@@ -13,16 +13,13 @@ namespace BORis
             var paper = Paint("FAE6B9", 0, .12f, .12f);
             var polished = Paint("435451", .05f, .46f);
 
-            // Origin at the lip, opposite each of the two fingers and the thumb.
+            // Origin at the lip, opposite the four fingers and thumb.
             // Keep the worn lands flush with the contact planes at -54.5 and +44 mm.
             Piece(card, "Grip rail", new(0,-.0505f,-.00525f), new(.160f,.101f,.0905f), enamel, trim);
             Piece(card, "Thumb land", new(0,-.059f,.041f), new(.083f,.074f,.006f), rubber);
-            for (int s=-1; s<=1; s+=2)
-            {
-                float x = s*.033f;
-                Piece(card, "Finger land", new(x,-.059f,-.0515f), new(.056f,.074f,.006f), polished, trim);
-                Piece(card, "Guide", new(x,-.014f,-.0505f), new(.041f,.006f,.001f), cream);
-            }
+            Piece(card, "Finger land", new(0,-.059f,-.0515f), new(.152f,.074f,.006f), polished, trim);
+            for (int i=0; i<4; i++)
+                Piece(card, "Guide", new((i-1.5f)*.026f,-.014f,-.0505f), new(.018f,.006f,.001f), cream);
 
             Piece(card, "Pressed case", new(0,-.192f,0), new(.322f,.188f,.050f), dark, trim);
             Piece(card, "Rolled rim", new(0,-.192f,-.023f), new(.319f,.184f,.011f), steel, trim);

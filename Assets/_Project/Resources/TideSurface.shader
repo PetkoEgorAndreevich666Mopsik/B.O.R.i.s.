@@ -37,9 +37,10 @@ Shader "BORis/Coastal swell"
             CBUFFER_END
             #include "TideCommon.hlsl"
             float _BorisCloudShadow;
+            float4 _BorisRain,_BorisSquall;
             TEXTURE2D(_Shelf);
             SAMPLER(sampler_Shelf);
-            float4 _BorisTower;
+            float4 _BorisTower, _BorisAnnex;
             TEXTURE2D(_Breaker);
             SAMPLER(sampler_Breaker);
 
@@ -128,13 +129,31 @@ Shader "BORis/Coastal swell"
                 float path = (1-smoothstep(.05,spread,abs(lightX + rough.x * (1.2+3*along))));
                 path *= smoothstep(.035,.24,along) * (1-smoothstep(.64,.99,along));
                 path *= smoothstep(.13,.43,.23 + .5*rough.y + .12*sin(p.z*6.1+t*3.1));
+                // Short fragmented reflection of the lower window. Keep the
+                // central patch near the mirror point of a low light source.
+                [branch] if(_BorisAnnex.w>.001)
+                {
+                    float u=(p.z-eye.z)/max(1,_BorisAnnex.z-eye.z);
+                    float crossTrack=p.x-eye.x-(_BorisAnnex.x-eye.x)*u+.93*rough.x;
+                    float center=(eye.y-p.y)/max(1.,eye.y+_BorisAnnex.y-2*p.y);
+                    float alongTrack=(u-center)*4.3;
+                    float pool=exp2(-6.4*crossTrack*crossTrack-2*alongTrack*alongTrack);
+                    float shard=smoothstep(.17,.58,.34+.7*rough.y+.13*sin(p.z*4.7+t*2));
+                    sky+=pool*shard*_BorisAnnex.w*float3(.29,.096,.018);
+                }
                 // Factory and pier are only visible in the facets facing them.
-                float side = (37-p.x)/max(.012,reflected.x);
+                // Intersect the near row of piles. The canopy only survives
+                // over the three landward bays of the old passenger pier.
+                float side = (34.037-p.x)/max(.012,reflected.x);
                 float2 quay = p.zy + reflected.zy * side;
                 float quayEdge = smoothstep(.1,.25,reflected.x) * step(0,side)
                     * smoothstep(6,9,quay.x) * (1-smoothstep(24,27,quay.x));
-                float piles = 1-smoothstep(.05,.14,abs(frac(quay.x*.27)-.5));
-                sky *= 1-.65*quayEdge*saturate(piles + smoothstep(.7,1,quay.y))*(1-smoothstep(2.5,4,quay.y));
+                float piles = 1-smoothstep(.08,.18,abs(frac((quay.x-10.597)/2.114+.5)-.5));
+                float deck = smoothstep(-.21,.14,quay.y)*(1-smoothstep(.82,1.23,quay.y));
+                float roof = smoothstep(3.21,3.6,quay.y)*(1-smoothstep(4.37,5.2,quay.y))
+                    * smoothstep(8.73,9.4,quay.x)*(1-smoothstep(16.71,17.3,quay.x));
+                sky *= 1-.67*quayEdge*saturate(piles*(1-smoothstep(.36,.83,quay.y)) + deck);
+                sky *= 1-float3(.35,.69,.74)*roof*quayEdge;
                 float wall = smoothstep(.02,.28,-reflected.z);
                 float lamps = (p.x + reflected.x*(p.z-3.4)/max(-reflected.z,.03)-1.1)/4;
                 sky = lerp(sky, float3(.047,.05,.067),wall*.76);
@@ -148,7 +167,7 @@ Shader "BORis/Coastal swell"
             float3 Vessel(float3 color, float3 p, float4 pose, float2 size, float2 rough,
                           float2 slope, float lace, float liner)
             {
-                float2 axis = pose.zw;
+                float2 axis = normalize(pose.zw);
                 float2 across = float2(-axis.y,axis.x);
                 float2 eye = _WorldSpaceCameraPos.xz-pose.xy;
                 float2 localEye = float2(dot(eye,axis),dot(eye,across));
@@ -166,6 +185,12 @@ Shader "BORis/Coastal swell"
                 float2 enter = min(a,b), leave = max(a,b);
                 float first = max(enter.x,enter.y);
                 float last = min(leave.x,leave.y);
+                // Clip the ray against both sides of the narrowing forefoot.
+                float2 d = ray.x*taper + float2(ray.y,-ray.y);
+                float2 origin = localEye.x*taper + float2(localEye.y,-localEye.y);
+                float2 limit = (size.x*taper-origin)*(step(0,d)*2-1)/max(abs(d),.001);
+                first=max(first,max(d.x<0 ? limit.x : -1e5,d.y<0 ? limit.y : -1e5));
+                last=min(last,min(d.x>=0 ? limit.x : 1e5,d.y>=0 ? limit.y : 1e5));
                 float2 hit = localEye+first*ray;
                 float silhouette = smoothstep(-.033,.041,last-first)*smoothstep(.77,1,first);
                 float run = max(0,first-1);
@@ -181,15 +206,21 @@ Shader "BORis/Coastal swell"
                 // broken amber highlights move with the saloons, not the sky.
                 float stripe = (1-smoothstep(.018,.18,h))*cover*liner;
                 color += stripe * float3(.052,.009,.003)*(.65+rough.y);
-                float band = min(abs(height-7.86),abs(height-11.73));
+                float band = min(abs(height-7.86),abs(height-11.73)+1.18);
                 float row = 1-smoothstep(.24,2.65,band);
                 float cabin = 1-smoothstep(18.6,22.8,abs(hit.x+2.3));
                 float window = 1-smoothstep(.18,.47,abs(frac((hit.x+22.77)/2.16+.5)-.5));
                 float glints = smoothstep(.037,.472,rough.x+rough.y*.51+chop*.74);
-                color += float3(.379,.167,.044)*row*cabin*window*glints*silhouette*fade*liner;
+                float dusk = 1-.89*_BorisSky.x;
+                float streak = glints*silhouette*fade;
+                color += float3(.48,.201,.051)*row*cabin*window*streak*liner*dusk;
+                float house = (1-smoothstep(.86,1.52,abs(hit.x-1.02)))*(1-smoothstep(.46,1.38,abs(height-1.76)));
+                float3 enamel = lerp(float3(.017,.063,.119),float3(.25,.216,.169),house);
+                color += enamel*streak*(1-liner)*(1-smoothstep(2.4,3.7,height))*(1-.84*_BorisSky.y);
+                color += float3(.19,.082,.018)*house*streak*(1-liner)*dusk;
                 float foam = 1-smoothstep(.057,.21+rough.x*.097,abs(edge)/size.y);
                 foam *= smoothstep(.127,.698,lace + .28*rough.y)*(.38+.43*saturate(chop+.32));
-                return lerp(color,AirTint(float3(.58,.575,.53)),saturate(foam*fade));
+                return lerp(color,AirTint(float3(.58,.575,.53)),saturate(foam*fade*lerp(1,_RouteVisibility.z,liner)));
             }
 
             // The shelf stores the highest triangle in each 6.25 cm square.
@@ -403,7 +434,7 @@ Shader "BORis/Coastal swell"
                     slope+=dir*activity*ripple*(.054/(.58+r));
                     slope+=textureSlope*shelter*crest*(1-smoothstep(.16,.68,r))*.78;
                 }
-                float rain = smoothstep(.41,.91,storm)*(1-_BorisAir.y)*(1-smoothstep(3.5,11,dist));
+                float rain = _BorisRain.x*(1-smoothstep(3.5,11,dist));
                 if (rain>.001)
                 {
                     float2 drops = DropRing(uv*2.06,t) + DropRing(uv*2.73+.237,t*.78);
@@ -521,10 +552,48 @@ Shader "BORis/Coastal swell"
                 }
                 col += float3(.53,.73,1) * _BorisMoon.w * (1-storm) * night
                     * (.62*pow(moonGlint,648)+.15*pow(moonGlint,111)) * smoothstep(0,.072,_BorisMoon.y);
-                col += _BorisAir.w * (.061+.2*fresnel)*float3(.713,.85,1);
+                // A broken reflection under the flash. Away from the strike
+                // the foam stays readable against the water.
+                float bearing=reflected.x-_BorisSquall.x*max(0,reflected.z);
+                float lane=exp2(-73*bearing*bearing)*smoothstep(.21,.84,reflected.z);
+                col += _BorisAir.w * (.014+.043*fresnel+.25*lane*(.27+.73*face))*float3(.713,.85,1);
                 float foam=Foam(uv,path,V,i.detail,small+longChop,shore,i.flow.w);
                 float caps=Whitewater(uv,i.flow,i.detail.y,longChop,footprint)*smoothstep(9.5,14.8,p.z);
                 foam=saturate(foam+(1-foam)*caps);
+                // Only the shallow, fractured apron around the island. Follow
+                // the wave and its orbital drift without changing its height.
+                float2 stationDelta=uv-_BorisTower.xz;
+                [branch] if(dot(stationDelta,stationDelta)<320 && _BorisTower.w>.5)
+                {
+                    float2 q=mul(float2x2(.8660254,-.5,.5,.8660254),stationDelta);
+                    float2 spur=max(0,abs(q+float2(1.52,.39))-float2(6.35,.22));
+                    float rim=length(spur)+longChop.x*1.27+small.y*.86;
+                    float ledge=smoothstep(4.7,6.1,rim)*(1-smoothstep(6.46,7.97+1.1*storm,rim));
+                    float wash=smoothstep(-.19,.31,i.detail.y+.27*i.flow.w+.39*longChop.y);
+                    float lace=smoothstep(.23,.73,.38+small.x+.7*longChop.y+.38*ripples.y);
+                    foam=max(foam,ledge*lace*(.24+.69*wash));
+                }
+                // Local contact only: broken collars and the shadow below
+                // the planks. Never alter the wave field or ferry route.
+                float2 landing=uv-float2(37.1,3.4);
+                [branch] if(abs(landing.x)<5 && landing.y>0 && landing.y<25)
+                {
+                    float bay=clamp(round((landing.y-7.197)/2.114),0,6);
+                    float d=length(float2(abs(landing.x)-3.063,landing.y-7.197-bay*2.114))-.233;
+                    float2 pair=landing+float2(3.254,-21.864);
+                    pair.y-=step(.691,pair.y)*1.382;
+                    float2 twin=float2(-.099,.264);
+                    d=min(d,min(length(pair+twin),length(pair-twin))-.219);
+                    float2 slab=abs(landing-float2(0,3.31))-float2(3.562,3.44);
+                    d=min(d,length(max(slab,0)));
+                    float shade=(1-smoothstep(3.16,3.96,abs(landing.x)))
+                               *(1-smoothstep(19.52,20.72,landing.y));
+                    float wash=smoothstep(-.19,.32,i.detail.y+.19*i.flow.w+.43*longChop.y);
+                    float lace=smoothstep(.145,.68,.48+small.x+.68*longChop.y+.72*ripples.y);
+                    float ring=1-smoothstep(.012,.239+.25*wash+.145*storm,d+small.y*.19+longChop.x*.18);
+                    col*=1-.45*shade-.25*(1-smoothstep(.04,.57,d));
+                    foam=max(foam,ring*lace*(.41+.48*wash+.11*storm));
+                }
                 float3 froth=AirTint(lerp(float3(.337,.243,.198),float3(.496,.55,.583),day));
                 froth*=lerp(.56,1.04,saturate(.43*face+.57*trough))*(1+.43*storm);
                 froth+=float3(.23,.29,.37)*_BorisAir.w;

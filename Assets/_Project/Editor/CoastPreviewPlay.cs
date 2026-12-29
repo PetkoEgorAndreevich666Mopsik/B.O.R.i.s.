@@ -14,6 +14,9 @@ public static class CoastPreviewPlay
     const string Before = "BORis/Побережье/Берег до работ";
     const string Light = "BORis/Побережье/Первый свет маяка";
     const string Ferry = "BORis/Побережье/Паром и обустроенный балкон";
+    const string Descent = "BORis/Сектор C-07/01 Спуск на грузовом лифте";
+    const string Dispatch = "BORis/Сектор C-07/02 Холл и обесточенная мастерская";
+    const string Furnished = "BORis/Сектор C-07/03 Мастерская после заказа Миры";
     const string Workshop = "Assets/_Project/Scenes/CoastalWorkshop.unity";
     const string Previous = "BORis.CoastPreview.PreviousScene";
     const string Root = "BORis.CoastPreview.Root";
@@ -32,6 +35,9 @@ public static class CoastPreviewPlay
     [MenuItem(Before, true)]
     [MenuItem(Light, true)]
     [MenuItem(Ferry, true)]
+    [MenuItem(Descent, true)]
+    [MenuItem(Dispatch, true)]
+    [MenuItem(Furnished, true)]
     static bool CanLaunch() => !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling
         && SessionState.GetString(WorkshopProgressStore.TrialPathKey, "") == ""
         && SessionState.GetString(WorkshopProgressStore.MenuTrialKey, "") == "";
@@ -42,6 +48,13 @@ public static class CoastPreviewPlay
     public static void Lighthouse() => Launch(Light);
     [MenuItem(Ferry, false, 102)]
     public static void Evening() => Launch(Ferry);
+
+    [MenuItem(Descent, false, 100)]
+    public static void Freight() => Launch(Descent);
+    [MenuItem(Dispatch, false, 101)]
+    public static void Hall() => Launch(Dispatch);
+    [MenuItem(Furnished, false, 102)]
+    public static void Interior() => Launch(Furnished);
 
     static void Launch(string visit)
     {
@@ -80,7 +93,42 @@ public static class CoastPreviewPlay
         }
     }
 
-    static WorkshopProgress Profile(string visit) => new()
+    static WorkshopProgress Profile(string visit)
+    {
+        if (visit is Descent or Dispatch)
+        {
+            bool landed=visit==Dispatch;
+            return new WorkshopProgress
+            {
+                version=2, day=1, nextOrder="boris-introduction", hasSolderingStation=true,
+                arrival=new FirstArrival.State
+                {
+                    visited=landed, packedByHand=landed, keyTaken=landed, photoTaken=landed,
+                    leaseTaken=landed, caseCarried=landed, isolatedFeeds=landed ? 7 : 0
+                }
+            };
+        }
+        if (visit==Furnished)
+            return new WorkshopProgress
+            {
+                version=2, day=2, nextOrder="B-001", hasSolderingStation=true,
+                completedOrders=1, completedOrderIds=new[]{"A-001"},
+                arrival=new FirstArrival.State
+                {
+                    visited=true, packedByHand=true, casePlaced=true, unlocked=true,
+                    caseOpen=true, tabletTaken=true, connected=true, messageSeen=true
+                },
+                room=new WorkshopOpening.SavedState
+                {
+                    captured=true, mainLight=true, benchLight=true, windowLight=true,
+                    stockLight=true, calibrationLight=true, curtainsOpen=true
+                },
+                coast=new CoastalWeather.State { started=true, hour=18.5f }
+            };
+        return CoastProfile(visit);
+    }
+
+    static WorkshopProgress CoastProfile(string visit) => new()
     {
         version = 2, day = visit == Before ? 2 : visit == Light ? 3 : 8,
         nextOrder = "A-001", hasSolderingStation = true,
@@ -117,8 +165,14 @@ public static class CoastPreviewPlay
             return;
         }
         // Only the runtime copy of the spawn marker is moved, before WorkshopSession.Start.
+        if (visit is Descent or Dispatch) return;
         using var data = new SerializedObject(session);
         var spawn = data.FindProperty("introductionStart").objectReferenceValue as Transform;
+        if (visit==Furnished)
+        {
+            if (spawn) spawn.SetPositionAndRotation(new Vector3(1.52f,.05f,-5.21f),Quaternion.Euler(7,-12,0));
+            return;
+        }
         if (spawn) spawn.SetPositionAndRotation(new Vector3(1.1f, .05f, 5.38f),
             Quaternion.Euler(0, visit == Ferry ? 54 : 14, 0));
         if (visit == Light) session.StartCoroutine(FirstLight(session, slot));

@@ -14,8 +14,9 @@ namespace BORis
         void BuildPhotoMount()
         {
             var patch = Group("Faded photograph mark", transform, Vector3.zero);
-            patch.SetPositionAndRotation(new Vector3(-5.29f, 1.97f, 1.22f),
-                Quaternion.LookRotation(Vector3.up, Vector3.right));
+            var bay = session.Window.transform;
+            patch.SetPositionAndRotation(bay.TransformPoint(-2.77f, 1.97f, .01f),
+                Quaternion.LookRotation(Vector3.up, bay.forward));
             Box(patch, Vector3.zero, new Vector3(.238f, .002f, .193f), Paint(0x938677));
             Box(patch, Vector3.up * .001f, new Vector3(.224f, .002f, .187f), Paint(0xB8AC95));
             var alloy = Paint(0x785B40);

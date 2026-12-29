@@ -4,8 +4,8 @@ namespace BORis
 {
     internal sealed partial class CoastArchitecture : MonoBehaviour
     {
-        Transform coast, bench, lamp, planter, wood, conveyor, arm, car;
-        Material mist;
+        Transform coast, bench, lamp, planter, wood, car;
+        Material mist, railEnamel, rope;
         Texture clouds;
         internal Texture CloudVolume => clouds;
         MeshRenderer outlet;
@@ -14,7 +14,10 @@ namespace BORis
         const float RibPitch=36f, RibHalf=1.4f, RibDepth=1.84f;
         const float LowerLanding=24.85f, UpperLanding=51.4f;
         const float HatchX=15.32f, HatchY=1.42f, HatchHalf=1.36f, HatchRise=1.242f;
-        const float Front=3.4f, ServiceOffset=8.44f, InspectionX=1.1f-ServiceOffset-1.53f;
+        internal const float Front=3.4f;
+        const float ServiceOffset=8.44f, InspectionX=1.1f-ServiceOffset-1.53f;
+        // Interior faces are the mounting planes for ArtSource/Harbor/pier_gate.py.
+        const float LobbyHalf=2.8f, LobbyHeight=3.5f, LobbyDepth=2.4f, Arris=.07f;
         const float WestWidth=4.24f, EastWidth=3.90f, DoorMargin=.81f, WalkDepth=1.15f;
         const float SideLanding=27.12f, DoorFace=Front+.008f;
         // Local offsets in the plane of the sloping replacement slab.
@@ -24,10 +27,24 @@ namespace BORis
         static readonly Vector3 X=Vector3.right,Y=Vector3.up,Z=Vector3.forward;
         static readonly Quaternion Slope=Quaternion.Euler(-3,0,0);
 
+        // The caisson is part of the pier mesh, but cast in the same
+        // concrete as the plant. Both renderer paths use this finish.
+        internal const int GraphiteTint=0x5b5f68;
+        internal const float GraphiteGloss=.19f;
+        internal static void BindFinish(Material m,int rgb,float shine,bool metal)
+        {
+            m.SetColor("_BaseColor",new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255));
+            m.SetFloat("_Gloss",shine);
+            string prefix = "CoastPBR/"+(metal?"Metal":"Concrete");
+            m.SetTexture("_BaseMap",Resources.Load<Texture2D>(prefix+"Color"));
+            m.SetTexture("_BumpMap",Resources.Load<Texture2D>(prefix+"Normal"));
+            m.SetTexture("_Rough",Resources.Load<Texture2D>(prefix+"Roughness"));
+        }
+
         Material FinishCoat(string title,int rgb,float kind,float shine)
         {
             var m = new Material(Resources.Load<Shader>("CoastPatina")){name=title};
-            m.SetColor("_BaseColor",new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255));
+            BindFinish(m,rgb,shine,kind>=3);
             m.SetFloat("_Kind",kind);
             m.SetFloat("_ServiceOffset",ServiceOffset);
             m.SetVector("_Walk",new Vector4(WestWidth,EastWidth,DoorMargin,Front+WalkDepth-.043f));
@@ -36,12 +53,7 @@ namespace BORis
             m.SetFloat("_RepairHalfWidth",RepairHalfWidth);
             m.SetVector("_Hatch",new Vector4(HatchX,HatchY,HatchHalf,HatchRise));
             m.SetVector("_Ribs",new Vector4(JambAxis,JambHalf,RibPitch,RibHalf));
-            m.SetFloat("_Gloss",shine);
             m.SetTexture("_CloudVolume",clouds);
-            string prefix = "CoastPBR/"+(kind<3?"Concrete":"Metal");
-            m.SetTexture("_BaseMap",Resources.Load<Texture2D>(prefix+"Color"));
-            m.SetTexture("_BumpMap",Resources.Load<Texture2D>(prefix+"Normal"));
-            m.SetTexture("_Rough",Resources.Load<Texture2D>(prefix+"Roughness"));
             owned.Add(m);
             return m;
         }
@@ -49,9 +61,13 @@ namespace BORis
         {
             coast=transform.Find("Ocean frontage");
             clouds=coast.Find("Dusk").GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_CloudVolume");
-            wall=FinishCoat("Weathered graphite concrete",0x5b5f68,0,.19f);
+            wall=FinishCoat("Weathered graphite concrete",GraphiteTint,0,GraphiteGloss);
+            wall.SetVector("_PierLobby",new Vector4(HarborModels.PierAxis,HarborModels.Threshold,
+                LobbyHalf,LobbyDepth));
             rib=FinishCoat("Board-formed structural concrete",0x585a63,-1,.21f);
-            deck=FinishCoat("Salt stained footing",0x81766b,1,.34f);
+            deck=FinishCoat("Salt stained footing",0x76695e,1,.27f);
+            railEnamel=FinishCoat("C-07 • worn enamel",0xc78833,5,.41f);
+            rope=FinishCoat("C-07 • wire rope",0x777773,6,.52f);
             fresh=FinishCoat("New precast",0x77797c,2,.25f);
             iron=FinishCoat("Blackened cast steel",0x474545,3,.37f);
             steel=FinishCoat("Blue steel",0x696d70,3,.47f);
@@ -64,8 +80,7 @@ namespace BORis
             oak=new Material(Resources.Load<Material>("C07Surfaces/Oak")){name="Waxed oak"};
             // The source oak is already warm. Keep the grain visible under
             // both the evening sun and the portable light on the seat.
-            oak.SetColor("_BaseColor",new Color(.475f,.545f,.61f));
-            oak.SetFloat("_Smoothness",.7f);
+            WeatherTimber(0);
             owned.Add(oak);
             glow=new Material(Shader.Find("Universal Render Pipeline/Lit")){name="Warm diffuser"};
             glow.color=new Color(1,.68f,.27f);
@@ -82,12 +97,13 @@ namespace BORis
             foreach(var r in legacy.GetComponentsInChildren<MeshRenderer>()) r.enabled=false;
             foreach(var c in legacy.GetComponentsInChildren<Canvas>()) c.gameObject.SetActive(false);
             foreach(var r in coast.Find("Landing").GetComponentsInChildren<MeshRenderer>()) r.enabled=false;
+            TerracePulls(frame.Find("Sliding balcony door"));
             Landing();
             Facade();
             Service(-1);Service(1);
             Cabinet();
             Vent();
-            BalconyObjects();
+            BuildTerraceFurniture();
         }
 
         void Vent()
@@ -120,85 +136,38 @@ namespace BORis
 
         void Landing()
         {
-            Box(iron,new(1.1f,-.294f,4.82f),new(10,.556f,3.66f),.035f);
-            for(int i=0;i<7;i++)
-            {
-                float x=-3.9f+10*(i+.5f)/7;
-                Box(deck,new(x,-.088f,4.68f),new(10f/7-.009f,.176f,3.31f),.007f);
-                foreach(float dx in new[]{-.66f,.66f})
-                foreach(float z in new[]{3.37f,6.285f})
-                {
-                    Vector3 foot=new(x+dx,0,z);
-                    Tube(iron,foot,foot+.001f*Y,.021f,14);
-                    Tube(steel,foot+.001f*Y,foot+.002f*Y,.014f,6);
-                }
-            }
-            Box(black,new(1.1f,-.021f,6.46f),new(9.96f,.024f,.27f));
-            for(int i=0;i<7;i++)
-                Box(steel,new(1.1f,-.005f,6.34f+i*.043f),new(9.98f,.014f,.006f));
-            for(int i=0;i<202;i++)
-                Box(iron,new(-3.88f+i*.0495f,-.008f,6.47f),new(.006f,.016f,.278f));
-            Box(iron,new(1.1f,-.08f,6.625f),new(10,.16f,.052f),.008f);
-            for(int i=0;i<=6;i++)
-            {
-                float x=-3.82f+1.64f*i;
-                // Transfer the load across the grate to the slab and the rim.
-                Box(iron,new(x,-.051f,6.474f),new(.173f,.094f,.339f),.009f);
-                Stud(new(x,-.086f,6.651f),Z,.023f);
-                Post(x,6.57f);
-            }
-            Rail(new(-3.82f,0,6.57f),X,9.84f);
-            foreach(float s in new[]{-1f,1f})
-            {
-                float x=1.1f+4.92f*s;
-                Post(x,3.49f);Post(x,5.03f);
-                Rail(new(x,0,3.49f),Z,3.08f);
-                Bend(ochre,new(x-.108f*s,1.014f,6.462f),X*s*.108f,Z*.108f,.036f);
-                Tube(ochre,new(x,1.014f,3.49f),new(x,1.014f,3.605f),.036f);
-            }
-            for(int i=0;i<4;i++) Box(steel,new(1.1f,.008f,3.074f+i*.055f),new(9.99f,.016f,.014f),.003f);
+            BuildTerraceDeck();
+            BuildTerraceRails();
             Finish("C-07 • тросы, натяжители и водосток",coast);
         }
 
-        void Post(float x,float z)
+        void PierLobby()
         {
-            var p=new Vector3(x,0,z);
-            Box(iron,p+.012f*Y,new(.161f,.025f,.163f),.005f);
-            for(int i=-1;i<=1;i+=2)
-            for(int j=-1;j<=1;j+=2)Stud(p+new Vector3(i*.055f,.024f,j*.055f),Y,.009f);
-            Tube(ochre,p+.024f*Y,p+.072f*Y,.052f,12,.041f);
-            Tube(ochre,p+.07f*Y,p+1.014f*Y,.033f,16);
-            for(int j=1;j<=3;j++)
+            // A three-sided cast return with a mitred chamfer. Leave the floor
+            // flush for the drain. The door is parallel to the rest of the wall.
+            var b=Get(wall);
+            var lip=new Vector3(HarborModels.PierAxis,HarborModels.Threshold,Front);
+            var rear=lip-LobbyDepth*Z;
+            for(int sign=-1;sign<=1;sign+=2)
             {
-                var collar=p+Y*(.253f*j);
-                Tube(iron,collar-Y*.017f,collar+Y*.017f,.037f,12);
+                var side=sign*X;
+                var mouth=lip+side*(LobbyHalf+Arris);
+                var jamb=lip+side*LobbyHalf-Z*Arris;
+                var corner=rear+side*LobbyHalf;
+                b.Face(mouth,mouth+Y*(LobbyHeight+Arris),jamb+Y*LobbyHeight,jamb,(Z-side).normalized);
+                b.Face(jamb,jamb+Y*LobbyHeight,corner+Y*LobbyHeight,corner,-side);
             }
-            Tube(ochre,p+.959f*Y,p+.998f*Y,.039f,16);
-            Box(iron,p+new Vector3(0,.87f,-.034f),new(.057f,.102f,.02f),.005f);
-            Box(ivory,p+new Vector3(0,.87f,-.045f),new(.041f,.077f,.006f),.002f);
-        }
-        void Rail(Vector3 start,Vector3 axis,float length)
-        {
-            var top=start+1.014f*Y;
-            Tube(ochre,top+axis*.104f,top+axis*(length-.104f),.036f,20);
-            foreach(int s in new[]{0,1})
-            {
-                Vector3 a=start+axis*(s*length), n=axis*(1-2*s);
-                Tube(ochre,a+1.014f*Y+n*.106f,a+1.014f*Y+n*.137f,.039f,16);
-                for(int i=1;i<=3;i++)
-                {
-                    Vector3 p=a+Y*(.253f*i);
-                    Tube(ochre,p+n*.022f,p+n*.058f,.021f);
-                    Tube(zinc,p+n*.056f,p+n*.084f,.015f,6);
-                    Tube(steel,p+n*.082f,p+n*.19f,.01f);
-                    Tube(zinc,p+n*.123f,p+n*.167f,.014f,8);
-                }
-            }
-            for(int i=1;i<=3;i++)
-            {
-                Vector3 p=start+Y*(.253f*i);
-                Tube(steel,p,p+axis*length,.007f,8);
-            }
+            var span=X*LobbyHalf;
+            var crown=lip+(LobbyHeight+Arris)*Y;
+            var start=lip+LobbyHeight*Y-Arris*Z;
+            var end=rear+LobbyHeight*Y;
+            b.Face(crown-span-X*Arris,crown+span+X*Arris,start+span,start-span,(Z-Y).normalized);
+            b.Face(start-span,start+span,end+span,end-span,-Y);
+            b.Face(rear-span,rear+span,end+span,end-span,Z);
+            b.Face(lip-span-X*Arris,lip+span+X*Arris,rear+span+X*Arris,rear-span-X*Arris,Y);
+            var sill=span+X*Arris;
+            var foot=new Vector3(lip.x,-4.6f,Front);
+            b.Face(foot-sill,foot+sill,lip+sill,lip-sill,Z);
         }
 
         void Facade()
@@ -227,7 +196,12 @@ namespace BORis
             // collision wall and the inspector's track above are unchanged.
             const float west=HatchX-HatchHalf, east=HatchX+HatchHalf;
             DoorBay(6.1f,1.1f+ServiceOffset,west);
-            Slab(east,426.1f,-4.6f,4.4f);
+            const float openingL=HarborModels.PierAxis-LobbyHalf-Arris;
+            const float openingR=HarborModels.PierAxis+LobbyHalf+Arris;
+            Slab(east,openingL,-4.6f,4.4f);
+            Slab(openingR,426.1f,-4.6f,4.4f);
+            Slab(openingL,openingR,HarborModels.Threshold+LobbyHeight+Arris,4.4f);
+            PierLobby();
             Slab(west,east,-4.6f,HatchY-HatchRise);
             Slab(west,east,HatchY+HatchRise,4.4f);
             Box(iron,new(1.1f,4.167f,3.156f),new(10.11f,.474f,.568f),.021f);
@@ -767,43 +741,7 @@ namespace BORis
                 for(int j=-1;j<=1;j+=2)Stud(junction+new Vector3(i*.413f,-.895f+.094f*j,.142f),Z,.012f);
             }
             Finish("C-06 • смотровое окно",coast);
-            // The lift passes behind the apron (local Z .34). Keep the
-            // spindle rim 14 mm inside it, even during the downstroke.
-            Box(iron,p+new Vector3(0,-.462f,.185f),new(1.04f,.044f,.272f),.009f);
-            for(int k=-1;k<=1;k+=2)
-            {
-                var q=p+X*(k*.217f-.145f)+Z*.226f;
-                // Register the casing on a spindle and leave the side sockets open.
-                Tube(steel,q-Y*.441f,q-Y*.389f,.1f,14,.083f);
-                Box(ivory,q-Y*.286f,new(.248f,.238f,.152f),.043f);
-                Tube(iron,q-Y*.185f,q-Y*.079f,.068f);
-                Tube(zinc,q-.149f*Y,q-.125f*Y,.082f,14);
-                Box(black,q-.055f*Y,new(.263f,.148f,.141f),.044f);
-                Box(ivory,q+.006f*Y,new(.283f,.122f,.163f),.044f);
-                Box(steel,q-.123f*Y,new(.222f,.022f,.116f),.006f);
-                for(int s=-1;s<=1;s+=2)
-                {
-                    var hub=q+X*(s*.116f)-Y*.252f;
-                    Tube(steel,hub,hub+s*X*.041f,.066f,14);
-                    Tube(black,hub+s*X*.04f,hub+s*X*.044f,.045f);
-                    Tube(zinc,hub+s*X*.044f,hub+s*X*.05f,.022f);
-                    Stud(q+new Vector3(.073f*s,-.322f,.076f),Z,.01f);
-                }
-                for(int slot=-1;slot<=1;slot++)
-                    Box(iron,q+new Vector3(.033f*slot,-.247f,.076f),new(.014f,.061f,.008f));
-            }
-            conveyor=Finish("C-06 • заготовки",coast,p);
-            Vector3 pivot=p+new Vector3(-.202f,.454f,.217f);
-            Box(steel,pivot+.064f*Y,new(.119f,.116f,.103f),.01f);
-            Tube(iron,pivot-Z*.084f,pivot+Z*.084f,.076f,18);
-            Tube(ochre,pivot,pivot+new Vector3(.219f,-.189f,0),.06f);
-            Tube(steel,pivot+new Vector3(.219f,-.189f,0),pivot+new Vector3(.222f,-.31f,0),.044f);
-            var elbow=pivot+new Vector3(.219f,-.189f,0);
-            Tube(iron,elbow-.065f*Z,elbow+.065f*Z,.065f,16);
-            Stud(elbow+.065f*Z,Z,.035f);
-            for(int i=-1;i<=1;i+=2)
-                Tube(iron,elbow+new Vector3(i*.031f,-.106f,0),elbow+new Vector3(i*.061f,-.173f,0),.014f);
-            arm=Finish("C-06 • захват",coast,pivot);
+            BuildAssembly(p);
             var sled=LiftPosition(14.1f);
             Box(iron,sled,new(.175f,.307f,.133f),.024f,Slope);
             Tube(steel,sled,sled+.111f*Z,.08f,16);
@@ -816,78 +754,25 @@ namespace BORis
         void Update()
         {
             if(outlet.enabled && Time.time-release>4.5f)outlet.enabled=false;
-            float t=(Time.time+5)%48;
-            float travel=Mathf.SmoothStep(0,1,Mathf.InverseLerp(2,5,t))-Mathf.SmoothStep(0,1,Mathf.InverseLerp(14,18,t));
-            if(conveyor.gameObject.activeSelf!=(travel>0))conveyor.gameObject.SetActive(travel>0);
-            conveyor.localPosition=InspectionBay-.91f*(1-travel)*Y;
-            arm.localRotation=Quaternion.Euler(0,0,t<5||t>14?0:-12f+12*Mathf.Cos((t-5)*Mathf.PI*2/3));
             car.localPosition=LiftPosition(14.1f+Mathf.PingPong(Time.time*.26f,114));
         }
 
-        void BalconyObjects()
+        // Read the same completed clock tick as the hoist and its sound.
+        void LateUpdate()=>UpdateAssembly();
+
+        int previousMoisture=-1;
+        internal void WeatherTimber(float wet)
         {
-            Vector3 p=new(-2.48f,0,3.82f);
-            foreach(int s in new[]{-1,1})
-            {
-                float x=s*.722f;
-                foreach(int t in new[]{-1,1})
-                {
-                    var foot=p+new Vector3(x,0,t*.184f);
-                    Box(iron,foot+Y*.227f,new(.056f,.426f,.059f),.008f);
-                    Box(iron,foot+Y*.009f,new(.126f,.018f,.092f),.005f);
-                    for(int side=-1;side<=1;side+=2)
-                        Stud(foot+new Vector3(.046f*side,.018f,0),Y,.008f);
-                }
-                Box(iron,p+new Vector3(x,.144f,0),new(.034f,.044f,.351f),.004f);
-                Box(iron,p+new Vector3(x,.414f,0),new(.064f,.075f,.52f),.006f);
-                Box(iron,p+new Vector3(x,.678f,-.193f),new(.044f,.539f,.042f),.007f);
-            }
-            for(int i=0;i<4;i++) Box(oak,p+new Vector3(0,.48f,.127f*(i-1.5f)),new(1.8f,.054f,.119f),.01f);
-            for(int i=0;i<2;i++)
-            {
-                Box(oak,p+new Vector3(0,.755f+i*.146f,-.156f),new(1.8f,.136f,.048f),.011f);
-                foreach(int k in new[]{-1,1})Stud(p+new Vector3(.722f*k,.755f+i*.146f,-.132f),Z,.01f);
-            }
-            bench=Finish("Скамья мастера",coast);
-            var collision=bench.gameObject.AddComponent<BoxCollider>();
-            collision.size=new(1.8f,.52f,.49f);collision.center=p+Y*.255f;
-            p+=X*.687f;
-            Tube(iron,p,p+Y*.053f,.1f,18,.08f);
-            Tube(glow,p+Y*.053f,p+Y*.267f,.062f,16);
-            Tube(iron,p+Y*.267f,p+Y*.303f,.098f,16,.052f);
-            Tube(steel,p+Y*.044f,p+Y*.064f,.084f,18,.074f);
-            Tube(iron,p+Y*.249f,p+Y*.269f,.079f,18);
-            for(int j=0;j<6;j++)
-            {
-                var guard=p+Quaternion.Euler(0,60*j,0)*Z*.069f;
-                Tube(iron,guard+.06f*Y,guard+.256f*Y,.004f,6);
-            }
-            Bend(steel,p+Y*.245f,X*.092f,Y*.135f,.008f,Mathf.PI,16);
-            foreach(int s in new[]{-1,1})Tube(iron,p+X*.075f*s,p+X*.075f*s+Y*.28f,.008f);
-            lamp=Finish("Переносной фонарь",coast);
-            var light=new GameObject("Тёплый свет").AddComponent<Light>();
-            light.transform.SetParent(lamp,false);light.transform.localPosition=p+.192f*Y+.14f*Z;
-            light.type=LightType.Point; light.range=1.7f;light.intensity=.055f;
-            light.color=new(1,.61f,.257f);
-            p=new(-3.57f,0,3.96f);
-            Tube(clay,p,p+.258f*Y,.127f,22,.172f);
-            Tube(iron,p+.248f*Y,p+.28f*Y,.176f,22);
-            Tube(black,p+.278f*Y,p+.286f*Y,.159f,22);
-            for(int j=0;j<29;j++)
-            {
-                Vector3 dir=Quaternion.Euler(0,137.51f*j,0)*X;
-                Vector3 end=p+Y*(.51f+.285f*Mathf.Sin(.271f*j))+.218f*dir;
-                Vector3 mid=Vector3.Lerp(p+.282f*Y,end,.53f)+.096f*Y;
-                Tube(moss,p+.282f*Y,mid,.006f,6,.023f);
-                Tube(moss,mid,end,.023f,6,.001f);
-            }
-            planter=Finish("Растение в старой банке",coast);
-            Box(oak,new(1.1f,1.054f,6.57f),new(2.612f,.052f,.108f),.023f);
-            wood=Finish("Деревянная накладка",coast);
+            int level=Mathf.RoundToInt(wet*255);
+            if(level==previousMoisture) return;
+            previousMoisture=level;
+            oak.color=Color.Lerp(new Color(.465f,.545f,.61f),new Color(.379f,.423f,.48f),wet);
+            oak.SetFloat("_Smoothness",Mathf.Lerp(.56f,.78f,wet));
         }
+
         internal void Furnish(CoastalWeather.Works w)
         {
-            deck.SetVector("_Fittings",new Vector4(w.bench?1:0,w.lamp?1:0,w.plant?1:0,0));
+            deck.SetVector("_Fittings",new Vector4(w.bench?1:0,w.lamp?1:0,w.plant?1:0,w.oakRail?1:0));
             bench.gameObject.SetActive(w.bench);
             lamp.gameObject.SetActive(w.lamp);
             lamp.localPosition=Y*(w.bench ? .508f : 0);

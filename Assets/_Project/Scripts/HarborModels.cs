@@ -8,9 +8,17 @@ namespace BORis
     public sealed class HarborModels : MonoBehaviour
     {
         static readonly int Optics = Shader.PropertyToID("_Optics");
+        static readonly int Annex = Shader.PropertyToID("_BorisAnnex");
         static readonly int Direction = Shader.PropertyToID("_Rotor");
         // Seen through the sliding leaf, clear of both stiles from the workbench.
         static readonly Vector3 Station = new(39.5f, -1, 80);
+        // Pier local +Z runs straight out to sea. Its origin is the lip of
+        // the recess, shared with the opening in the precast wall.
+        internal const float PierAxis = 37.1f, Threshold = .74f;
+        const float Facing = 30;
+        // Centre of the window in harbor.py. Its reflection stays below the
+        // annex as the player moves independently of the rotor.
+        static readonly Vector3 Pane = Station + Quaternion.Euler(0,Facing,0) * new Vector3(-4.641f,3.28f,-2.098f);
         static readonly Vector3 Lens = Station + 12.115f * Vector3.up;
         static readonly Vector3 Target = new(1.1f, 1.68f, 3.07f);
         static readonly Vector3 Bearing = (Target - Lens).normalized;
@@ -39,9 +47,11 @@ namespace BORis
         {
             Shader.SetGlobalVector("_BorisTower",new Vector4(Lens.x,Lens.y,Lens.z,1));
             surface = new Material(Resources.Load<Shader>("HarborModels/HarborSurface"));
+            CoastArchitecture.BindFinish(surface, CoastArchitecture.GraphiteTint, CoastArchitecture.GraphiteGloss, metal:false);
             scatter = new Material(Resources.Load<Shader>("HarborModels/HarborBeam"));
-            Place("SignalStation", "Old harbour light", Station, 30);
-            Place("PassengerPier", "Passenger pier and factory gate", new Vector3(37.1f, .74f, 3.4f), 0);
+            Place("SignalStation", "Old harbour light", Station, Facing);
+            Place("PassengerPier", "Passenger pier and factory gate",
+                new Vector3(PierAxis, Threshold, CoastArchitecture.Front), 0);
             var beam = new GameObject("Fresnel beam", typeof(MeshFilter), typeof(MeshRenderer));
             beam.transform.SetParent(frontage, false);
             beam.transform.localPosition = Lens;
@@ -70,6 +80,8 @@ namespace BORis
             part.reflectionProbeUsage = ReflectionProbeUsage.Off;
         }
 
+        internal void SetWaterLevel(int property, float level) => surface.SetFloat(property, level);
+
         public void SetLights(bool keeperReturned, bool lanternRunning)
         {
             keeper = keeperReturned;
@@ -77,12 +89,7 @@ namespace BORis
             Illuminate(0);
         }
 
-        void Update()
-        {
-            if (keeper) Illuminate(Time.deltaTime);
-        }
-
-        void Illuminate(float seconds)
+        internal void Illuminate(float seconds)
         {
             // The annex lights first, independently of a working upper lamp.
             float dusk = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.055f, -.038f, Shader.GetGlobalVector("_BorisSun").y));
@@ -101,7 +108,8 @@ namespace BORis
                 surface.SetVector(Direction, ray);
                 scatter.SetFloat("_Lamp", lamp);
             }
-            surface.SetVector(Optics, new Vector4(window, lamp, Beam, coast.Snow));
+            Shader.SetGlobalVector(Annex, new Vector4(Pane.x,Pane.y,Pane.z,window));
+            surface.SetVector(Optics, new Vector4(window, lamp, Beam, coast.Snowpack));
         }
 
         // Tangent cone terminating short of the balcony. The surface shader

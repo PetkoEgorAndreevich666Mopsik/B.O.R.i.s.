@@ -20,6 +20,7 @@ namespace BORis
         [SerializeField] Text workshopProgress;
         [SerializeField] Text saveStatus;
         PlayerController player;
+        MasterPresence master;
         InputActionAsset actions;
         InputActionMap shop;
         InputActionMap bench;
@@ -151,6 +152,7 @@ namespace BORis
         void Awake()
         {
             player = GetComponent<PlayerController>();
+            master = GetComponent<MasterPresence>();
             if (session != null && gameObject.scene.name == "CoastalWorkshop")
                 gameObject.AddComponent<WorkshopSaveMenu>().Bind(session);
             if (saveStatus != null) saveStatus.gameObject.SetActive(false);
@@ -192,6 +194,15 @@ namespace BORis
         void Update()
         {
             if (Time.timeScale == 0) return;
+            // Fit Boris's torch while approaching the bench. The same socket
+            // survives inspection, leaving the chair and restarting the repair.
+            var introduction = session ? (session.IsIntroductionPending ? session.ActiveRobot : null) : robot;
+            if (!Welder && introduction && introduction.IsIntroduction && introduction.NextMount is { } mount)
+            {
+                var table = introduction.GetComponentInParent<Workbench>();
+                if (table) Welder = WeldingTool.Install(table, mount);
+            }
+            if (Welder) Welder.ShowCradle(introduction && introduction.IsIntroduction);
             CanInteract = false;
             var ending = session != null ? session.Epilogue : null;
             if (ending != null && ending.ShowingCredits) return;
@@ -295,6 +306,15 @@ namespace BORis
                 else if (repairHUD != null && repairHUD.BlocksWorkbench && !BusyAtBench)
                     ClearObservation();
                 else TickBench();
+                if (activeWorkbench && !activeWorkbench.LeavingBench)
+                {
+                    var tool = HeldTool;
+                    bool working = tool && tool.IsActive;
+                    Vector3? target = working ? tool.WorkPoint : GripPosition;
+                    float travel = working && master && master.isActiveAndEnabled ? master.Travel(tool) : 1f;
+                    activeWorkbench.FollowReach(IsViewMoving || ReadingJournal ? null : target,
+                        point.ReadValue<Vector2>(), travel);
+                }
             }
             else
             {
@@ -429,7 +449,9 @@ namespace BORis
                         return;
                     }
                     var reception = hit.collider.GetComponentInParent<C07Workshop>();
-                    if (reception && reception.ReadArchive(hit.collider,interact.WasPressedThisFrame(),out string archiveText))
+                    if (reception && (reception.ReadWorkstation(hit.collider,interact.WasPressedThisFrame(),out string archiveText)
+                        || reception.ReadDrive(hit.collider,interact.WasPressedThisFrame(),out archiveText)
+                        || reception.ReadArchive(hit.collider,interact.WasPressedThisFrame(),out archiveText)))
                     {
                         CanInteract = true;
                         if (repairHUD) repairHUD.ShowRoom(this,archiveText);
@@ -812,14 +834,14 @@ namespace BORis
                     return;
                 }
                 if (overUI || (SettingsMenu.ToggleHoldEnabled ? primary.WasPressedThisFrame() : !primary.IsPressed())) activeTool.End();
-                else if (activeTool == screwdriver) screwdriver.Hold(Time.deltaTime);
+                else if (activeTool == screwdriver) screwdriver.HoldFromInput(Time.deltaTime);
                 else
                 {
                     activeTool.Drag(pointer);
                     if (activeTool == soldering && robot != null && robot.SolderJoint != null && robot.SolderJoint.IsRepaired)
                         Say("Контакт восстановлен");
                 }
-                if (!activeTool.IsActive) activeTool.FollowPointer(pointer);
+                if (!activeTool.IsActive && !overUI) activeTool.FollowPointer(pointer);
                 return;
             }
             if (HeldPart != null && selectedTool == null)
@@ -834,7 +856,7 @@ namespace BORis
                 rotating ? orbitDelta.ReadValue<Vector2>() : Vector2.zero,
                 IsInspecting && canMoveView ? scroll.ReadValue<Vector2>().y : 0f);
             IsViewMoving = viewMoving || rotating;
-            if (selectedTool != null) selectedTool.FollowPointer(pointer);
+            if (selectedTool != null && !overUI) selectedTool.FollowPointer(pointer);
             RaycastHit hit = default;
             bool hasHit = !overUI && Physics.Raycast(player.View.ScreenPointToRay(pointer), out hit, RepairReach,
                 ~(1 << gameObject.layer), QueryTriggerInteraction.Ignore);
@@ -888,13 +910,7 @@ namespace BORis
                 else if (PointedMount.Seated && !PointedMount.Welded)
                 {
                     LimbFeedback = "";
-                    if (Welder == null)
-                    {
-                        var torch = new GameObject("Welding torch");
-                        torch.transform.SetParent(activeWorkbench.transform, false);
-                        Welder = torch.AddComponent<WeldingTool>();
-                        Welder.Build(PointedMount);
-                    }
+                    if (!Welder) Welder = WeldingTool.Install(activeWorkbench, PointedMount);
                     Welder.Begin(PointedMount, player.View, pointer);
                 }
                 else LimbNotice(PointedMount.Label + (PointedMount.Welded ? " · шов готов" : " · сначала установите деталь"));
@@ -1080,7 +1096,9 @@ namespace BORis
             if (selectedTool != null)
             {
                 selectedTool.Select(player.View);
-                selectedTool.FollowPointer(point.ReadValue<Vector2>());
+                selectedTool.FollowPointer(PointerOverUI()
+                    ? (Vector2)player.View.ViewportToScreenPoint(new Vector3(.62f,.38f))
+                    : point.ReadValue<Vector2>());
             }
         }
 
@@ -1090,7 +1108,6 @@ namespace BORis
             if (!IsAtWorkbench || robot == null || robot.IsTesting || robot.IsOnDriveStand || robot.Leaving) return;
             CancelLimb();
             SelectTool(BrushSelected ? null : brush);
-            WorkshopAudio.Play(WorkshopSound.ToolPickUp, .2f);
         }
 
         public void AlignInspection()

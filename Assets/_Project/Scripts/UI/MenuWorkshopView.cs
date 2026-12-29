@@ -69,14 +69,14 @@ namespace BORis
             {
                 bounce = new GameObject("Counter reflection").AddComponent<Light>();
                 bounce.transform.SetParent(transform, false);
-                bounce.transform.position = anchor + new Vector3(-1.14f, .97f, -1.04f);
+                bounce.transform.position = anchor + session.Window.transform.TransformDirection(1.04f, .97f, -1.14f);
                 bounce.color = new Color(1f, .74f, .47f);
                 bounce.range = 3.8f;
                 bounce.intensity = 2.1f;
                 // Catch the edge of the raised hand against the dark window frame.
                 var rim = new GameObject("Window reflection").AddComponent<Light>();
                 rim.transform.SetParent(bounce.transform, false);
-                rim.transform.position = anchor + new Vector3(1.66f, .72f, -.12f);
+                rim.transform.position = anchor + session.Window.transform.TransformDirection(.12f, .72f, 1.66f);
                 rim.color = new Color(.68f, .84f, 1f);
                 rim.range = 1.65f;
                 rim.intensity = .85f;
@@ -88,9 +88,10 @@ namespace BORis
         {
             // Reframe a resized window from the planted stance, never from a moving shoulder.
             framedAspect = view.aspect;
-            var eye = anchor + new Vector3(.04f, .47f, -2.82f);
+            var window = session.Window.transform;
+            var eye = anchor + window.TransformDirection(2.82f, .47f, .04f);
             float offset = Mathf.Lerp(-.45f, -.84f, Mathf.InverseLerp(1.25f, 1.7f, framedAspect));
-            var focus = anchor + new Vector3(offset, -.08f, 0);
+            var focus = anchor + window.TransformDirection(0, -.08f, offset);
             view.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(focus - eye));
         }
 

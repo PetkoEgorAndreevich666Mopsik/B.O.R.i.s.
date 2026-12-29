@@ -214,6 +214,8 @@ namespace BORis
             // Release the camera early if the player needs to move out of his way.
             var overMat = new Vector3(.34f, 2.24f, -.25f);
             var end = fade != null ? new Vector3(-2.72f, 1.67f, -5.48f) : player.transform.TransformPoint(eye);
+            var window = player.GetComponent<InteractionController>().Session.Window;
+            var plugView = window.transform.TransformPoint(.61f, 1.46f, 2.82f);
             float connection = 0;
             for (float t = 0f; !walk.AtCounter; t += Time.deltaTime)
             {
@@ -223,7 +225,7 @@ namespace BORis
                 pos.y = Mathf.Lerp(pos.y, 2.36f, 4 * settle * (1 - settle));
                 if (walk.RepairingTerminal) connection += Time.deltaTime;
                 float detail = Ease(connection, 0, .78f) - Ease(connection, 1.5f, 2.15f);
-                pos = Vector3.Lerp(pos, new Vector3(-2.48f, 1.46f, -2.16f), detail);
+                pos = Vector3.Lerp(pos, plugView, detail);
                 var aim = Quaternion.LookRotation(Vector3.Lerp(body.position, walk.TerminalContact, detail * .74f) - pos);
                 camera.SetPositionAndRotation(pos, LevelPan(from.rotation, aim, Ease(t, .97f, 2.7f)));
                 view.fieldOfView = Mathf.Lerp(lens, fov, Ease(t, 0, 2.5f));

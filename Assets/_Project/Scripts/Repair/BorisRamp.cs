@@ -16,6 +16,7 @@ namespace BORis
         public Vector3 Lower { get; private set; }
         public Vector3 Landing { get; private set; }
         public Vector3 Counter { get; private set; }
+        internal Quaternion CounterFacing { get; private set; }
 
         public static void Prepare(Transform kit)
         {
@@ -42,6 +43,7 @@ namespace BORis
             // of the belt clear for the next order and stand on the room side.
             ramp.Counter = finish.position + finish.forward * .57f - finish.right * 1.04f
                 + C07Workshop.CounterOffset(finish);
+            ramp.CounterFacing = finish.rotation;
             ramp.Build(blank.GetComponent<Renderer>().sharedMaterial, marker.GetComponent<Renderer>().sharedMaterial);
             blank.gameObject.SetActive(false);
             marker.gameObject.SetActive(false);

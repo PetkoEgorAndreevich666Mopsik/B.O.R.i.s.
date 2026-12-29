@@ -47,6 +47,270 @@ public sealed partial class CoastalWorkshopTests
     }
 
     [UnityTest]
+    public IEnumerator TerraceKeepsPerchAndDriesAfterRain()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
+        yield return new WaitForSeconds(1.2f);
+        Assert.IsTrue(session.Opening.HasStartedShift,"the weather clock runs only during a shift");
+        var landing=GameObject.Find("C-07 • тросы, натяжители и водосток");
+        Assert.IsNotNull(landing);
+        // Decorative detail must never create a new step or block the sliding door.
+        Assert.IsEmpty(landing.GetComponentsInChildren<Collider>(true));
+        Material deck=null;
+        Bounds handrail=default;
+        foreach(var r in landing.GetComponentsInChildren<MeshRenderer>())
+        {
+            var material=r.sharedMaterial;
+            Assert.IsTrue(material.shader.isSupported,material.name);
+            Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(material.shader),material.name);
+            if(material.GetFloat("_Kind")==5) handrail=r.bounds;
+            if(material.GetFloat("_Kind")!=1) continue;
+            deck=material;
+            Assert.That(r.bounds.max.y,Is.EqualTo(0).Within(.001f));
+            Assert.That(r.bounds.size.x,Is.EqualTo(10).Within(.02f));
+            Assert.That(r.bounds.max.z,Is.EqualTo(6.32f).Within(.01f),"clear of the drain");
+        }
+        Assert.IsNotNull(deck);
+        Assert.That(handrail.max.y,Is.EqualTo(1.05f).Within(.003f),"bare perch and elbow welds");
+        Assert.That(handrail.max.z,Is.EqualTo(6.606f).Within(.003f));
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var state=weather.Current;
+        state.started=true;
+        state.front=0;
+        state.hour=13;
+        state.storm=state.snow=state.fog=0;
+        state.wet=.86f;
+        state.works=new CoastalWeather.Works{bench=true,oakRail=true};
+        weather.SendMessage("Restore",state);
+        yield return null; yield return null;
+        Assert.That(deck.GetVector("_Fittings"),Is.EqualTo(new Vector4(1,0,0,1)));
+        var grip=GameObject.Find("Деревянная накладка");
+        var cap=System.Array.Find(grip.GetComponentsInChildren<MeshRenderer>(),r=>r.sharedMaterial.name=="Waxed oak");
+        Assert.IsNotNull(cap);
+        Assert.That(cap.sharedMaterial.GetFloat("_Smoothness"),Is.GreaterThan(.7f),"damp oak");
+        Assert.That(cap.bounds.max.y,Is.EqualTo(1.08f).Within(.001f));
+        float film=Shader.GetGlobalVector("_BorisAir").x;
+        Assert.That(film,Is.InRange(.83f,.86f),"the wet film survives a clear-sky reload");
+        yield return new WaitForSeconds(.35f);
+        Assert.That(Shader.GetGlobalVector("_BorisAir").x,Is.LessThan(film).And.GreaterThan(.81f));
+        weather.SetWorks(default);
+        Assert.That(deck.GetVector("_Fittings"),Is.EqualTo(Vector4.zero));
+        Assert.IsFalse(grip.activeSelf);
+    }
+
+    [UnityTest]
+    public IEnumerator NightShoalKeepsFiniteHighlightsWithMSAA()
+    {
+        if(!SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf))
+            Assert.Ignore("An HDR colour target is required.");
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
+        yield return new WaitForSeconds(1.2f);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=23});
+        yield return null;
+        var shoal=GameObject.Find("Tidal pool shoal");
+        Assert.That(shoal.transform.childCount,Is.Positive);
+
+        // A single invalid specular sample on a flank spreads through the
+        // refracted opaque copy and bloom. Read linear HDR before either
+        // tonemapping or PNG encoding can hide an infinity.
+        var cameraData=view.GetComponent("UniversalAdditionalCameraData");
+        var post=cameraData.GetType().GetProperty("renderPostProcessing");
+        bool savedPost=(bool)post.GetValue(cameraData),aa=view.allowMSAA;
+        var saved=view.targetTexture;
+        var active=RenderTexture.active;
+        float fov=view.fieldOfView;
+        // Include the shell colonies on both lips as well as the shoal.
+        var cutout=new Texture2D(640,256,TextureFormat.RGBAFloat,false,true);
+        try
+        {
+            view.allowMSAA=true;
+            post.SetValue(cameraData,false);
+            foreach(int samples in new[]{1,2,4})
+            {
+                var target=RenderTexture.GetTemporary(1024,512,24,RenderTextureFormat.ARGBHalf,
+                    RenderTextureReadWrite.Linear,samples);
+                try
+                {
+                    for(int step=0;step<5;step++)
+                    {
+                        yield return new WaitForSeconds(.11f);
+                        var eye=view.transform;
+                        var pose=new Pose(eye.position,eye.rotation);
+                        try
+                        {
+                            float t=step*.25f;
+                            eye.SetPositionAndRotation(new(1.1f,1.65f,6.03f+.12f*t),
+                                Quaternion.Euler(37+4*t,1-t,0));
+                            view.fieldOfView=46;
+                            view.targetTexture=target;
+                            view.Render();
+                            RenderTexture.active=target;
+                            cutout.ReadPixels(new(192,128,cutout.width,cutout.height),0,0,false);
+                        }
+                        finally
+                        {
+                            RenderTexture.active=active;
+                            view.targetTexture=saved;
+                            view.fieldOfView=fov;
+                            eye.SetPositionAndRotation(pose.position,pose.rotation);
+                        }
+                        var pixels=cutout.GetRawTextureData<Color>();
+                        float peak=0;
+                        for(int k=0;k<pixels.Length;k++)
+                        {
+                            Color c=pixels[k];
+                            // Also rejects NaN and infinity. No lights in this crop.
+                            if(!(c.r+c.g+c.b>=0 && c.maxColorComponent<.35f))
+                                Assert.Fail($"Shoal {samples}x frame {step} pixel {k} = {c}");
+                            peak=Mathf.Max(peak,c.maxColorComponent);
+                        }
+                        Assert.That(peak,Is.Positive,"empty capture");
+                    }
+                }
+                finally { RenderTexture.ReleaseTemporary(target); }
+            }
+        }
+        finally
+        {
+            post.SetValue(cameraData,savedPost);
+            view.allowMSAA=aa;
+            Object.Destroy(cutout);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator RainCrossesBayBeforeReachingGlassAndLeavesRunoff()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
+        yield return new WaitForSeconds(1.2f);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var field=GameObject.Find("C-07 • rain and runoff").GetComponent<MeshRenderer>();
+        var flakes=GameObject.Find("Rain").GetComponent<ParticleSystem>();
+        var drop=GameObject.Find("C-07 • Drip").GetComponent<AudioSource>();
+        Assert.IsNotNull(drop.clip);
+        Assert.IsTrue(field.sharedMaterial.shader.isSupported);
+        Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(field.sharedMaterial.shader));
+        var mesh=field.GetComponent<MeshFilter>().sharedMesh;
+        Assert.That(mesh.vertexCount,Is.LessThan(65536));
+        Vector4 Local()=>Shader.GetGlobalVector("_BorisRain");
+        Vector4 Offshore()=>Shader.GetGlobalVector("_BorisSquall");
+        void Set(float strength,float water,int front,float snow=0)
+        {
+            var state=weather.Current;
+            state.started=true;
+            state.hour=14;
+            state.front=front;
+            state.storm=strength;
+            state.fog=0;
+            state.snow=snow;
+            state.wet=water;
+            weather.SendMessage("Restore",state);
+        }
+        Set(0,0,0);
+        Assert.IsFalse(field.enabled);
+        Set(.39f,0,1);
+        Assert.That(Offshore().z,Is.Positive);
+        Assert.That(Local().x,Is.Zero);
+        Set(.86f,.4f,2);
+        float ordinary=Local().z;
+        Assert.That(Local().x,Is.GreaterThan(.79f));
+        Assert.That(Local().y,Is.Zero);
+        Set(1,.86f,4);
+        Assert.That(field.enabled,Is.True);
+        Assert.That(flakes.emission.rateOverTime.constant,Is.Zero,"no duplicate rain");
+        Assert.That(Local().z,Is.GreaterThan(ordinary));
+        Assert.That(Local().y,Is.GreaterThan(.98f));
+        yield return new WaitForSeconds(.35f);
+        Assert.That(Local().w,Is.GreaterThan(.86f));
+        Set(.2f,.71f,5);
+        Assert.That(Local().x,Is.Zero);
+        Assert.That(Local().w,Is.InRange(.68f,.71f));
+        Assert.IsTrue(field.enabled,"water continues to drip");
+        Set(.58f,.35f,7,1);
+        Assert.IsFalse(field.enabled,"wet snow uses its own emitter");
+        var snowField=GameObject.Find("C-07 • wet snow").GetComponent<MeshRenderer>();
+        Assert.IsTrue(snowField.enabled && snowField.sharedMaterial.shader.isSupported);
+        Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(snowField.sharedMaterial.shader));
+        Assert.That(flakes.emission.rateOverTime.constant,Is.Zero,"no duplicate snow");
+        Set(0,0,0);
+        Assert.IsFalse(snowField.enabled);
+        Assert.IsFalse(field.enabled);
+        Assert.That(Shader.GetGlobalVector("_BorisAir").w,Is.Zero);
+    }
+
+    [UnityTest]
+    public IEnumerator LighthouseRetainsSnowThroughThawAndLightsInTwoStages()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
+        yield return new WaitForSeconds(1.2f);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var station=GameObject.Find("Old harbour light").GetComponentInChildren<MeshRenderer>();
+        var shaft=GameObject.Find("Fresnel beam").GetComponent<MeshRenderer>();
+        var beacon=weather.GetComponent<HarborModels>();
+        foreach(var item in new[]{station,shaft})
+        {
+            Assert.That(item.sharedMaterial.shader.isSupported);
+            Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(item.sharedMaterial.shader));
+        }
+        Vector4 Optics()=>station.sharedMaterial.GetVector("_Optics");
+        Vector4 Winter()=>Shader.GetGlobalVector("_BorisWinter");
+        var saved=Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime=.2f;
+            weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=13,front=7,storm=.58f,snow=1});
+            float start=Optics().w;
+            for(int i=0;i<16;i++)yield return null;
+            Assert.That(Optics().w,Is.GreaterThan(start+.04f),"unlit station receives snow");
+            Assert.That(Optics().x+Optics().y+beacon.Beam,Is.Zero);
+            var state=weather.Current;
+            state.snowpack=.64f;
+            state.snow=state.storm=0;
+            state.front=0;
+            weather.SendMessage("Restore",JsonUtility.FromJson<CoastalWeather.State>(JsonUtility.ToJson(state)));
+            Assert.That(Optics().w,Is.EqualTo(.64f).Within(.001f));
+            Assert.That(Winter().x,Is.Zero);
+            Assert.That(Winter().z,Is.Positive);
+            for(int i=0;i<20;i++)yield return null;
+            Assert.That(Optics().w,Is.InRange(.35f,.62f),"caps survive the last flakes");
+            Assert.That(Optics().w,Is.EqualTo(Winter().y).Within(.001f));
+            for(int i=0;i<115;i++)yield return null;
+            Assert.That(Winter().y+Winter().z+Optics().w,Is.Zero);
+            Assert.That(Shader.GetGlobalVector("_BorisAir").x,Is.Positive,"damp after thaw");
+            state=weather.Current;
+            state.hour=22;
+            state.works.keeper=true;
+            weather.SendMessage("Restore",state);
+            Assert.That(Optics().x,Is.GreaterThan(.95f));
+            Assert.That(Optics().y+beacon.Beam,Is.Zero);
+            Assert.IsFalse(shaft.enabled);
+            state.works.lantern=true;
+            weather.SetWorks(state.works);
+            Assert.IsTrue(shaft.enabled);
+            float min=1,max=0;
+            for(int i=0;i<94;i++)
+            {
+                yield return null;
+                min=Mathf.Min(min,beacon.Beam);
+                max=Mathf.Max(max,beacon.Beam);
+                Assert.That(Optics().z,Is.EqualTo(Shader.GetGlobalVector("_BorisCoast").y).Within(.001f));
+            }
+            Assert.That(min,Is.LessThan(.01f));
+            Assert.That(max,Is.GreaterThan(.84f));
+        }
+        finally { Time.captureDeltaTime=saved; }
+    }
+
+    [UnityTest]
     public IEnumerator OceanTracksStormAndDeparture()
     {
         Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
@@ -225,15 +489,13 @@ public sealed partial class CoastalWorkshopTests
         Assert.That(saved.lamp && !saved.bench && !saved.lantern,Is.True);
     }
 
-    [UnityTest]
-    public IEnumerator SeawardScheduledPass()
+    IEnumerator OpenLineDay(int day)
     {
-        // A fresh second morning, not the player-gated crossing at the end of day 1.
         yield return SceneManager.LoadSceneAsync("Assets/_Project/Scenes/main_menu.unity");
         var store=new WorkshopProgressStore(WorkshopProgressStore.CoastalPath,2);
         var data=new WorkshopProgress
         {
-            version=2, day=2, nextOrder="A-001", hasSolderingStation=true,
+            version=2, day=day, nextOrder="A-001", hasSolderingStation=true,
             room=new WorkshopOpening.SavedState
             {
                 captured=true, mainLight=true, curtainsOpen=true, balconyOpen=true
@@ -244,15 +506,253 @@ public sealed partial class CoastalWorkshopTests
         yield return EditorSceneManager.LoadSceneAsyncInPlayMode(ScenePath,new LoadSceneParameters(LoadSceneMode.Single));
         yield return null;
         session=Object.FindAnyObjectByType<WorkshopSession>();
-        Assert.That(session.Day,Is.EqualTo(2),session.SaveStatus);
-        var weather=Object.FindAnyObjectByType<CoastalWeather>();
-        var life=weather.GetComponent<CoastLife>();
+        Assert.That(session.Day,Is.EqualTo(day),session.SaveStatus);
         var player=Object.FindAnyObjectByType<PlayerController>();
         view=player.View;
         body=player.GetComponent<CharacterController>();
         body.enabled=false;
         body.transform.SetPositionAndRotation(new(1.1f,.04f,5.38f),Quaternion.identity);
         body.enabled=true;
+    }
+
+    [UnityTest]
+    public IEnumerator LaunchUnloadsAndFerryWaitsForTheHarbour()
+    {
+        yield return OpenLineDay(5);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var life=weather.GetComponent<CoastLife>();
+        IEnumerator Seek(float hour,int finished=0,bool light=false)
+        {
+            weather.SendMessage("Restore",new CoastalWeather.State
+            {
+                started=true,hour=hour,
+                works=new CoastalWeather.Works{keeper=true,lantern=light,pierFinishedDay=finished}
+            });
+            yield return null;
+            yield return null;
+        }
+
+        yield return Seek(13+9/115f);
+        var launch=GameObject.Find("Utility launch").transform;
+        var load=launch.Find("Parts crate");
+        Assert.That(life.MotorboatPassing && load.gameObject.activeInHierarchy);
+        Assert.That(launch.right.x,Is.GreaterThan(.97f));
+        Assert.That(launch.GetComponent<Renderer>().sharedMaterial.GetFloat("_Launch"),Is.EqualTo(1));
+        Material Exhaust(string name)
+        {
+            var paint=GameObject.Find(name).GetComponent<Renderer>().sharedMaterial;
+            Assert.That(paint.shader.isSupported);
+            Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(paint.shader));
+            return paint;
+        }
+        var jet=Exhaust("Launch • exhaust");
+        var laden=jet.GetVectorArray("_SmokePath");
+        Assert.That(Vector3.Distance(laden[0],launch.TransformPoint(new(-.089f,3.392f,.589f))),Is.LessThan(.002f));
+        Assert.That(laden[31].x,Is.LessThan(laden[0].x));
+        yield return Seek(13+251.5f/115);
+        Assert.That(life.MotorboatPassing && !load.gameObject.activeInHierarchy);
+        Assert.That(launch.right.x,Is.LessThan(-.97f));
+        var empty=jet.GetVectorArray("_SmokePath");
+        Assert.That(empty[31].x,Is.GreaterThan(empty[0].x),"no exhaust left on the outbound route");
+        Assert.That(empty[0].w,Is.LessThan(laden[0].w));
+        var trail=GameObject.Find("Launch wake").GetComponent<Renderer>().sharedMaterial;
+        var path=trail.GetVectorArray("_Trail");
+        Assert.That(path[^1].x,Is.GreaterThan(path[0].x+15),"wash trails the empty stern");
+
+        const float stop=19+94/115f;
+        yield return Seek(stop,1,false);
+        Assert.IsFalse(life.FerryPassing,"no lantern");
+        yield return Seek(stop,3,true);
+        Assert.IsFalse(life.FerryPassing,"pier finished only two days ago");
+        Assert.IsNull(GameObject.Find("Island line • exhaust"));
+        yield return Seek(19+54/115f,2,true);
+        var diesel=Exhaust("Island line • exhaust");
+        float underway=diesel.GetVectorArray("_SmokePath")[0].w;
+        var wake=GameObject.Find("Fairway wake").GetComponent<Renderer>().sharedMaterial;
+        Assert.That(wake.GetFloat("_Churn"),Is.GreaterThan(.05f));
+        yield return Seek(stop,2,true);
+        Assert.That(life.FerryDocked && life.FerryPassing);
+        var ship=GameObject.Find("Last ferry").transform;
+        Assert.That(ship.GetComponentsInChildren<MeshFilter>().Length,Is.EqualTo(3));
+        var idle=diesel.GetVectorArray("_SmokePath");
+        for(int i=0;i<3;i++)
+            Assert.That(Vector3.Distance(idle[32*i],ship.TransformPoint(new(-14.12f+1.95f*i,20.9f,0))),Is.LessThan(.004f));
+        Assert.That(idle[0].w,Is.LessThan(underway));
+        Assert.That(idle[32].w,Is.GreaterThan(idle[0].w),"auxiliary still running");
+        var glass=ship.GetComponent<Renderer>().sharedMaterial;
+        var phase=glass.GetVector("_Saloon");
+        Assert.That(phase.x,Is.EqualTo(94).Within(1));
+        var door=ship.TransformPoint(new(9.9f,1.74f,7));
+        var pier=GameObject.Find("Passenger pier and factory gate").transform;
+        Assert.That(door.x,Is.EqualTo(pier.position.x).Within(.12f),"threshold faces pier");
+        Assert.That(door.z,Is.GreaterThan(27),"keep the bow clear of the piles");
+        Assert.That(wake.GetFloat("_Churn"),Is.Zero);
+        foreach(var section in wake.GetVectorArray("_Trail"))
+            Assert.That(new Vector2(section.z,section.w).magnitude,Is.EqualTo(1).Within(.001f),"wash dissipates");
+        yield return Seek(19+120/115f,2,true);
+        Assert.IsFalse(life.FerryDocked);
+        Assert.That(life.FerryPosition.z,Is.GreaterThan(41));
+        Assert.That(wake.GetFloat("_Churn"),Is.LessThan(0),"stern first");
+        yield return Seek(stop,2,true);
+        var restored=glass.GetVector("_Saloon");
+        Assert.That(restored.x,Is.EqualTo(phase.x).Within(1));
+        Assert.That(restored.y,Is.EqualTo(phase.y),"same passengers after restoring the passage");
+        yield return Seek(19+169/115f,2,true);
+        Assert.IsNull(GameObject.Find("Island line • exhaust"));
+        Assert.IsNull(GameObject.Find("Launch • exhaust"));
+        Assert.IsFalse(life.FerryPassing);
+        Assert.IsFalse(ship.gameObject.activeInHierarchy);
+        Assert.IsNull(GameObject.Find("Fairway wake"));
+    }
+
+    [UnityTest]
+    public IEnumerator OldPierKeepsItsThresholdAndFollowsTheTide()
+    {
+        yield return OpenLineDay(5);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var sea=weather.GetComponent<TideCoast>();
+        var pier=GameObject.Find("Passenger pier and factory gate");
+        var mesh=pier.GetComponent<MeshFilter>().sharedMesh;
+        var surface=pier.GetComponent<MeshRenderer>().sharedMaterial;
+        Assert.That(mesh.subMeshCount,Is.EqualTo(1));
+        Assert.That(mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord1));
+        Assert.That(mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color));
+        Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(surface.shader));
+        var threshold=pier.transform.position.y;
+        // The pier extends straight away from the building. Look along the
+        // actual mesh, not the original collision shell behind the facade.
+        Assert.That(Vector3.Dot(pier.transform.forward,Vector3.forward),Is.GreaterThan(.9999f));
+        Assert.That(pier.transform.position.x,Is.EqualTo(37.1f).Within(.001f));
+        Assert.That(pier.transform.position.z,Is.EqualTo(3.4f).Within(.001f));
+        var lobby=weather.transform.Find("Ocean frontage/Монолит • плиты и рёбра");
+        var skin=System.Array.Find(lobby.GetComponentsInChildren<MeshFilter>(),
+            f=>f.GetComponent<MeshRenderer>().sharedMaterial.name=="Weathered graphite concrete");
+        Assert.IsNotNull(skin);
+        var facade=skin.GetComponent<MeshRenderer>().sharedMaterial;
+        Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(facade.shader));
+        foreach(var map in new[]{"_BaseMap","_BumpMap","_Rough"})
+        {
+            Assert.IsNotNull(facade.GetTexture(map),map);
+            Assert.AreSame(facade.GetTexture(map),surface.GetTexture(map),"Shared pier concrete "+map);
+        }
+        Assert.AreEqual(facade.GetColor("_BaseColor"),surface.GetColor("_BaseColor"));
+        Assert.AreEqual(facade.GetFloat("_Gloss"),surface.GetFloat("_Gloss"));
+        using(var data=UnityEditor.MeshUtility.AcquireReadOnlyMeshData(mesh))
+        using(var points=new Unity.Collections.NativeArray<Vector3>(mesh.vertexCount,Unity.Collections.Allocator.Temp))
+        using(var finish=new Unity.Collections.NativeArray<Vector2>(mesh.vertexCount,Unity.Collections.Allocator.Temp))
+        {
+            data[0].GetVertices(points);
+            data[0].GetUVs(1,finish);
+            float roofEnd=float.NegativeInfinity,doorBottom=float.PositiveInfinity;
+            float sillFront=float.NegativeInfinity,frameFront=float.NegativeInfinity;
+            var doors=new Bounds();
+            bool hasLeaf=false;
+            bool hasCoping=false,hasBase=false;
+            // Heights at the bed, including the rake of the broken timbers.
+            float[] pileCentres={21.43f,21.96f,22.81f,23.34f};
+            bool[] reachesBed=new bool[pileCentres.Length];
+            for(int i=0;i<points.Length;i++)
+            {
+                var p=points[i];
+                int kind=Mathf.RoundToInt(finish[i].x);
+                if(kind==3)
+                {
+                    hasCoping|=p.y>-.02f;
+                    hasBase|=p.y<-1;
+                }
+                if(kind==6) roofEnd=Mathf.Max(roofEnd,p.z);
+                // Nearest edges on the far return, in pier space. A ray to
+                // the centre misses a protruding counter or blind.
+                if(p.x>2.5f && p.z<0 && p.y>.5f)
+                {
+                    if(p.y<1) sillFront=Mathf.Max(sillFront,p.z);
+                    else frameFront=Mathf.Max(frameFront,p.z);
+                }
+                if(kind==9)
+                {
+                    doorBottom=Mathf.Min(doorBottom,p.y);
+                    if(!hasLeaf) doors=new Bounds(p,Vector3.zero);
+                    hasLeaf=true;
+                    doors.Encapsulate(p);
+                }
+                if(kind==2 && p.y < -6.8f && p.z>21)
+                    for(int k=0;k<pileCentres.Length;k++)
+                        if(Mathf.Abs(p.z-pileCentres[k])<.11f) reachesBed[k]=true;
+            }
+            Assert.That(roofEnd,Is.InRange(13f,14.35f),"two arches open at sea");
+            Assert.IsTrue(hasBase && hasCoping,"Both caisson and coping use concrete finish 3");
+            Assert.That(doorBottom,Is.InRange(-.01f,.08f),"no step into the factory");
+            Assert.That(doors.size.x,Is.InRange(2.8f,3f),"both door leaves");
+            Assert.That(doors.size.z,Is.LessThan(.09f),"door parallel to facade");
+            Assert.That(doors.max.z,Is.InRange(-2.35f,-2.2f),"door at back of recess");
+            Assert.That(sillFront,Is.GreaterThan(-2.4f),"clerk's counter");
+            Assert.That(frameFront,Is.GreaterThan(-2.4f),"clerk's window");
+            AssertPierRecess(skin.sharedMesh,pier.transform.position,sillFront,frameFront);
+            Assert.That(reachesBed,Is.All.EqualTo(true),"both pairs of detached piles reach the bed");
+        }
+        float low=float.PositiveInfinity,high=float.NegativeInfinity;
+        foreach(float hour in new[]{9f,12f,15f,18f})
+        {
+            weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=hour});
+            yield return null;
+            yield return null;
+            Assert.That(surface.GetFloat("_WaterLevel"),Is.EqualTo(sea.SeaLevel).Within(.001f));
+            Assert.That(pier.transform.position.y,Is.EqualTo(threshold),"landing is fixed");
+            low=Mathf.Min(low,sea.SeaLevel);
+            high=Mathf.Max(high,sea.SeaLevel);
+        }
+        Assert.That(high-low,Is.GreaterThan(.05f));
+    }
+
+    static void AssertPierRecess(Mesh wall, Vector3 lip, float sillFront, float frameFront)
+    {
+        // Probe the visible triangles. The old unbroken slab must block the
+        // oblique balcony ray but must not fill the mouth when seen head on.
+        using var read=UnityEditor.MeshUtility.AcquireReadOnlyMeshData(wall);
+        using var v=new Unity.Collections.NativeArray<Vector3>(wall.vertexCount,Unity.Collections.Allocator.Temp);
+        using var ix=new Unity.Collections.NativeArray<int>(read[0].GetSubMesh(0).indexCount,Unity.Collections.Allocator.Temp);
+        read[0].GetVertices(v);
+        read[0].GetIndices(ix,0);
+        bool Blocked(Vector3 from,Vector3 to)
+        {
+            var ray=new Ray(from,to-from);
+            float distance=(to-from).magnitude;
+            for(int i=0;i<ix.Length;i+=3)
+            {
+                Vector3 a=v[ix[i]],b=v[ix[i+1]],c=v[ix[i+2]];
+                var plane=new Plane(a,b,c);
+                if(!plane.Raycast(ray,out float t)||t>=distance)continue;
+                var p=ray.GetPoint(t);
+                if(Vector3.Dot(plane.normal,Vector3.Cross(b-a,p-a))>=-.0001f &&
+                   Vector3.Dot(plane.normal,Vector3.Cross(c-b,p-b))>=-.0001f &&
+                   Vector3.Dot(plane.normal,Vector3.Cross(a-c,p-c))>=-.0001f)return true;
+            }
+            return false;
+        }
+        foreach(float x in new[]{-1.4f,0,1.4f})
+        {
+            var door=lip+new Vector3(x,1.35f,-2.28f);
+            var straight=lip+new Vector3(x,1.35f,2);
+            Assert.IsFalse(Blocked(straight,door),"clear passage from the pier");
+            Assert.IsTrue(Blocked(straight,door-Vector3.forward),"solid back of the lobby");
+            Assert.IsTrue(Blocked(new Vector3(4.9f,1.65f,6.13f),door),"no sight of doors from C-07");
+        }
+        // Test the full width at the outer corner of C-07 as well as the
+        // usual viewpoint. The far edge is the last part to disappear.
+        foreach(var eye in new[]{new Vector3(4.9f,1.65f,6.13f),new Vector3(6.1f,1.65f,6.72f)})
+        {
+            Assert.IsTrue(Blocked(eye,lip+new Vector3(2.8f,.97f,sillFront)),"no sight of counter from C-07");
+            Assert.IsTrue(Blocked(eye,lip+new Vector3(2.8f,1.67f,frameFront)),"no sight of frame from C-07");
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator SeawardScheduledPass()
+    {
+        // A fresh second morning, not the player-gated crossing at the end of day 1.
+        yield return OpenLineDay(2);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var life=weather.GetComponent<CoastLife>();
         var water=GameObject.Find("Tidal shelf").GetComponent<MeshRenderer>().sharedMaterial;
         float previous=0, oldStep=Time.captureDeltaTime;
         bool arrived=false, centred=false, left=false;
@@ -549,6 +1049,179 @@ public sealed partial class CoastalWorkshopTests
         yield return SetSky(18.76f);
         Assert.IsFalse(side.enabled || sill.enabled || solar.enabled);
         Assert.AreEqual(0,Shader.GetGlobalVector("_BorisRoom").z);
+    }
+
+    [UnityTest]
+    public IEnumerator AssemblyAndInspectorFollowTheWorkpiece()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        yield return new WaitForSeconds(1.2f);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var life=weather.GetComponent<CoastLife>();
+        var coast=weather.transform.Find("Ocean frontage");
+        var lift=coast.Find("C-06 • заготовки");
+        var tray=lift.Find("C-06 • кондуктор");
+        var tool=coast.Find("C-06 • шпиндель");
+        var clamp=coast.Find("C-06 • прижим");
+        var robot=coast.Find("Seaward neighbours/C-08 • seam inspector");
+        var shoe=robot.Find("Travelling gauge/Contact");
+        var lamp=robot.Find("Gimballed work lamp");
+        var hoist=GameObject.Find("C-08 • Hoist drive").GetComponent<AudioSource>();
+        var press=GameObject.Find("C-06 • Assembly drive").GetComponent<AudioSource>();
+        Assert.That(hoist.spatialBlend,Is.EqualTo(1));
+        Assert.That(press.clip.samples,Is.GreaterThan(1000));
+
+        IEnumerator Phase(float seconds,bool repaired=true,bool away=false)
+        {
+            var state=new CoastalWeather.State{started=true,hour=18.5f+(seconds-6)/115,
+                works=new CoastalWeather.Works{inspectorReturned=repaired,newCover=repaired,inspectorAway=away}};
+            weather.SendMessage("Restore",state);
+            yield return null;
+            yield return null;
+        }
+        float step=Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime=1f/30;
+            yield return Phase(1.6f);
+            float low=lift.position.y;
+            Assert.That(life.InspectorStep,Is.EqualTo(1));
+            Assert.That(Vector3.Distance(hoist.transform.position,robot.position),Is.LessThan(.001f));
+            yield return Phase(6.2f);
+            Assert.That(lift.position.y,Is.GreaterThan(low+.2f));
+            float working=tool.position.y, holding=clamp.position.y;
+            float first=tray.position.x;
+            foreach(float t in new[]{6.2f,13.6f})
+            {
+                yield return Phase(t);
+                var spot=Shader.GetGlobalVector("_BorisAssembly");
+                Assert.That(spot.w,Is.GreaterThan(.95f));
+                float sign=t<7 ? -1 : 1;
+                Vector3 nut=tray.TransformPoint(new Vector3(.135f*sign,.096f,.226f));
+                Assert.That(Vector3.Distance(nut,tool.TransformPoint(Vector3.up*.096f)),Is.LessThan(.001f));
+                Assert.That(Vector3.Distance(nut,(Vector3)spot),Is.LessThan(.001f));
+                Assert.That(clamp.position.y,Is.EqualTo(holding).Within(.001f));
+            }
+            Assert.That(first-tray.position.x,Is.EqualTo(.27f).Within(.001f));
+            yield return Phase(9.6f);
+            Assert.That(tool.position.y,Is.GreaterThan(working+.11f));
+            Assert.That(clamp.position.y,Is.GreaterThan(holding+.09f));
+            Assert.That(Shader.GetGlobalVector("_BorisAssembly").w,Is.Zero);
+            Assert.That(life.InspectorStep,Is.EqualTo(3));
+            Assert.That(life.ProbeTravel,Is.GreaterThan(.96f));
+            var mark=Shader.GetGlobalVector("_BorisProbe");
+            Assert.That(mark.w,Is.EqualTo(1));
+            Assert.That(mark.y,Is.EqualTo(8.4f).Within(.001f));
+            Assert.That(mark.z,Is.EqualTo(3.4f-4*Mathf.Tan(3*Mathf.Deg2Rad)).Within(.001f));
+            Assert.That(Vector3.Distance(shoe.TransformPoint(Vector3.back*.19f),(Vector3)mark),Is.LessThan(.001f));
+            Assert.That(Vector3.Dot(lamp.forward,((Vector3)mark-lamp.position).normalized),Is.GreaterThan(.999f));
+            yield return Phase(9.6f,false);
+            Assert.That(life.ProbeTravel,Is.LessThan(.71f));
+            Assert.That(robot.Find("Service hatch").gameObject.activeSelf,Is.True);
+            yield return Phase(12.6f);
+            Assert.That(life.InspectorStep,Is.EqualTo(4));
+            Assert.That(Shader.GetGlobalVector("_BorisProbe").w,Is.Zero);
+            yield return Phase(15.3f);
+            Assert.That(life.HoistDrive,Is.Positive);
+            Assert.That(life.ProbeTravel,Is.Zero);
+            yield return Phase(25,true,true);
+            Assert.That(robot.gameObject.activeSelf,Is.False);
+            Assert.That(hoist.volume,Is.Zero);
+            Assert.That(Shader.GetGlobalVector("_BorisCarriage").w,Is.Zero);
+            Assert.That(lift.position.y,Is.LessThan(low));
+            yield return Phase(26);
+            var recall=weather.Current;
+            recall.storm=1;recall.front=4;
+            weather.SendMessage("Restore",recall);
+            for(int i=0;i<241;i++)
+            {
+                yield return null;
+                if(life.HoistDrive>0) Assert.That(Shader.GetGlobalVector("_BorisProbe").w,Is.Zero);
+                if(life.InspectorStep==0) break;
+            }
+            Assert.That(life.InspectorPosition.y,Is.EqualTo(42.4f).Within(.005f));
+            // Late play holds the sky still. The second spindle must finish.
+            weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=23.98f});
+            for(int i=0;i<36;i++) yield return null;
+            Assert.That(weather.Hour,Is.EqualTo(23.98f));
+            Assert.That(Shader.GetGlobalVector("_BorisAssembly").w,Is.GreaterThan(.45f));
+        }
+        finally { Time.captureDeltaTime=step; }
+    }
+
+    [UnityTest]
+    public IEnumerator StormRecallBrakesBeforeReversingAndDocksOnBothLines()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        yield return new WaitForSeconds(1.2f);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var life=weather.GetComponent<CoastLife>();
+        var root=weather.transform.Find("Ocean frontage/Seaward neighbours");
+        var sled=root.Find("C-08 • seam inspector");
+        var hood=root.Find("C-08 • inspector hoist");
+        var lines=new System.Collections.Generic.List<Transform>();
+        foreach(Transform child in sled) if(child.name=="Suspension line") lines.Add(child);
+        Assert.AreEqual(2,lines.Count);
+        var step=Time.captureDeltaTime;
+        try
+        {
+            // Contact, full-speed descent, the ordinary return above 5 m/s,
+            // and the last metre where there is no room for a cruise phase.
+            foreach(float phase in new[]{26f,-3.5f,70f,72.4f})
+            {
+                const int fps=30;
+                Time.captureDeltaTime=1f/fps;
+                weather.SendMessage("Restore",new CoastalWeather.State{
+                    started=true,hour=18.5f+(phase-6)/115,storm=.77f,front=3});
+                yield return null;
+                float prev=life.InspectorPosition.y;
+                yield return null;
+                float y=life.InspectorPosition.y;
+                float v=(y-prev)*fps, low=y, maxSpeed=0;
+                if(phase<0) Assert.That(v,Is.LessThan(-4));
+                if(phase==26) Assert.That(life.ProbeTravel,Is.Positive);
+                var gust=weather.Current;
+                gust.storm=1;gust.front=4;
+                weather.SendMessage("Restore",gust);
+                bool rising=false;
+                for(int i=0;i<8*fps;i++)
+                {
+                    yield return null;
+                    float h=life.InspectorPosition.y;
+                    float velocity=(h-y)*fps;
+                    // A drive that teleports to 5 m/s, reverses immediately or
+                    // cuts out under the hood will exceed 10 m/s² at 30 Hz.
+                    Assert.That(Mathf.Abs(velocity-v)*fps,Is.LessThan(10f),$"phase {phase}, tick {i}");
+                    Assert.That(life.HoistDrive*6,Is.EqualTo(Mathf.Abs(velocity)).Within(.18f));
+                    if(rising) Assert.That(h,Is.GreaterThanOrEqualTo(y-.0001f));
+                    if(velocity>.01f) rising=true;
+                    if(life.ProbeTravel>0 || Shader.GetGlobalVector("_BorisProbe").w>0)
+                        Assert.That(velocity,Is.EqualTo(0).Within(.001f));
+                    var centre=hood.InverseTransformPoint(sled.position);
+                    Assert.That(centre.z,Is.InRange(.3799f,.446f));
+                    if(h>41.75f) Assert.That(Mathf.Abs(centre.x),Is.LessThan(.045f));
+                    for(int k=0;k<2;k++)
+                    {
+                        Vector3 anchor=hood.TransformPoint(new Vector3(k==0?-.35f:.35f,.86f,.275f));
+                        Assert.That(Vector3.Distance(lines[k].TransformPoint(Vector3.up),anchor),Is.LessThan(.001f));
+                    }
+                    low=Mathf.Min(low,h);
+                    maxSpeed=Mathf.Max(velocity,maxSpeed);
+                    y=h;v=velocity;
+                    if(life.InspectorStep==0) break;
+                }
+                if(phase<0) Assert.That(low,Is.InRange(23f,24.5f));
+                if(phase==26) Assert.That(maxSpeed,Is.EqualTo(5).Within(.04f));
+                Assert.That(life.InspectorStep,Is.Zero);
+                Assert.That(y,Is.EqualTo(42.4f).Within(.001f));
+                Assert.That(Mathf.Abs(v),Is.LessThan(.18f));
+                Assert.That(life.HoistDrive,Is.Zero);
+                Assert.That(Quaternion.Angle(sled.rotation,hood.rotation),Is.LessThan(.05f));
+            }
+        }
+        finally { Time.captureDeltaTime=step; }
     }
 
     [UnityTest]

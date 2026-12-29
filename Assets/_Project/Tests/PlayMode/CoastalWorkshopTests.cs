@@ -71,7 +71,13 @@ public sealed partial class CoastalWorkshopTests
         yield return new WaitForSeconds(1.3f);
         Assert.That(sky.Storm, Is.GreaterThan(.8f));
         Assert.That(surf.pitch, Is.EqualTo(pitch), "Storm strength must not speed up the surf loop.");
-        Assert.That(sky.GetComponentInChildren<ParticleSystem>().particleCount,Is.Positive);
+        var field=sky.transform.Find("Ocean frontage/C-07 • rain and runoff");
+        Assert.IsNotNull(field);
+        Assert.IsTrue(field.gameObject.activeInHierarchy);
+        Assert.IsTrue(field.GetComponent<MeshRenderer>().enabled);
+        Assert.That(field.GetComponent<MeshFilter>().sharedMesh.vertexCount,Is.Positive);
+        Assert.That(Shader.GetGlobalVector("_BorisRain").x,Is.GreaterThan(.7f),
+            "A rain front must bring falling drops to the workshop, beyond offshore rain and residual drips.");
         CaptureReferences(weather:"20-rain");
         if(!string.IsNullOrEmpty(directory)) yield return Sample("rain",new(1.1f,1.65f,5.6f),0,0);
         yield return KeyStroke(Key.F7);
@@ -166,10 +172,10 @@ public sealed partial class CoastalWorkshopTests
         Assert.That(Vector3.Distance(diffuser.position, fixture.position), Is.LessThan(.02f));
         Assert.That(Vector3.Distance(source.position, fixture.position), Is.LessThan(.1f));
         Toggle("Workbench lamp switch", benchEye);
-        CheckWall("Ventilation switch", "Tool wall", Vector3.back, new(-.59f,1.65f,-5.12f));
+        CheckWall("Ventilation switch", "East wall", Vector3.right, new(5.24f,1.65f,-3.72f));
         CheckWall("Calibration switch", "East wall", Vector3.right, new(5.24f,1.65f,-1.16f));
         CheckWall("Curtain pull", "East wall", Vector3.right, new(5.2f,1.65f,1.82f));
-        CheckWall("Service window lamp switch", "Service wall", Vector3.left, new(-3.85f,1.65f,-.33f));
+        CheckWall("Service window lamp switch", "Tool wall", Vector3.back, new(1.02f,1.65f,-5.18f));
         var signs=Object.FindAnyObjectByType<WorkshopSigns>();
         Assert.That(signs.Read("exit"), Is.EqualTo("ВЫХОД"));
         Assert.That(signs.Read("tools"), Is.EqualTo("КАЛИБРОВКА"));
@@ -367,7 +373,7 @@ public sealed partial class CoastalWorkshopTests
         var door = session.Opening.EntryDoor;
         CaptureReferences(lift:true);
         yield return MainMenuFlowTests.PackAndRide(body.GetComponent<PlayerController>());
-        body.Move(Vector3.forward * 4.38f);
+        body.Move(Vector3.forward * (door.transform.position.z - 1.32f - body.transform.position.z));
         Assert.That(body.transform.position.z, Is.InRange(-8.2f,-7.7f));
         Assert.That(door.TryToggle(body), Is.True);
         yield return new WaitForSeconds(.65f);
@@ -382,15 +388,15 @@ public sealed partial class CoastalWorkshopTests
         yield return new WaitForSeconds(.7f);
         Assert.That(session.Arrival.Progress.casePlaced, Is.True);
         Toggle("Workbench lamp switch",Object.FindAnyObjectByType<Workbench>().transform.TransformPoint(0,1.65f,-2.05f));
-        Toggle("Service window lamp switch",new(-3.85f,1.65f,-.33f));
+        Toggle("Service window lamp switch",new(1.02f,1.65f,-5.18f));
         Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
         yield return new WaitForSeconds(.95f);
         var window = session.Window;
         Assert.That(window.TrySend(out string reason), Is.True, reason);
         yield return new WaitUntil(()=>window.BeltDirection>0, System.TimeSpan.FromSeconds(6), ()=>Assert.Fail("Belt stalled"));
-        Assert.That(window.Robot.transform.position.x, Is.LessThan(-9.8f));
+        Assert.That(window.Robot.transform.position.z, Is.LessThan(-11.1f));
         CaptureReferences(belt:"15-tunnel");
-        yield return new WaitUntil(()=>window.Robot.transform.position.x>-7.65f, System.TimeSpan.FromSeconds(9), ()=>Assert.Fail("No robot"));
+        yield return new WaitUntil(()=>window.Robot.transform.position.z>-8.95f, System.TimeSpan.FromSeconds(9), ()=>Assert.Fail("No robot"));
         CaptureReferences(belt:"16-emerging");
         yield return new WaitUntil(()=>!window.IsBusy, System.TimeSpan.FromSeconds(15), ()=>Assert.Fail("Delivery timed out"));
         CaptureReferences(belt:"17-delivered");
@@ -489,14 +495,14 @@ public sealed partial class CoastalWorkshopTests
                     case "30-curtains":
                     case "33-curtains-lit": Shot(detail,.7f,1.65f,-5.34f,0,-2); break;
                     case "31-clock-dark":
-                    case "32-clock": Shot(detail,1.38f,1.65f,-3.31f,169,-11); break;
+                    case "32-clock": Shot(detail,2.86f,1.65f,-2.77f,86,-19); break;
                     default: Shot(detail,-2.91f,1.65f,-4.82f,49,-6); break;
                 }
                 return;
             }
             if(belt!=null)
             {
-                Shot(belt,-2.69f,1.65f,-1.55f,-90,3);
+                Shot(belt,2.48f,1.56f,-3.33f,183,12);
                 return;
             }
             if(weather!=null)
@@ -532,9 +538,9 @@ public sealed partial class CoastalWorkshopTests
             Shot("08-up",1.1f,1.65f,6.22f,166,-66);
             Shot("09-shore",16,1.1f,14,-113,-14);
             Shot("10-aerial",-29,22,36,132,22);
-            Shot("11-reception",.4f,1.65f,2.4f,-131,4);
+            Shot("11-reception",.4f,1.65f,2.4f,168,4);
             Shot("18-gallery",4.48f,1.65f,6.13f,127,-33);
-            Shot("19-stock",3.41f,1.65f,1.82f,-136,1);
+            Shot("19-stock",-1.86f,1.65f,-1.94f,-117,5);
         }
         finally
         {

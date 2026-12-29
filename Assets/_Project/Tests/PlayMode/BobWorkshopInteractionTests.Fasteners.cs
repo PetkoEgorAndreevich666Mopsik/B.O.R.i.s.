@@ -33,6 +33,7 @@ public sealed partial class BobWorkshopInteractionTests
         var tool = bench.GetComponentInChildren<ScrewdriverTool>();
         var head = Head(Part.StudTop);
         yield return PlayInput.Gesture(true, Socket(head));
+        yield return PlayInput.WaitForThread(tool);
         yield return new WaitForSeconds(.14f);
         Assert.That(tool.Target, Is.SameAs(head));
         yield return BobFrame("panels-00-driver");
@@ -55,6 +56,7 @@ public sealed partial class BobWorkshopInteractionTests
         Assert.That(tray.Count, Is.EqualTo(1));
         Assert.That(tray.GetComponentsInChildren<Rigidbody>().Single(b => b.transform != tray.transform).isKinematic, Is.False);
         yield return PlayInput.Gesture(true, Socket(head));
+        yield return PlayInput.WaitForThread(tool);
         yield return new WaitForSeconds(.14f);
         yield return PlayInput.Gesture(false);
         Assert.That(head.Tightness, Is.InRange(.09f, .99f));

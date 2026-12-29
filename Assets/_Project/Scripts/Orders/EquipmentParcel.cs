@@ -16,10 +16,11 @@ namespace BORis
         readonly TextMesh print;
         readonly Material cardboard, tape, label, ink, highlight;
         readonly Transform carton;
-        Transform capsule, capHinge, clasp;
+        Transform capsule, cap, tray;
+        C07Workshop mail;
         TextMesh destinationTag;
-        Material red, brass, nickel, seal;
-        Mesh shell;
+        Material red, brass, nickel, seal, felt;
+        Mesh shell, capMesh, trayMesh;
         Vector3 velocity;
 
         public Transform Root { get; }
@@ -88,12 +89,19 @@ namespace BORis
             bool pneumatic = Root.gameObject.scene.name == "CoastalWorkshop" && (gear || tweezers);
             Root.localScale = Vector3.one * (tweezers && !pneumatic ? ToolBoxScale : 1);
             carton.gameObject.SetActive(!pneumatic);
+            Hitbox.size = pneumatic ? new(.24f,.468f,.24f) : new(.46f,.30f,.35f);
+            Hitbox.center = Vector3.up * (pneumatic ? .234f : .15f);
             if (pneumatic && !capsule) BuildCapsule();
-            if (capsule) capsule.gameObject.SetActive(pneumatic);
+            if (capsule)
+            {
+                capsule.gameObject.SetActive(pneumatic);
+                cap.gameObject.SetActive(pneumatic);
+                tray.gameObject.SetActive(pneumatic);
+            }
             if (pneumatic)
             {
-                PoseCapsule(0);
-                destinationTag.text = gear ? "ПР-2   /   А-02" : "ПИНЦЕТ";
+                PoseCapsule(0,0);
+                destinationTag.text = gear ? "ПР-2\nА-02" : "ПИНЦЕТ";
             }
             // The same carton can later carry a gear or the station. Reset both strokes of the stamp.
             stampBase.localPosition = tweezers ? new(-.133f, .137f, -.184f) : new(-.133f, .105f, -.184f);
@@ -118,18 +126,16 @@ namespace BORis
                 : drive ? new Color(.12f, .55f, .52f) : new Color(.86f, .58f, .27f);
         }
 
-        // A split carrier with the pivot along the back. Both halves share the
-        // same turned profile and lining. Dimensions in the mesh are millimetres.
+        // A turned carrier with a bayonet end cap and an axial drawer.
+        // Geometry is in millimetres around local Y, the delivery axis.
         void BuildCapsule()
         {
-            Transform Pivot(Transform parent, string name, Vector3 at)
+            Transform Pivot(string title)
             {
-                var joint = new GameObject(name).transform;
-                joint.SetParent(parent, false);
-                joint.localPosition = at;
-                return joint;
+                var part = new GameObject(title).transform;
+                part.SetParent(Root, false);
+                return part;
             }
-
             Material FinishMetal(string name, Color32 color, float metal, float gloss)
             {
                 var paint = MakeMaterial(name, color);
@@ -137,107 +143,104 @@ namespace BORis
                 paint.SetFloat("_Smoothness", gloss);
                 return paint;
             }
-
-            capsule = Pivot(Root, "Pneumatic carrier", Vector3.zero);
-            capHinge = Pivot(capsule, "Rear hinge", new(0, .002f, .121f));
-            var upper = Pivot(capHinge, "Upper shell", Vector3.back * .121f);
-            red = FinishMetal("Carrier · red enamel", new(177, 45, 27, 255), .16f, .54f);
+            capsule = Pivot("Pneumatic carrier");
+            cap = Pivot("Bayonet");
+            tray = Pivot("Sliding insert");
+            red = FinishMetal("Carrier · red enamel", new(150, 48, 29, 255), .23f, .42f);
+            red.SetTexture("_BaseMap",Resources.Load<Texture2D>("C07Console/Enamel"));
             brass = FinishMetal("Carrier · brass", new(208, 154, 87, 255), .65f, .52f);
-            nickel = FinishMetal("Carrier · nickel", new(164, 150, 130, 255), .71f, .58f);
+            nickel = FinishMetal("Carrier · nickel", new(164, 150, 130, 255), .57f, .48f);
             seal = FinishMetal("Carrier · rubber", new(38, 33, 30, 255), 0, .21f);
+            felt = FinishMetal("Carrier · felt", new(43, 77, 61, 255), 0, .08f);
             var paints = new Material[System.Enum.GetValues(typeof(Finish)).Length];
             paints[(int)Finish.Case] = red;
             paints[(int)Finish.Steel] = nickel;
             paints[(int)Finish.Brass] = brass;
             paints[(int)Finish.Rubber] = seal;
-
+            paints[(int)Finish.Felt] = felt;
+            paints[(int)Finish.Ceramic] = label;
             var model = new MiraMesh();
-            const int steps = 40;
-            Vector3 Arc(float x, float r, int i)
+            model.Turn(Finish.Steel,0,0,56,(0,0),(88,0),(99,6),(102,13),(102,32),(96,37));
+            model.Turn(Finish.Case,0,0,56,(96,37),(101,43),(101,414),(98,419));
+            model.Turn(Finish.Brass,0,0,56,(98,419),(97,421),(90,421),(87,418));
+            model.Turn(Finish.Rubber,0,0,56,(87,418),(87,39),(0,39));
+            foreach (int y in new[]{61,378})
             {
-                float a = Mathf.PI * i / steps;
-                return new(x, r * Mathf.Sin(a), r * Mathf.Cos(a));
+                model.Turn(Finish.Rubber,0,0,56,(100,y-14),(111,y-11),(117,y-6),(118,y),
+                    (117,y+6),(111,y+11),(100,y+14));
+                model.Turn(Finish.Brass,0,0,56,(100,y+15),(103,y+16),(103,y+20),(100,y+21));
             }
-            void Band(Finish finish, float x, float r, float end, float radius)
-            {
-                for (int i = 0; i < steps; i++)
-                    model.Quad(finish, Arc(x,r,i), Arc(end,radius,i), Arc(end,radius,i+1), Arc(x,r,i+1));
-            }
-            Band(Finish.Case, -150,115,150,115);
-            Band(Finish.Rubber, 187,104,-187,104);
-            foreach (int side in new[] { -1, 1 })
-            {
-                float last = 150, radius = 115;
-                void Ring(Finish finish, float x, float r)
-                {
-                    if (side == 1) Band(finish,last,radius,x,r);
-                    else Band(finish,-x,r,-last,radius);
-                    last = x;
-                    radius = r;
-                }
-                Ring(Finish.Brass,153,119);
-                Ring(Finish.Brass,159,119);
-                Ring(Finish.Steel,161,117);
-                Ring(Finish.Case,178,117);
-                Ring(Finish.Steel,183,124);
-                Ring(Finish.Steel,193,124);
-                Ring(Finish.Rubber,196,128);
-                Ring(Finish.Rubber,211,128);
-                Ring(Finish.Rubber,214,123);
-                Ring(Finish.Steel,220,123);
-                Ring(Finish.Steel,226,116);
-                Ring(Finish.Rubber,226,93);
-                Ring(Finish.Case,231,87);
-                Ring(Finish.Case,231,32);
-                Ring(Finish.Brass,235,29);
-                Ring(Finish.Brass,235,0);
-                if (side == 1) Band(Finish.Rubber,187,0,187,104);
-                else Band(Finish.Rubber,-187,104,-187,0);
-                model.Box(Finish.Rubber, side * 206,0,38,234,0,5,1);
-                model.Box(Finish.Rubber,0,side * 109,374,12,0,4,1);
-            }
-            shell = model.Build(upper,"Enamel and seals",paints);
-            var lower = Object.Instantiate(upper.GetChild(0), capsule, false);
-            lower.name = "Lower shell";
-            lower.SetLocalPositionAndRotation(Vector3.down * .002f, Quaternion.Euler(180,0,0));
-            Panel(capsule,"Cradle",new(0,-.075f,0),new(.329f,.053f,.114f),seal);
-            void Pin(Transform parent, Vector3 position, float length, float radius, Material material)
-            {
-                var axle = Panel(parent,"Pivot",position,new(radius*2,length/2,radius*2),material);
-                axle.localRotation = Quaternion.Euler(0,0,90);
-                axle.GetComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Cylinder.fbx");
-            }
-            foreach (int side in new[] { -1, 1 })
-            {
-                Pin(capsule,new(side*.106f,0,.121f),.064f,.012f,nickel);
-                Pin(capsule,new(side*.106f,0,.121f),.077f,.007f,brass);
-                Panel(capsule,"Gasket",new(0,0,side*.112f),new(.436f,.005f,.009f),seal);
-            }
-            Panel(upper,"Catch",new(0,.013f,-.117f),new(.050f,.020f,.012f),nickel);
-            clasp = Pivot(capsule,"Release",new(0,-.036f,-.117f));
-            Panel(clasp,"Buckle",new(0,.027f,-.010f),new(.041f,.056f,.010f),brass);
-            Pin(clasp,Vector3.back*.009f,.058f,.009f,nickel);
-            Pin(clasp,new(0,.056f,-.009f),.052f,.007f,brass);
-            var plate = Pivot(upper,"Mail tag",new(0,.069f,-.094f));
-            plate.localRotation = Quaternion.Euler(36,0,0);
-            Panel(plate,"Bezel",Vector3.zero,new(.191f,.048f,.009f),brass);
-            Panel(plate,"Inset",Vector3.back*.005f,new(.18f,.038f,.004f),seal);
-            destinationTag = Object.Instantiate(print, plate, false);
-            destinationTag.transform.localPosition = Vector3.back * .008f;
+            model.Box(Finish.Brass,100,0,9,123,149,315,3);
+            model.Box(Finish.Ceramic,105,0,3,112,156,308,1);
+            foreach(int y in new[]{149,306}) model.Box(Finish.Steel,107,0,7,37,y-7,y+12,2);
+            shell = model.Build(capsule,"Красная эмаль и манжеты",paints);
+            destinationTag = Object.Instantiate(print, capsule, false);
+            destinationTag.transform.SetLocalPositionAndRotation(new(.109f,.234f,0),Quaternion.Euler(0,-90,0));
             destinationTag.fontStyle = FontStyle.Bold;
-            destinationTag.color = new Color32(255,221,159,255);
-            destinationTag.characterSize = .0054f;
+            destinationTag.color = new Color32(57,36,26,255);
+            destinationTag.characterSize = .0037f;
+
+            model = new MiraMesh();
+            model.Turn(Finish.Steel,0,0,64,(0,417),(85,417),(85,421),(102,421),(106,425),
+                (106,457),(102,462),(94,466),(0,466));
+            model.Turn(Finish.Brass,0,0,56,(89,465),(89,467),(84,467),(84,465));
+            for(int i=0;i<48;i++)
+            {
+                var a=MiraMesh.Radial(i,48);
+                var b=MiraMesh.Radial(i+1,48);
+                var rib=(a+b).normalized * 110;
+                var top=Vector3.up*456;
+                var bottom=Vector3.up*426;
+                model.Quad(Finish.Steel,a*105+bottom,a*105+top,rib+top,rib+bottom);
+                model.Quad(Finish.Steel,rib+bottom,rib+top,b*105+top,b*105+bottom);
+            }
+            model.Box(Finish.Brass,0,0,26,69,466,471,2);
+            capMesh = model.Build(cap,"Рифлёная крышка",paints);
+
+            model = new MiraMesh();
+            model.Box(Finish.Steel,-40,0,12,124,104,419,3);
+            model.Box(Finish.Felt,-33,0,8,113,111,413,1);
+            foreach (int s in new[]{-1,1}) model.Box(Finish.Steel,-22,s*60,42,5,104,417,1);
+            model.Box(Finish.Steel,-22,0,42,122,103,110,2);
+            trayMesh = model.Build(tray,"Выдвижной лоток",paints);
         }
 
-        void PoseCapsule(float t)
+        void PoseCapsule(float unlocked, float travel)
         {
-            float release = Mathf.SmoothStep(0, 1, t / .105f);
-            float open = Mathf.SmoothStep(0, 1, (t - .095f) / .27f);
-            clasp.localRotation = Quaternion.Euler(-115 * release,0,0);
-            // Slide the carrier forward first so the open lid clears the receiver.
-            float slide = Mathf.SmoothStep(0, 1, t / .20f);
-            capsule.localPosition = new(0,.130f,-.076f - .095f * slide);
-            capHinge.localRotation = Quaternion.Euler(78 * open,0,0);
+            cap.localRotation = Quaternion.Euler(0,unlocked*41,0);
+            cap.localPosition = tray.localPosition = Vector3.up*(.257f*travel);
+        }
+
+        System.Collections.IEnumerator OpenCapsule(GameObject contents)
+        {
+            WorkshopAudio.Play(WorkshopSound.LatchSnap, .24f, Root.position);
+            if (contents) contents.SetActive(false);
+            yield return mail.MoveCarrier(Root, true);
+            if (contents) contents.SetActive(true);
+            bool lifted = false;
+            for (float t = 0; t < 1.48f; t += Time.deltaTime)
+            {
+                float unlock = Mathf.SmoothStep(0,1,Mathf.Min(t,1.48f-t)/.24f);
+                float outward = Mathf.SmoothStep(0,1,Mathf.Min(t-.24f,1.24f-t)/.33f);
+                PoseCapsule(unlock, outward);
+                if (!lifted && t > .53f)
+                {
+                    WorkshopAudio.Play(WorkshopSound.PartPickUp, .26f, Root.position);
+                    lifted = true;
+                }
+                if (contents != null)
+                {
+                    float lift = Mathf.SmoothStep(0,1,(t-.53f)/.38f);
+                    contents.transform.localPosition = tray.localPosition + new Vector3(-.017f+lift*.285f,.292f,0);
+                    contents.transform.localRotation = Quaternion.LookRotation(Vector3.back,Vector3.right)
+                        * (containsTweezers ? Quaternion.identity : Quaternion.Euler(90,0,0));
+                    contents.transform.localScale=Vector3.one * (.86f*(1-Mathf.SmoothStep(0,1,(lift-.7f)/.30f)));
+                }
+                yield return null;
+            }
+            if (contents) contents.SetActive(false);
+            PoseCapsule(0,0);
+            yield return mail.MoveCarrier(Root,false);
         }
 
         public System.Collections.IEnumerator Unpack(SpareDriveDrawer drawer)
@@ -256,34 +259,31 @@ namespace BORis
             else if (!driveModel && drawer) driveModel = drawer.MakeParcelPart(Root, false);
             var contents = containsTweezers ? tweezerModel : containsGear ? gearModel : driveModel;
             if (contents != null) contents.SetActive(true);
-            bool pneumatic = capsule && capsule.gameObject.activeSelf;
-            if (pneumatic) WorkshopAudio.Play(WorkshopSound.LatchSnap, .27f, Root.position);
+            if (capsule && capsule.gameObject.activeSelf && mail)
+            {
+                yield return OpenCapsule(contents);
+                Hide();
+                yield break;
+            }
             bool lifted = false;
             for (float t = 0; t < .91f; t += Time.deltaTime)
             {
-                if (pneumatic) PoseCapsule(t);
-                else
+                for (int i = 0; i < flaps.Length; i++)
                 {
-                    for (int i = 0; i < flaps.Length; i++)
-                    {
-                        float turn = Mathf.SmoothStep(0, 1, (t - .055f * i) / .32f);
-                        float angle = 111 * turn + 8 * Mathf.Sin(Mathf.PI * turn);
-                        flaps[i].localRotation = Quaternion.Euler(0, 0, i == 0 ? angle : -angle);
-                    }
+                    float turn = Mathf.SmoothStep(0, 1, (t - .055f * i) / .32f);
+                    float angle = 111 * turn + 8 * Mathf.Sin(Mathf.PI * turn);
+                    flaps[i].localRotation = Quaternion.Euler(0, 0, i == 0 ? angle : -angle);
                 }
                 if (!lifted && t > .32f)
                 {
                     lifted = true;
                     WorkshopAudio.Play(WorkshopSound.PartPickUp, .26f, Root.position);
                 }
-                float lift = pneumatic ? Mathf.SmoothStep(0, 1, (t - .29f) / .32f)
-                    : Mathf.SmoothStep(0, 1, (t - .18f) / .37f);
+                float lift = Mathf.SmoothStep(0, 1, (t - .18f) / .37f);
                 float away = Mathf.SmoothStep(0, 1, (t - .62f) / .28f);
                 if (contents != null)
                 {
-                    contents.transform.localPosition = pneumatic
-                        ? capsule.localPosition + new Vector3(0, -.025f + lift * .28f, -.12f * lift)
-                        : new(0, (containsGear ? .176f : .20f) + lift * .24f, .012f * (1 - lift));
+                    contents.transform.localPosition = new(0, (containsGear ? .176f : .20f) + lift * .24f, .012f * (1 - lift));
                     contents.transform.localScale = Vector3.one * (Mathf.Lerp(.74f, 1, lift * lift) / parcelScale.x);
                     contents.transform.localRotation = Quaternion.Euler(90 - lift * 26, lift * 12, containsTweezers ? 20 : 0);
                 }
@@ -320,6 +320,7 @@ namespace BORis
 
         public void SetOn(Transform support)
         {
+            mail = support.GetComponentInParent<C07Workshop>();
             Root.SetPositionAndRotation(support.position, support.rotation);
             velocity = Vector3.zero;
             Root.gameObject.SetActive(true);
@@ -370,6 +371,9 @@ namespace BORis
             Object.Destroy(ink);
             Object.Destroy(highlight);
             if (shell) Object.Destroy(shell);
+            if (capMesh) Object.Destroy(capMesh);
+            if (trayMesh) Object.Destroy(trayMesh);
+            if (felt) Object.Destroy(felt);
             if (red) Object.Destroy(red);
             if (brass) Object.Destroy(brass);
             if (nickel) Object.Destroy(nickel);

@@ -7,11 +7,6 @@ namespace BORis
     {
         Mesh wheel, pinion, bevel, brakeSpring;
 
-        sealed class Section
-        {
-            public Transform frame, stay;
-        }
-
         sealed class Drive
         {
             public Transform housing, shaft, rotor, takeoff, bus, pilot, trunnion, crown, brake, spring;
@@ -23,8 +18,10 @@ namespace BORis
             // The section replaces the solid outer skins. Keep all transforms
             // and contact surfaces in the live rig, including the palm and sole.
             var shoulder = body.Find(sign<0 ? "Right shoulder" : "Left shoulder");
-            part.armLoom.Cover(shoulder,part.upper,part.elbow,part.forearm,part.slim,part.wide);
-            part.legLoom.Cover(part.thigh,part.knee,part.shin,part.foot.Find("Ankle"),
+            part.armLoom.upper.Cover(shoulder,part.upper);
+            part.armLoom.lower.Cover(part.elbow,part.forearm,part.wristFork.Find("Wrist cover"));
+            part.legLoom.upper.Cover(part.thigh);
+            part.legLoom.lower.Cover(part.knee,part.shin,part.foot.Find("Ankle"),
                 part.foot.Find("Ankle pivot"),part.foot.Find("Boot"),part.foot.Find("Toe"));
             var mount = Piece(inspection,"Shoulder mount",new(.477f*sign,.17f,.022f),new(.143f,.096f,.087f),steel,rounded);
             part.hipSeat = Piece(inspection,"Hip carrier",default,new(.118f,.064f,.09f),steel,rounded);
@@ -35,40 +32,41 @@ namespace BORis
             Piece(boot,"Ankle cup",new(0,.121f,.033f),new(.132f,.047f,.086f),steel,rounded);
             Piece(boot,"Ankle saddle",new(0,.151f,.016f),new(.104f,.084f,.073f),rubber,rounded);
             Piece(boot,"Sole channel",new(0,.071f,.026f),new(.076f,.084f,.043f),jade,rounded);
-            part.armLoom.cuff = Piece(inspection,"Cuff channel",default,new(.065f,1,.054f),jade,rounded);
-            part.armLoom.Inside(mount);
-            part.armLoom.Inside(part.armLoom.cuff);
-            part.legLoom.Inside(part.hipSeat);
-            part.legLoom.Inside(part.isolator);
-            part.legLoom.Inside(boot);
+            part.armLoom.upper.Inside(mount);
+            // The inner guide remains visible behind the moving shoulder drive.
+            part.armLoom.upper.Inside(Piece(shoulder,"Guide rod",new(-sign*.070f,0,0),
+                new(.143f,.055f,.054f),steel,rounded));
+            part.legLoom.upper.Inside(part.hipSeat);
+            part.legLoom.upper.Inside(part.isolator);
+            part.legLoom.lower.Inside(boot);
         }
 
         void BuildSection(LimbLoom loom,bool leg)
         {
-            // Rails and drives share the chest coordinate system, but each
-            // group of parts belongs to just one inspection view.
-            int first = inspection.childCount;
             loom.upper = RailSection(leg,cream,true);
             loom.lower = RailSection(leg,jade,false);
             loom.root = Gearbox(leg ? "Hip" : "Shoulder");
             loom.hinge = Gearbox(leg ? "Knee" : "Elbow",leg ? .066f : .054f);
+            loom.upper.Inside(loom.root);
+            loom.lower.Inside(loom.hinge);
             loom.sensor = Child(inspection,leg ? "Foot sensor" : "Grip sensor",default);
             // The sole already has a contact strip. Expose the grip transducer
-            // through the front of the crosshead, above the finger sockets.
+            // through the front of the palm, above the finger sockets.
             if (leg) Piece(loom.sensor,"Load terminal",new(0,0,.01f),new(.047f,.025f,.022f),steel,rounded);
             else
             {
-                Piece(loom.sensor,"Sensor barrel",new(0,0,-.04f),new(.043f,.032f,.084f),steel,rounded);
-                Disc(loom.sensor,"Sensor rim",new(0,0,-.082f),.047f,.004f,dark);
-                loom.lens = Disc(loom.sensor,"Grip readback",new(0,0,-.087f),.031f,.003f,signal).GetComponent<Renderer>();
+                Piece(loom.sensor,"Sensor barrel",new(0,0,-.022f),new(.028f,.023f,.045f),steel,rounded);
+                Disc(loom.sensor,"Sensor rim",new(0,0,-.045f),.030f,.002f,dark);
+                loom.lens = Disc(loom.sensor,"Grip readback",new(0,0,-.048f),.019f,.002f,signal).GetComponent<Renderer>();
             }
-            for (int i=first;i<inspection.childCount;i++) loom.Inside(inspection.GetChild(i));
+            loom.lower.Inside(loom.sensor);
         }
 
         Section RailSection(bool leg,Material paint,bool upper)
         {
             var frame = Child(inspection,upper ? "Proximal channel" : "Distal channel",default);
             float width = leg ? .145f : .113f;
+            bool wrist = !leg && !upper;
             // Ladder frame. Leave openings to see the loop from the side
             // without swinging a structural rail out of the way of the camera.
             Piece(frame,"Cross stay",new(0,.117f,.049f),new(width,.019f,.014f),rubber,rounded);
@@ -76,18 +74,30 @@ namespace BORis
             {
                 float x = j*(width*.5f-.009f);
                 Piece(frame,"Fork cheek",new(x,.073f,.031f),new(.016f,.103f,.035f),steel,rounded);
-                Piece(frame,"Section lip",new(x,.176f,.032f),new(.021f,.224f,.041f),paint,rounded);
+                Piece(frame,"Section lip",new(x,wrist ? .153f : .176f,.032f),new(.021f,wrist ? .178f : .224f,.041f),paint,rounded);
                 Piece(frame,"Inner rail",new(x,.164f,-.016f),new(.009f,.17f,.009f),steel);
                 for (int k=0;k<2;k++)
                     Piece(frame,"Anchor",new(x,.088f+k*.112f,-.003f),new(.02f,.013f,.039f),brass);
             }
             Piece(frame,"Relief saddle",new(0,Relief,.025f),new(width,.022f,.031f),steel);
             Piece(frame,"Loom tie",new(0,Relief,-.02f),new(width,.009f,.007f),dark);
-            Piece(frame,"End socket",new(0,.275f,.027f),new(width*.82f,.042f,.052f),dark,rounded);
-            Piece(frame,"Link bush",new(0,.307f,.012f),Vector3.one*.064f,steel,ball);
+            if (wrist)
+            {
+                // The rails terminate on the same rotary seat exposed when
+                // the lid comes off. The sensor belongs to the hand.
+                Piece(frame,"Fork mount",new(0,.243f,0),new(width,.036f,.094f),dark,rounded);
+            }
+            else
+            {
+                Piece(frame,"End socket",new(0,.275f,.027f),new(width*.82f,.042f,.052f),dark,rounded);
+                Piece(frame,"Link bush",new(0,.307f,.012f),Vector3.one*.064f,steel,ball);
+            }
             var stay = Piece(inspection,upper ? "Bearing support" : "Crank support",
                 default,new(.023f,1,.025f),steel,rounded);
-            return new Section {frame=frame,stay=stay};
+            var section = new Section {frame=frame,stay=stay};
+            section.Inside(frame);
+            section.Inside(stay);
+            return section;
         }
 
         // Radial tooth flanks with a short land. The two pitch radii are
@@ -223,7 +233,6 @@ namespace BORis
             {
                 loom.sensor.rotation = part.palm.rotation;
                 loom.lens.sharedMaterial = loom.returnLead.sharedMaterial;
-                Link(loom.cuff,p[Exit+2]+Vector3.forward*.019f,p[Exit+3]+Vector3.forward*.019f);
             }
             // The solved pose supplies the angles. The motor and shaft turn
             // in opposite directions, by the actual tooth ratio of the mesh.

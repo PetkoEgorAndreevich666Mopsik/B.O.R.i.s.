@@ -27,9 +27,17 @@ namespace BORis
         bool previewFront;
         int minute=-1;
         public float Hour => hour;
+        // Only resynchronise machinery when loading or setting the clock.
+        // Supper accelerates the sky and the late shift holds it at 23.98,
+        // but both drives still run in seconds and stop on the same pause.
+        internal float MachineryClock { get; private set; } = 18.5f*115;
         public float Storm { get; private set; }
         public float Fog { get; private set; }
         public float Snow { get; private set; }
+        // Retained mass on an exposed, cold ledge. Independent of flakes in air.
+        public float Snowpack { get; private set; }
+        internal float Thaw => Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,.18f,Snowpack))
+            * (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.08f,.48f,Snow)));
         public float Night => sky.Night;
         internal float LunarDay => sky.LunarDay;
         CoastSky sky;
@@ -69,13 +77,13 @@ namespace BORis
             public bool started;
             public float hour, elapsed, storm;
             public int front, sequence;
-            public float fog, snow, wet;
+            public float fog, snow, wet, snowpack;
             public Works works;
         }
 
         bool started;
         public State Current => new State { started=started, hour=hour, elapsed=elapsed, storm=Storm,
-            front=front, fog=Fog, snow=Snow, works=Progress, sequence=sequence,
+            front=front, fog=Fog, snow=Snow, snowpack=Snowpack, works=Progress, sequence=sequence,
             wet=atmosphere ? atmosphere.Wetness : restoredWet };
 
         internal State Restore(State state)
@@ -86,6 +94,7 @@ namespace BORis
             {
                 started = true;
                 hour = state.hour;
+                MachineryClock=hour*115;
                 elapsed = state.elapsed;
                 front = state.front;
                 sequence=state.sequence;
@@ -93,6 +102,7 @@ namespace BORis
                 Storm = state.storm;
                 Fog = Mathf.Clamp01(state.fog);
                 Snow = Mathf.Clamp01(state.snow);
+                Snowpack = Mathf.Clamp01(state.snowpack);
                 Progress = state.works;
                 if (rain) rain.Clear();
                 if (atmosphere) atmosphere.RestoreWetness(state.wet);
@@ -143,12 +153,19 @@ namespace BORis
             float rate = session.Ending >= ShiftEnding.Supper && hour < 19.75f ? .045f : 1f / secondsPerHour;
             hour=Mathf.Min(23.98f,hour+Time.deltaTime*rate);
             elapsed+=Time.deltaTime;
+            MachineryClock+=Time.deltaTime;
             if(elapsed>=weatherInterval) NextFront();
             Storm=Mathf.MoveTowards(Storm,Fronts[front],Time.deltaTime/(previewFront ? 1.25f : 22f));
             float mist=front==6 ? 1f : 0f;
             float flakes=front==7 ? 1f : 0f;
             Fog=Mathf.MoveTowards(Fog,mist,Time.deltaTime/(previewFront ? 1.25f : 25f));
             Snow=Mathf.MoveTowards(Snow,flakes,Time.deltaTime/(previewFront ? 1.25f : 15f));
+            // The cold front builds a layer over several gusts. When it
+            // passes, daylight and liquid rain wash off the exposed caps.
+            float deposit=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.18f,.92f,Snow));
+            float loss=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.48f,.05f,Snow));
+            float thawRate=.018f+.011f*sky.Day+.04f*Mathf.InverseLerp(.5f,.94f,Storm);
+            Snowpack=Mathf.Clamp01(Snowpack+Time.deltaTime*(deposit/33f-loss*thawRate));
             if (Storm == Fronts[front] && Fog==mist && Snow==flakes) previewFront = false;
             var keys=Keyboard.current;
             bool free=keys!=null && !player.IsAtWorkbench && !player.IsAtEquipmentShop && !player.IsAtOrderDesk
@@ -160,6 +177,7 @@ namespace BORis
             {
                 hold=-100; // require release before another day can start
                 hour=keys.shiftKey.isPressed ? 5 : 8;
+                MachineryClock=hour*115;
                 checkpoint = true;
                 NextFront();
             }
@@ -173,6 +191,7 @@ namespace BORis
             if(free && keys.f7Key.wasPressedThisFrame)
             {
                 hour=hour<12?13:hour<17?18.5f:hour<20?22:8;
+                MachineryClock=hour*115;
                 checkpoint = true;
             }
 #endif
@@ -299,13 +318,18 @@ namespace BORis
             Shader.SetGlobalVector(SkyState,new Vector4(day,night,Storm,1));
             Shader.SetGlobalVector(SunDir,direction);
             Shader.SetGlobalVector("_BorisMoon",new Vector4(sky.Moon.x,sky.Moon.y,sky.Moon.z,sky.Illumination));
+            // Sample the lens and the whole harbour once, after this frame's
+            // sun and accumulation are known, including a shuttered station.
+            if(harbour) harbour.Illuminate(Time.deltaTime);
             float beam=harbour ? harbour.Beam : 0;
             Shader.SetGlobalVector("_BorisCoast",new Vector4(sky.LunarDay,beam,Fog,hour));
             sun.transform.rotation=Quaternion.LookRotation(-direction);
             sun.intensity=(1.48f+day*.45f)*Mathf.InverseLerp(-.012f,.041f,direction.y)*(1-.9f*Storm)*(1-.85f*Fog);
             sun.color=Color.Lerp(new Color(1,.64f,.35f),new Color(1,.94f,.82f),day);
 
-            atmosphere.Apply(sky, Storm, Fog, Snow, beam, rain, session.Opening.CurtainProgress);
+            Shader.SetGlobalVector("_BorisWinter",new Vector4(Snow,Snowpack,Thaw,0));
+            atmosphere.Apply(sky, Storm, Fog, Snow, Snowpack, Thaw, beam, rain, session.Opening.CurtainProgress);
+            architecture.WeatherTimber(atmosphere.Wetness);
         }
 
         void OnDestroy()
@@ -320,8 +344,10 @@ namespace BORis
             Shader.SetGlobalVector("_BorisMoon",Vector4.zero);
             Shader.SetGlobalVector("_BorisCoast",Vector4.zero);
             Shader.SetGlobalVector("_BorisAir",Vector4.zero);
+            Shader.SetGlobalVector("_BorisWinter",Vector4.zero);
             Shader.SetGlobalVector("_BorisRoom",Vector4.zero);
             Shader.SetGlobalVector("_BorisTower",Vector4.zero);
+            Shader.SetGlobalVector("_BorisAnnex",Vector4.zero);
             shade?.Clear();
             Shader.SetGlobalFloat("_BorisCloudShadow",0);
             if(sun) RenderSettings.ambientLight=originalAmbient;

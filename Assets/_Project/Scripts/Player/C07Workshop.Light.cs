@@ -54,7 +54,7 @@ namespace BORis
                 }
                 else if (light.name == "Service counter lamp")
                 {
-                    light.transform.rotation = Quaternion.LookRotation(new Vector3(-.38f,-1,-.33f));
+                    light.transform.rotation = Quaternion.LookRotation(new Vector3(.33f,-1,-.38f));
                     light.spotAngle = 125;
                     light.intensity = 1.98f;
                 }
@@ -67,7 +67,7 @@ namespace BORis
             benchLamp.intensity = 5.4f;
             benchLamp.spotAngle = 85;
             benchLamp.innerSpotAngle = 44;
-            var fill = Node("Отражённый свет приёмной",new(-3.54f,2.66f,-2.91f));
+            var fill = Node("Отражённый свет приёмной",intake.TransformPoint(-3.54f,2.66f,-2.91f));
             fill.SetParent(room.Find("Intake light"),true);
             var spill = fill.gameObject.AddComponent<Light>();
             spill.type = LightType.Spot;
@@ -76,7 +76,7 @@ namespace BORis
             spill.range = 4.5f;
             spill.intensity = 2.1f;
             spill.color = new Color(1,.851f,.686f);
-            fill.rotation = Quaternion.LookRotation(new(-1,-.77f,.05f));
+            fill.rotation = intake.rotation * Quaternion.LookRotation(new(-1,-.77f,.05f));
 
             // Soft grounding beneath the frame, kick plates and stationary cupboards.
             var occlusion = Paint("Contact • workshop",0x281e16,0,.02f);
@@ -99,26 +99,18 @@ namespace BORis
             occlusion.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             occlusion.SetShaderPassEnabled("ShadowCaster",false);
             occlusion.renderQueue=2980;
-            void Contact(float x,float z,float w,float d)
-            {
-                Surface sheet = Part(occlusion);
-                var o = new Vector3(x,.0024f,z);
-                var a = Vector3.right*(w*.5f);
-                var b = Vector3.forward*(d*.5f);
-                sheet.Quad(o-a+b,o+a+b,o+a-b,o-a-b);
-                int end = sheet.uv.Count;
-                sheet.uv[end-3] = Vector2.right;
-                sheet.uv[end-2] = Vector2.one;
-                sheet.uv[end-1] = Vector2.up;
-            }
-            Contact(.7f,-1.4f,4.57f,2.6f);
-            foreach (float x in new[]{-.43f,1.83f})
-                Contact(x,-1.4f,1.54f,2.2f);
-            Contact(-5.12f,-3.38f,1.38f,2.61f);
-            Contact(-5.06f,1.1f,1.85f,3.14f);
-            Contact(6.35f,-1.87f,1.98f,9.93f);
-            Contact(3.27f,-6.19f,8.14f,1.77f);
-            Contact(-.35f,-5.89f,1.29f,.855f);
+            void Contact(float x,float z,float w,float d) => ContactPad(occlusion,new(x,.0024f,z),w,d);
+            Contact(.7f,-1.4f,3.76f,3.63f);
+            Contact(.7f,-1.4f,1.95f,1.95f);
+            Contact(4.13f,-6.42f,2.61f,1.38f);
+            Contact(-.35f,-6.36f,3.14f,1.85f);
+            Contact(-4.59f,-3.78f,1.49f,3.12f);
+            Contact(-4.85f,-1.55f,1.31f,2.07f);
+            Contact(-4.52f,1.08f,1.42f,4.03f);
+            Contact(-3.985f,1.857f,.69f,.71f);
+            Contact(6.35f,.62f,1.98f,3.67f);
+            Contact(6.21f,-3.69f,1.38f,4.63f);
+            Contact(-4.19f,-5.48f,1.29f,.855f);
             Flush(Node("Контакт с полом",Vector3.zero));
         }
     }

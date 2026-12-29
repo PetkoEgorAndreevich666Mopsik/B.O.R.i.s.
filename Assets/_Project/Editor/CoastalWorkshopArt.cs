@@ -154,8 +154,8 @@ public sealed partial class CoastalWorkshopBuilder
         Plate("general",new(EntryX-.94f,1.485f,Back+.012f),180);
         Plate("parts",new(EntryX-1.38f,1.485f,Back+.012f),180);
         Plate("bench",new(-1.07f,1.485f,Back+.012f),180);
-        Plate("vent",new(-.59f,1.485f,Back+.012f),180);
-        Plate("counter",new(West+.012f,1.485f,BayZ+1.28f),-90);
+        Plate("vent",new(East-.012f,1.485f,VentZ),90);
+        Plate("counter",new(BayX-1.28f,1.485f,Back+.012f),180);
         Plate("curtain",new(East-.012f,1.485f,2.39f),90);
         Plate("meter",new(East-.012f,1.485f,-1.19f),90);
     }

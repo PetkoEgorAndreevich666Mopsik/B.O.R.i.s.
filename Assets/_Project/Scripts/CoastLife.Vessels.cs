@@ -5,8 +5,9 @@ namespace BORis
 {
     public sealed partial class CoastLife
     {
-        Transform cargo, motorboat, packet, cargoBox;
+        Transform cargo, motorboat, packet, cargoBox, storyShip;
         Material vesselPaint, launchPaint, cargoPaint;
+        static readonly int SaloonClock=Shader.PropertyToID("_Saloon");
         static readonly int RouteFade=Shader.PropertyToID("_RouteFade");
         public float FerryVisibility { get; private set; }
         internal float LaunchVisibility { get; private set; }
@@ -16,55 +17,20 @@ namespace BORis
         float previousClock=-1000;
         public bool MotorboatPassing { get; private set; }
         public Vector3 MotorboatPosition => motorboat.position;
+        internal Vector3 LaunchAxis => motorboat.right;
+        internal float LaunchPhase {get; private set;}
+        internal float FerryPower {get; private set;}
         public bool FerryPassing { get; private set; }
         public bool FerryDocked { get; private set; }
-        public Vector3 FerryPosition => packet ? packet.position : Vector3.zero;
-        internal Vector3 FerryAxis => packet ? packet.right : Vector3.right;
+        Transform ActiveFerry => packet ? packet : storyShip;
+        public Vector3 FerryPosition => ActiveFerry ? ActiveFerry.position : Vector3.zero;
+        internal Vector3 FerryAxis => ActiveFerry ? ActiveFerry.right : Vector3.right;
 
         void BuildCraft()
         {
-            // The launch is only 8.6 m at the waterline. Its bow and sides
-            // flare with the sheer, leaving a flat work deck aft of the pilothouse.
-            const int blue=0x215474;
-            Loft(blue,13,new(-4.1f,.32f,.72f,1.07f),new(-3.86f,.32f,.82f,1.27f),
-                new(-1,.36f,.87f,1.43f),new(1.42f,.4f,.91f,1.46f),
-                new(3.48f,.56f,.95f,.83f),new(4.45f,.98f,.62f,.045f));
-            Case(new(-.7f,1.02f,0),new(6.4f,.187f,2.14f),Slate);
-            Case(new(.43f,1.56f,0),new(2.5f,1.02f,1.98f),Chalk);
-            Case(new(.55f,2.42f,0),new(2.18f,.85f,1.91f),0x263d4a,.8f);
-            Case(new(.48f,2.9f,0),new(2.63f,.14f,2.09f),Chalk);
-            Case(new(-.74f,1.75f,0),new(.18f,1.31f,1.27f),Pearl);
-            Shaft(new(-.16f,2.9f,0),new(-.32f,4.61f,0),.078f,Slate,8,.032f);
-            Shaft(new(-.25f,3.9f,-.58f),new(-.25f,3.9f,.58f),.044f,Chalk);
-            Case(new(-.26f,3.8f,0),new(.37f,.17f,.64f),Pearl);
-            Oval(new(-.32f,4.65f,0),Vector3.one*.068f,Lamp,9,1);
-            foreach(int s in new[]{-1,1})
-            {
-                Shaft(new(-4,.59f,s*1.14f),new(1.4f,.73f,s*1.34f),.12f,Ink);
-                Shaft(new(1.4f,.73f,s*1.34f),new(3.38f,1,s*.86f),.11f,Ink);
-                Shaft(new(3.38f,1,s*.86f),new(4.42f,1.51f,0),.096f,Ink);
-                Shaft(new(-4,1.48f,s*.98f),new(-.93f,1.48f,s*.98f),.038f,Pearl);
-                for(int j=0;j<4;j++)
-                {
-                    float x=-3.94f+j*.96f;
-                    Shaft(new(x,1,s*.98f),new(x,1.5f,s*.98f),.037f,Pearl);
-                }
-                for(int i=0;i<3;i++)
-                    Shaft(new(-.5f+i*.98f,1.93f,s*.95f),new(-.51f+i*1.05f,2.83f,s*.95f),
-                        .064f,Chalk);
-                RingBuoy(new(-.32f,1.76f,s*1.085f),.367f);
-                for(int k=0;k<2;k++)
-                {
-                    Vector3 p=new(-2.65f+4.65f*k,.91f,1.32f*s);
-                    Shaft(p,p-Vector3.up*.52f,.12f,Ink,10);
-                }
-            }
-            motorboat=Finish(habitat,"Utility launch");
-            Case(new(-2.36f,1.439f,0),new(1.46f,.725f,1.4f),0xb28456);
-            for(int s=-1;s<=1;s+=2)
-                Case(new(-2.36f+.53f*s,1.45f,0),new(.091f,.737f,1.43f),Ink);
-            cargoBox=Finish(motorboat,"Parts crate");
+            BuildLaunch();
             launchPaint=new Material(coating){name="Supply launch"};
+            launchPaint.SetFloat("_Launch",1);
             motorboat.GetComponent<MeshRenderer>().sharedMaterial=launchPaint;
             cargoBox.GetComponent<MeshRenderer>().sharedMaterial=launchPaint;
 
@@ -139,78 +105,69 @@ namespace BORis
             cargo.GetComponent<MeshRenderer>().sharedMaterial=cargoPaint;
         }
 
-        void RingBuoy(Vector3 p,float radius)
-        {
-            Vector3 prev=p+radius*Vector3.right;
-            for(int i=1;i<=20;i++)
-            {
-                float a=i*PI/10;
-                Vector3 next=p+new Vector3(radius*Cos(a),radius*Sin(a),0);
-                Shaft(prev,next,radius*.22f,i%5==0 ? Chalk : 0xee5a24,9);
-                prev=next;
-            }
-        }
-
         void ScheduledFerry()
         {
             // Reuse the actual silhouette and horn heard on the first evening.
             var owner=Group(habitat,"Island line");
             crossing=owner.gameObject.AddComponent<EveningFerry>();
+            packet=crossing.OpenLine(owner,PacketPaint());
+            FitPacket(packet,vesselPaint);
+            FerryWake();
+        }
+
+        Material PacketPaint()
+        {
+            if(vesselPaint) return vesselPaint;
             vesselPaint=new Material(coating){name="Island line • enamel, bronze and glass"};
             vesselPaint.SetFloat("_Vessel",1);
-            packet=crossing.OpenLine(owner,vesselPaint);
-            // The first pass only shows the starboard windows. The turn to the
-            // old stop exposes the other side and the stowed rescue boats.
-            for(int row=0;row<2;row++)
-            {
-                float z=6.26f-row*.29f, y=7.86f+3.87f*row;
-                float length=44-row*6;
-                Case(new(-2.3f,y,z),new(length,2.34f,.08f),0x203949);
-                Case(new(-2.3f,y+1.15f,z+.06f),new(length,.11f,.32f),0x757974);
-                Case(new(-2.3f,y-1.16f,z+.08f),new(length,.12f,.18f),0x435861);
-                for(int i=0;i<20-row*2;i++)
-                {
-                    float at=-22.77f+2.16f*(i+row);
-                    float width=i%5==0 ? 1.13f : 1.61f;
-                    bool dark=(i+row)%7==0;
-                    Case(new(at,y,z+.067f),new(width,1.67f,.078f),
-                        dark ? 0x3c5c6d : (i+row)%3==0 ? 0xc98e47 : 0xf7d692,dark ? .72f : .5f);
-                    Case(new(at,y+.47f,z+.13f),new(width,.071f,.08f),Ink);
-                    if(i%5==0)
-                        Case(new(at-.94f,y+.01f,z+.13f),new(.34f,3.47f,.29f),0xcfc4b0);
-                    if((i+row*3)%4==1)
-                        Case(new(at,y+.31f,z+.16f),new(width,1.04f,.05f),0x867867);
-                }
-            }
-            for(int k=0;k<6;k++)
-                Case(new(-5.58f+k*2.14f,15.48f,4.82f),new(1.55f,1.22f,.10f),0xefc477,.5f);
-            for(int k=0;k<4;k++)
-                Case(new(9.86f+k*2.14f,16.28f,6.23f),new(1.78f,1.41f,.11f),k==2 ? Lamp : 0x326070,k==2 ? .5f : .61f);
-            for(int s=-1;s<=1;s+=2)
-            {
-                for(int i=0;i<21;i++)
-                {
-                    float x=-25+i*2.16f;
-                    Shaft(new(x,6,6.75f*s),new(x,7.16f,6.75f*s),.051f,Slate);
-                }
-                Shaft(new(-25,7.16f,6.75f*s),new(18.2f,7.16f,6.75f*s),.062f,Pearl);
-                Shaft(new(-25,6.52f,6.75f*s),new(18.2f,6.52f,6.75f*s),.038f,Slate);
-                for(int i=0;i<4;i++)
-                    RingBuoy(new(-21+i*11,6.83f,6.84f*s),.43f);
-            }
-            for(int i=0;i<2;i++)
-            {
-                float x=-18.1f+i*8.23f;
-                Oval(new(x,12.77f,6.69f),new(3.58f,.74f,.91f),Red);
-                Case(new(x,13.43f,6.69f),new(5.95f,.46f,1.24f),Pearl);
-                for(int s=-1;s<=1;s+=2)
-                    Case(new(x+s*2,13.23f,7.52f),new(.18f,2.11f,.18f),Ink);
-            }
-            FerryBridge();
-            Finish(packet,"Port saloons and davits").GetComponent<Renderer>().sharedMaterial=vesselPaint;
-            FerryHull();
-            Finish(packet,"Mooring gear and hull fittings").GetComponent<Renderer>().sharedMaterial=vesselPaint;
+            return vesselPaint;
+        }
+
+        internal void PrepareStoryShip(Transform ship)
+        {
+            storyShip=ship;
+            FitPacket(ship,PacketPaint());
             FerryWake();
+        }
+
+        // This passage runs only when the first evening's story clock advances.
+        internal void StoryPass(float seconds,float fade)
+        {
+            FerryVisibility=fade;
+            Show(ferryFoam,fade>0);
+            Path(seconds,false,false,out Vector3 pos,out float heading,out float speed);
+            PresentCrossing(storyShip,pos,heading,speed,seconds,seconds,false);
+        }
+
+        void PresentCrossing(Transform ship,Vector3 centre,float heading,float speed,
+            float t,float passage,bool call)
+        {
+            vesselPaint.SetFloat(RouteFade,FerryVisibility);
+            ferrySpray.SetFloat(RouteFade,FerryVisibility);
+            FerryPower=speed;
+            bool inbound=!call && Cos(heading*Deg2Rad)<0;
+            float seed=Repeat(session.Day*.618034f+(inbound ? .37f : 0),1);
+            vesselPaint.SetVector(SaloonClock,new Vector4(passage,seed,0,0));
+            var pose=FerryPose(centre,heading,speed,t,passage,call);
+            ship.SetPositionAndRotation(pose.position,pose.rotation);
+            DrawWake(ferryFoam,centre,heading,speed,passage,call);
+            DrawExhaust(true,inbound,call,passage,t,FerryVisibility);
+        }
+
+        Pose FerryPose(Vector3 centre,float heading,float speed,float t,float passage,bool call)
+        {
+            // A long hull bridges the short chop. The sheltered basin reduces
+            // roll and heave even further as the ship settles on the fenders.
+            float response=(.26f+.74f*speed)*(1+.64f*weather.Storm);
+            float swell=Sin(t*.81f+.006f*centre.x);
+            float heel=.61f*swell;
+            if(call && passage>27 && passage<61)
+            {
+                float u=(passage-27)/34;
+                heel-=1.45f*Sin(PI*u)*speed;
+            }
+            centre.y=tide.SeaLevel+response*(.068f*swell+.032f*Sin(1.27f*t));
+            return new Pose(centre,Quaternion.Euler(heel*response,heading,.21f*response*Sin(.64f*t)));
         }
 
         void FerryBridge()
@@ -274,7 +231,7 @@ namespace BORis
                 Case(new(12.18f,15.14f,s*6.54f),new(10.48f,.18f,.72f),0x737978);
                 Case(new(16.99f,15.41f,s*6.65f),new(.93f,.51f,.71f),Ink);
                 Oval(new(17.34f,15.51f,s*6.89f),new(.19f,.17f,.21f),
-                    s>0 ? 0xff4d21 : 0x4cff93,10,.5f);
+                    s>0 ? 0xff4d21 : 0x4cff93,10,1);
                 Shaft(new(17.8f,17.93f,s*6.36f),new(17.8f,18.87f,s*6.36f),.05f,Graphite,7);
                 for(int j=0;j<2;j++) Shaft(new(17.8f,18.42f+j*.45f,s*6.36f),
                     new(17.8f,18.42f+j*.45f,0),.046f,Graphite,6);
@@ -284,15 +241,6 @@ namespace BORis
                 Shaft(new(16,17.9f,s*3.51f),new(15.74f,19.51f,s*3.51f),.117f,Slate,8);
                 Shaft(new(15.74f,19.51f,s*3.51f),new(16.54f,19.51f,s*3.51f),.11f,Graphite,10,.31f);
                 Shaft(new(16.54f,19.51f,s*3.51f),new(16.58f,19.51f,s*3.51f),.265f,Seal,10);
-                for(int k=0;k<2;k++)
-                {
-                    float at=-18.1f+8.23f*k+2*s;
-                    Shaft(new(at,14,5.25f),new(at,15.12f,7.28f),.132f,Pearl);
-                    Shaft(new(at,15.12f,7.28f),new(at,14.05f,7.52f),.095f,Slate);
-                    for(int j=-1;j<=1;j+=2)
-                        Shaft(new(at,15.02f,7.31f),new(at+j*.74f,13.45f,7.2f),.038f,Ink,6);
-                    Case(new(at,13.44f,7.32f),new(1.22f,.26f,.087f),0x2d4551);
-                }
             }
             for(int i=-2;i<=2;i++)
                 Shaft(new(17.8f,17.93f,i*2.12f),new(17.8f,18.86f,i*2.12f),.042f,Graphite,6);
@@ -302,19 +250,11 @@ namespace BORis
         {
             // Same stations as the distant first-shift hull. Follow the flare of
             // each steel strake rather than putting the fittings on a flat wall.
-            float[] x={-31,-29,-22,-15,6,14,19,24,28,32};
-            float[] width={5,6.5f,7,7,7,7,6.6f,5.1f,3,.07f};
-            float[] sheer={0,0,0,0,0,.3f,.74f,1.44f,2.2f,3};
-            Vector3 At(int i,float h)
-            {
-                float u=h/6, d=sheer[i];
-                return new(x[i]-(1-u)*(1.36f*d-(i==0?1:0)),h+u*u*d,width[i]*(1-(1-u)*(.11f+.1f*d)));
-            }
             Vector3 Skin(float station,float height)
             {
                 int i=0;
-                while(i<8 && station>x[i+1]) i++;
-                float t=InverseLerp(x[i],x[i+1],station);
+                while(i<Stations.Length-2 && station>Stations[i+1]) i++;
+                float t=InverseLerp(Stations[i],Stations[i+1],station);
                 float low=height<4.95f ? 1.05f : height<5.43f ? 4.95f : 5.43f;
                 float high=height<4.95f ? 4.95f : height<5.43f ? 5.43f : 6;
                 float u=InverseLerp(low,high,height);
@@ -323,7 +263,10 @@ namespace BORis
                     : a*(1-u)+b*(1-t)+At(i+1,high)*(t+u-1);
             }
             Vector3 up=Vector3.up, outboard=Vector3.forward;
-            for(int i=0;i<9;i++)
+            // The first boarding is seen from the +Z side, the next run
+            // shows the other side. Mirror fittings with reversed winding.
+            int first=positions.Count,index=faces.Count;
+            for(int i=0;i<Stations.Length-1;i++)
             {
                 Vector3 a=At(i,6), b=At(i+1,6);
                 Shaft(a,b,.15f,0x142939,10);
@@ -332,14 +275,27 @@ namespace BORis
                 Shaft(At(i,4.95f),At(i+1,4.95f),.079f,0x885025);
                 if(i<6)
                 {
-                    Shaft(At(i,2.15f),At(i+1,2.15f),.18f,0x121921);
-                    Shaft(At(i,2.15f)+outboard*.113f,At(i+1,2.15f)+outboard*.113f,.083f,0x48595d);
+                    void Fender(Vector3 l,Vector3 r)
+                    {
+                        Shaft(l,r,.18f,0x121921);
+                        Shaft(l+outboard*.113f,r+outboard*.113f,.083f,0x48595d);
+                    }
+                    if(i==4)
+                    {
+                        // No rubbing strake across the boarding doors.
+                        Fender(At(i,2.15f),Skin(8.28f,2.15f));
+                        Fender(Skin(11.52f,2.15f),At(i+1,2.15f));
+                    }
+                    else Fender(At(i,2.15f),At(i+1,2.15f));
                 }
-                if(i>=2 && i<6) continue;
+            }
+            ReflectFittings(first,index);
+            for(int i=0;i<Stations.Length-1;i++)
+            {
                 for(int side=1;side>=-1;side-=2)
                 {
-                    var p=a; p.z*=side;
-                    var q=b; q.z*=side;
+                    Vector3 p=At(i,6),q=At(i+1,6);
+                    p.z*=side;q.z*=side;
                     int count=CeilToInt((p-q).magnitude/1.7f);
                     for(int k=0;k<count;k++)
                     {
@@ -358,14 +314,16 @@ namespace BORis
             Vector3 foot=tip-new Vector3(.88f,.18f,.07f);
             Shaft(foot,foot+up*2.97f,.104f,Graphite,8,.048f);
             Shaft(foot,foot+up*.53f,.169f,Slate);
-            Oval(foot+up*3,new(.085f,.105f,.085f),Lamp,9,.5f);
+            Oval(foot+up*3,new(.085f,.105f,.085f),Lamp,9,1);
             for(int s=-1;s<=1;s+=2)
                 Shaft(foot+up*2.24f,new(28,8.15f,s*2.93f),.022f,Ink,6);
 
             // Porthole coamings, stepped glass and brow plates.
+            first=positions.Count;index=faces.Count;
             for(int i=0;i<18;i++)
             {
                 float u=-21.2f+2.45f*i;
+                if(Abs(u-9.9f)<1.85f) continue;
                 Vector3 p=Skin(u,3.55f);
                 Vector3 n=Vector3.Cross(Skin(u+.1f,3.55f)-p,Skin(u,3.65f)-p).normalized;
                 Shaft(p-n*.06f,p+n*.084f,.405f,0x0c1924,18,.378f);
@@ -417,6 +375,77 @@ namespace BORis
                 Vector3 p=Skin(28.81f,y)+normal*.08f;
                 Shaft(p,p+along*(i%4==0 ? .46f : .22f),.034f,0xd7c8ad,6);
             }
+            // The threshold meets x=37.1 at the quay with a 180° heading.
+            // The tide varies around one metre below the workshop floor.
+            // Keep the weather doors dogged until a receiving ramp exists.
+            void Panel(float left,float right,float low,float high,float depth,int paint)
+            {
+                var lift=depth*outboard;
+                Plate(Skin(left,low)+lift,Skin(right,low)+lift,Skin(right,high)+lift,Skin(left,high)+lift,paint);
+            }
+            Panel(8.41f,11.39f,1.75f,4.84f,.049f,Ink);
+            for(int j=0;j<2;j++)
+            {
+                float left=8.53f+1.36f*j;
+                Panel(left,left+1.33f,1.84f,4.72f,.079f,0x405560);
+                Panel(left+.117f,left+1.21f,1.96f,2.82f,.098f,0x2d3e47);
+                Vector3 glass=Skin(left+.66f,3.91f);
+                Shaft(glass,glass+.125f*outboard,.32f,0x999288,16);
+                Shaft(glass+.124f*outboard,glass+.14f*outboard,.258f,0x553f2d,16,-1,.5f);
+                var edge=Skin(j==0 ? 9.66f : 10.14f,3.08f)+.15f*outboard;
+                Shaft(edge,edge+.31f*up,.044f,PacketCream);
+                Shaft(edge-.11f*outboard,edge,.045f,Slate);
+                Shaft(edge+.31f*up-.11f*outboard,edge+.31f*up,.045f,Slate);
+                for(int k=0;k<3;k++)
+                {
+                    Vector3 p=Skin(j==0 ? 8.48f : 11.34f,2.12f+k*1.12f);
+                    Shaft(p,p+.21f*up,.085f,Slate);
+                    Case(p+outboard*.101f,new(.325f,.121f,.064f),0x76675b);
+                }
+            }
+            Case(Skin(9.9f,1.74f)+outboard*.1f,new(3.24f,.146f,.36f),Ochre);
+            Case(Skin(9.9f,4.81f)+outboard*.131f,new(3.24f,.16f,.34f),Slate);
+            Case(Skin(9.9f,4.7f)+outboard*.202f,new(1.11f,.071f,.105f),0xe7ac6a,1);
+
+            ReflectFittings(first,index);
+            // Round the aft deck with a connecting rail above the transom.
+            for(int k=-3;k<=3;k++)
+            {
+                Vector3 post=new(-31,6,k*1.25f);
+                Shaft(post,post+up*1.07f,.049f,Graphite,7);
+            }
+            for(int k=0;k<2;k++)
+                Shaft(new(-31,6.58f+k*.49f,-5),new(-31,6.58f+k*.49f,5),.048f,Slate,7);
+            for(int row=0;row<2;row++)
+            {
+                float x=row==0 ? -25.04f : -22.04f;
+                float y=7.86f+row*3.87f;
+                for(int j=-3;j<=3;j++)
+                {
+                    if(j==0)
+                    {
+                        Case(new(x,y-.34f,0),new(.18f,2.82f,1.68f),Graphite);
+                        Case(new(x-.08f,y-.34f,0),new(.095f,2.62f,1.44f),0x8c948c);
+                    }
+                    else Case(new(x,y,1.59f*j),new(.19f,1.55f,1.48f),Graphite);
+                    Case(new(x-.13f,y,1.59f*j),new(.11f,1.33f,1.28f),j%2==0 ? 0xd6974b : 0x233f50,
+                        j%2==0 ? .5f : .71f);
+                }
+            }
+        }
+
+        void ReflectFittings(int first,int index)
+        {
+            int count=positions.Count-first;
+            for(int i=first;i<first+count;i++)
+            {
+                var p=positions[i];
+                positions.Add(new(p.x,p.y,-p.z));
+                colours.Add(colours[i]);
+            }
+            int end=faces.Count;
+            for(int i=index;i<end;i+=3)
+                Face(faces[i]+count,faces[i+2]+count,faces[i+1]+count);
         }
 
         // Hull, wake and contact in the swell share one smooth envelope.
@@ -444,6 +473,7 @@ namespace BORis
             float run=Repeat(clock+overtime-13*115+17,485);
             bool reverse=run>=242.5f;
             float along=reverse ? run-242.5f : run;
+            LaunchPhase=along;
             // Decide at departure or when restoring a different instant. A
             // front crossing mid-passage must not erase an underway launch.
             if(newShift || dt<0 || dt>=1 || along<=0 || along>=52 || along<=dt)
@@ -457,14 +487,20 @@ namespace BORis
             }
             Show(motorboat,MotorboatPassing);
             Show(cargoBox,!reverse);
-            Vector3 launch=new((reverse?-1:1)*(along-26)*7.9f,level,41+1.5f*Sin(.29f*along));
-            var attitude=Quaternion.identity;
-            if(MotorboatPassing) attitude=LaunchSwell(ref launch,weather.Storm,Time.time);
-            motorboat.SetPositionAndRotation(launch,attitude*Quaternion.Euler(0,reverse ? 180 : 0,0));
+            Vector3 launch=LaunchPath(along,reverse,out float course);
+            launch.y=level;
+            var attitude=LaunchAttitude(ref launch,along,reverse,course,Time.time);
+            motorboat.SetPositionAndRotation(launch,attitude);
+            DrawExhaust(false,reverse,false,along,Time.time,LaunchVisibility);
             if(continuous && MotorboatPassing && along>=26 && along-dt<26) tide.Passage(8);
-            DrawWake(launchFoam,launch,reverse ? 180 : 0,MotorboatPassing ? 1 : 0);
+            DrawWake(launchFoam,launch,course,MotorboatPassing ? 1 : 0,along);
 
-            // First shift owns its own ferry, right up to the end credits.
+            // Only the epilogue can advance the first evening's crossing.
+            if(storyShip && session.Day==1)
+            {
+                previousClock=clock;
+                return;
+            }
             bool morning=weather.Hour<14;
             float passage=clock-(morning ? 8+5/60f : 19)*115;
             bool call=weather.Progress.CanDock(session.Day) && !morning;
@@ -472,29 +508,42 @@ namespace BORis
             // crossing (+20 s), horn (0 s) and tie-up (+85 s) exactly in place.
             FerryVisibility=session.Day>1 ? Visibility(passage+7,call ? 172 : 54,12) : 0;
             FerryPassing=FerryVisibility>0;
+            FerryPower=0;
             FerryDocked=FerryPassing && call && passage>=85 && passage<108;
             if(FerryPassing && !packet) ScheduledFerry();
             if(packet)
             {
                 Show(packet,FerryPassing);
                 Show(ferryFoam,FerryPassing);
+                if(!FerryPassing && packetPlume) Show(packetPlume,false);
                 if(FerryPassing)
                 {
-                    vesselPaint.SetFloat(RouteFade,FerryVisibility);
-                    ferrySpray.SetFloat(RouteFade,FerryVisibility);
                     crossing.MixHorn(continuous && passage>=0 && passage<dt);
                     if(continuous && passage>=20 && passage-dt<20) tide.Passage(41);
                     Path(passage,morning,call,out Vector3 centre,out float heading,out float speed);
-                    centre.y=level;
-                    packet.SetPositionAndRotation(centre+Vector3.up*(.058f*Sin(local*.82f)),
-                        Quaternion.Euler(.49f*Sin(local*.81f),heading,.15f*Sin(local*1.18f)));
-                    DrawWake(ferryFoam,centre,passage>108 ? heading+180 : heading,speed);
+                    PresentCrossing(packet,centre,heading,speed,local,passage,call);
                 }
             }
             previousClock=clock;
         }
 
         bool moored;
+
+        // The bow follows the tangent even on the unloaded return journey.
+        static Vector3 LaunchPath(float along,bool reverse,out float heading)
+        {
+            float vx=reverse ? -7.9f : 7.9f;
+            heading=Atan2(-.435f*Cos(.29f*along),vx)*Rad2Deg;
+            return new((along-26)*vx,0,41+1.5f*Sin(.29f*along));
+        }
+
+        Quaternion LaunchAttitude(ref Vector3 launch,float along,bool reverse,float course,float time)
+        {
+            // Trim changes with the weight of the crate on the aft deck.
+            float heel=.64f*Sin(.29f*along)*(reverse?-1:1);
+            var sea=MotorboatPassing ? LaunchSwell(ref launch,weather.Storm,time) : Quaternion.identity;
+            return sea*Quaternion.Euler(heel,course,reverse?.16f:.91f);
+        }
 
         // A rigid 8.6 m hull spans the chop. Only the four longest modes in
         // SeaWaves.hlsl lift the whole boat. Damp heel and trim for inertia.
@@ -525,6 +574,7 @@ namespace BORis
             launch.y+=h*limit;
             return Quaternion.Euler(-Atan(sz*response*.48f)*Rad2Deg,0,Atan(sx*response*.66f)*Rad2Deg);
         }
+
         // The detour clears the lighthouse islet on its east side.
         // Stop with 0.75 m between the surviving piles and the 14 m beam.
         internal static void Path(float seconds,bool reverse,bool dock,out Vector3 position,
@@ -551,6 +601,10 @@ namespace BORis
                 position=a*(v*v*v)+b*(3*v*v*u)+c*(3*v*u*u)+d*(u*u*u);
                 Vector3 tangent=(b-a)*(v*v)+2*(c-b)*(u*v)+(d-c)*(u*u);
                 heading=Atan2(-tangent.z,tangent.x)*Rad2Deg;
+                // Bring the bow parallel a little before the end of the
+                // bend so angular velocity decays to zero on the final lead.
+                float straighten=Clamp01((seconds-57)*.25f);
+                heading+=DeltaAngle(heading,180)*straighten*straighten;
                 speed=Clamp01(tangent.magnitude/151.3f);
                 return;
             }
@@ -563,13 +617,18 @@ namespace BORis
                 speed=remain/(4.8f*13.35f);
                 return;
             }
-            // The double-ended shuttle reverses away from the pier.
+            // The shuttle leaves stern first.
             float exit=Max(0,seconds-108);
             float dist=exit*exit*.133f;
             // Move away from the piles before swinging the bow around.
             position=stop+new Vector3(dist,0,dist*.35f+SmoothStep(0,11,exit/12));
-            heading=180-19.29f*SmoothStep(0,1,(exit-5)/8);
-            speed=Clamp01(exit/42);
+            // Reverse gently with the stern pointing away from the piles.
+            // Do not pivot the bow into the pier until there is room to turn.
+            float vx=.266f*exit;
+            float f=Clamp01(exit/12);
+            float vz=.35f*vx+5.5f*f*(1-f);
+            heading=180-Atan(.35f)*Rad2Deg*SmoothStep(0,1,(exit-6)/9);
+            speed=Clamp01(Sqrt(vx*vx+vz*vz)/13.42f);
         }
     }
 
@@ -580,10 +639,16 @@ namespace BORis
         AudioSource lineHorn;
         WorkshopAmbience room;
         AudioLowPassFilter hornFilter;
+        static MeshRenderer CreateHull(Transform root)
+        {
+            var ship=new GameObject("Last ferry",typeof(MeshFilter),typeof(MeshRenderer));
+            ship.transform.SetParent(root,false);
+            return ship.GetComponent<MeshRenderer>();
+        }
+
         internal Transform OpenLine(Transform root,Material finish)
         {
-            Build(root);
-            water.enabled=false;
+            boat=CreateHull(root);
             boat.sharedMaterial=finish;
             lineHorn=Voice(boat.transform);
             lineHorn.spatialBlend=.58f;

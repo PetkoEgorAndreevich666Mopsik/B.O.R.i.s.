@@ -65,6 +65,105 @@ public sealed partial class BorisLifeTests
     }
 
     [UnityTest]
+    public IEnumerator EachLidCanBeLiftedReversedParkedAndReseated()
+    {
+        var lids = stand.GetComponentsInChildren<Transform>().Where(t=>t.name=="Removable lid").ToArray();
+        Assert.That(lids.Length,Is.EqualTo(8));
+        MainMenuFlowTests.SaveFrame(camera,hint,"body-closed");
+        var arm = stand.Find("Left of frame");
+        var fore = arm.Find("Forearm/Fitting/Lid seat/Removable lid");
+        var upper = arm.Find("Upper arm").GetComponent<Renderer>();
+        var lower = arm.Find("Forearm").GetComponent<Renderer>();
+        var elbowGuard = arm.Find("Elbow/Elbow guard").GetComponent<Renderer>();
+        var fork = arm.Find("Wrist fork");
+        var wristGuard = fork.Find("Wrist cover/Enamel rim").GetComponent<Renderer>();
+        var eye = fork.Find("Cross/Wrist eye").GetComponent<Renderer>();
+        var pin = fork.Find("Wrist pin").GetComponent<Renderer>();
+        Assert.That(elbowGuard.enabled && wristGuard.enabled);
+        ArmFrame(arm,"guards-seated");
+        ArmFrame(arm,"wrist-closed",true);
+        yield return PlayInput.Click(At(fore));
+        Assert.That(fore.localPosition.magnitude,Is.LessThan(.001f));
+        yield return Tap(keys.cKey);
+        var rests = stand.Find("Lid racks").GetComponentsInChildren<Renderer>().Where(r=>r.name=="Rest").ToArray();
+        Assert.That(rests.Length,Is.EqualTo(8));
+        yield return PlayInput.Click(At(fore));
+        Assert.That(fore.localPosition.magnitude,Is.InRange(.01f,.55f));
+        Frame("lid-raised");
+        yield return PlayInput.Click(At(fore.parent));
+        yield return new WaitForSeconds(.5f);
+        Assert.That(fore.localPosition.magnitude,Is.LessThan(.001f));
+        Assert.That(lower.enabled);
+        yield return PlayInput.Click(At(fore));
+        yield return new WaitForSeconds(.5f);
+        Assert.That(upper.enabled && !lower.enabled);
+        Assert.That(!elbowGuard.enabled && !wristGuard.enabled);
+        Assert.That(eye.enabled && pin.enabled);
+        Assert.That(chest.Find("Behind flanges/Cuff channel"),Is.Null);
+        ArmFrame(arm,"guards-removed");
+        ArmFrame(arm,"wrist-open",true);
+        Assert.That(Trace("Arm harness end",-1).forceRenderingOff,Is.False);
+        Assert.That(Trace("Arm harness",-1).forceRenderingOff);
+        var parked = fore.position;
+        Frame("lid-forearm");
+        PlayInput.Move(mouse,At(arm.Find("Elbow")));
+        yield return null;
+        PlayInput.Set(keys.leftShiftKey,true);
+        yield return new WaitForSeconds(.3f);
+        Assert.That(!upper.enabled && !lower.enabled);
+        PlayInput.Set(keys.leftShiftKey,false);
+        yield return new WaitForSeconds(.3f);
+        Assert.That(upper.enabled && !lower.enabled);
+        yield return Tap(keys.spaceKey);
+        yield return new WaitForSeconds(.45f);
+        Assert.That(Vector3.Distance(parked,fore.position),Is.LessThan(.001f));
+        ArmFrame(arm,"wrist-probe",true);
+        yield return new WaitForSeconds(.85f);
+        yield return PlayInput.Click(At(fore));
+        yield return new WaitForSeconds(.5f);
+        Assert.That(lower.enabled);
+
+        var rails = chest.GetComponentsInChildren<Renderer>().Where(r=>r.name=="Section lip").ToArray();
+        for (int i=0;i<lids.Length;i++)
+        {
+            yield return PlayInput.Click(At(lids[i]));
+            yield return new WaitForSeconds(.45f);
+            Assert.That(rails.Count(r=>r.enabled),Is.EqualTo(2*(i+1)),lids[i].parent.parent.name);
+            Assert.That(lids[i].position.y,Is.LessThan(.35f));
+            var bottom = lids[i].Find("Gasket").GetComponent<Renderer>().bounds;
+            var pad = rests.Single(r=>Mathf.Abs(r.bounds.center.x-bottom.center.x)<.001f);
+            Assert.That(bottom.min.y,Is.EqualTo(pad.bounds.max.y).Within(.0001f));
+            Assert.That(bottom.center.z,Is.InRange(pad.bounds.min.z,pad.bounds.max.z));
+            for (int j=0;j<i;j++)
+                Assert.That(Vector3.Distance(lids[j].position,lids[i].position),Is.GreaterThan(.19f));
+        }
+        Frame("lid-all");
+        MainMenuFlowTests.SaveFrame(camera,hint,"body-open");
+        var opposite = stand.Find("Right of frame");
+        ArmFrame(opposite,"right-open",true);
+        yield return Tap(keys.spaceKey);
+        yield return new WaitForSeconds(.45f);
+        ArmFrame(opposite,"right-open-probe",true);
+        yield return new WaitForSeconds(.85f);
+        foreach (var lid in lids)
+        {
+            yield return PlayInput.Click(At(lid));
+            yield return new WaitForSeconds(.45f);
+            Assert.That(lid.localPosition.magnitude,Is.LessThan(.001f));
+        }
+        Assert.That(rails.Any(r=>r.enabled),Is.False);
+        Assert.That(elbowGuard.enabled && wristGuard.enabled);
+        Frame("lid-restored");
+        yield return PlayInput.Click(At(fore));
+        yield return Tap(keys.rKey);
+        Assert.That(lower.enabled);
+        yield return PlayInput.Click(At(fore));
+        yield return Tap(keys.cKey);
+        Assert.That(lower.enabled);
+        Assert.That(fore.localPosition.magnitude,Is.LessThan(.001f));
+    }
+
+    [UnityTest]
     public IEnumerator OpeningChestKeepsCoversUntilOneJointIsInspected()
     {
         yield return Tap(keys.cKey);

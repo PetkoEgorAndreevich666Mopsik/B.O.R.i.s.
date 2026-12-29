@@ -239,8 +239,8 @@ namespace BORis
                 drive.SetPosition(5,body.TransformPoint(s*.443f,.197f,-.014f));
                 back.SetPosition(5,body.TransformPoint(s*.443f,.184f,-.014f));
             }
-            RouteLimb(loom,s,false,body.TransformPoint(s*ShoulderX,.17f,0),part.elbow.position,
-                part.wrist.position,part.palm.TransformPoint(0,.034f,-.05f),power.ArmPowered,
+            RouteLimb(loom,s,false,part.shoulderCap.parent.position,part.elbow.position,
+                part.wrist.position,part.palm.TransformPoint(0,.028f,-.05f),power.ArmPowered,
                 command,confirmed);
         }
 
@@ -294,7 +294,8 @@ namespace BORis
 
             public Pulse(Transform dot) => this.dot = dot;
 
-            public void Show(LineRenderer line,bool active,bool returning=true,bool finish=false,int visiblePoints=int.MaxValue)
+            public void Show(LineRenderer line,bool active,bool returning=true,bool finish=false,
+                int visiblePoints=int.MaxValue,int visibleAfter=int.MaxValue)
             {
                 const float duration = .35f;
                 age = active && !high ? 0 : age+Time.deltaTime;
@@ -316,7 +317,7 @@ namespace BORis
                     float span = Vector3.Distance(a,b);
                     if (distance <= span)
                     {
-                        bool shown = i < visiblePoints;
+                        bool shown = i < visiblePoints || i > visibleAfter;
                         if (shown != dot.gameObject.activeSelf) dot.gameObject.SetActive(shown);
                         dot.position = Vector3.MoveTowards(a,b,distance);
                         return;

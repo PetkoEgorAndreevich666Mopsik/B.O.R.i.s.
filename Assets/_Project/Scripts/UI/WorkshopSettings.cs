@@ -16,6 +16,7 @@ namespace BORis
         internal static readonly int[] FrameRates = { 30, 60, 120, -1 };
         internal readonly float[] volume = { 1, 1, 1, 1, 1 };
         internal int mode, quality = 2, fps = 3, brightness = 50, sensitivity = 50, scale = 100;
+        internal int benchMotion = GameplaySettings.DefaultBenchMotion;
         internal bool sync, toggle, easyLine, subtitles = true, hints = true;
         internal int shadows = 3, antiAliasing = 2;
         internal bool postProcessing = true;
@@ -67,6 +68,7 @@ namespace BORis
             value.toggle = SettingsMenu.ToggleHoldEnabled;
             value.easyLine = GameplaySettings.EasyLine;
             value.sensitivity = GameplaySettings.Sensitivity;
+            value.benchMotion = GameplaySettings.BenchMotion;
             value.scale = GameplaySettings.UiScale;
             value.subtitles = GameplaySettings.Subtitles;
             value.hints = RepairHUD.ShowControlHints;
@@ -90,6 +92,7 @@ namespace BORis
             PlayerPrefs.SetInt(Hold, toggle ? 1 : 0);
             GameplaySettings.EasyLine = easyLine;
             GameplaySettings.Sensitivity = sensitivity;
+            GameplaySettings.BenchMotion = benchMotion;
             GameplaySettings.UiScale = scale;
             GameplaySettings.Subtitles = subtitles;
             RepairHUD.ShowControlHints = hints;

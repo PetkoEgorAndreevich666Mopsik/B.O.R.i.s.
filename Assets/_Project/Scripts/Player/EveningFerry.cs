@@ -10,6 +10,8 @@ namespace BORis
         Material paint;
         AudioClip horn, boot;
         bool passing;
+        CoastLife coast;
+        MeshRenderer[] decks;
 
         internal float Duration => 40f;
         internal float PassSeconds { get; private set; }
@@ -17,7 +19,14 @@ namespace BORis
 
         internal void Begin(WorkshopSession session, bool soundHorn)
         {
-            Build(session.transform);
+            coast = FindAnyObjectByType<CoastLife>();
+            if (coast)
+            {
+                boat = CreateHull(session.transform);
+                coast.PrepareStoryShip(boat.transform);
+                decks = boat.GetComponentsInChildren<MeshRenderer>();
+            }
+            else Build(session.transform);
             Sail();
             if (!soundHorn) return;
             var source = Voice(boat.transform);
@@ -48,11 +57,17 @@ namespace BORis
         void Sail()
         {
             float t = PassSeconds / Duration;
+            float fade = Mathf.SmoothStep(0, 1, Mathf.Min(t, 1 - t) * 5.5f);
+            if (coast)
+            {
+                coast.StoryPass(PassSeconds, fade);
+                foreach (var deck in decks) deck.enabled = fade > 0;
+                return;
+            }
             float roll = Mathf.Sin(PassSeconds * .84f);
             var p = Vector3.Lerp(new(-267,-1,318), new(267,-1,262), t);
             boat.transform.SetPositionAndRotation(p + Vector3.up * (.11f * roll),
                 Quaternion.Euler(.86f * roll, 6, .21f * Mathf.Sin(PassSeconds * 1.21f)));
-            float fade = Mathf.SmoothStep(0, 1, Mathf.Min(t, 1 - t) * 5.5f);
             paint.SetVector("_Passage", new Vector4(p.x, p.z, PassSeconds, fade));
             boat.enabled = water.enabled = fade > 0;
         }

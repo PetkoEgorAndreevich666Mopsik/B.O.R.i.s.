@@ -131,7 +131,7 @@ public sealed partial class BorisLifeTests
         yield return Tap(keys.leftArrowKey);
         var arm = stand.Find("Left of frame");
         var panel = arm.Find("Panel");
-        var finger = arm.Find("Grip/Pad");
+        var finger = arm.Find("Grip/Index/Middle/Distal/Tip");
         var foot = arm.Find("Foot");
         var home = foot.position;
         var start = At(panel);

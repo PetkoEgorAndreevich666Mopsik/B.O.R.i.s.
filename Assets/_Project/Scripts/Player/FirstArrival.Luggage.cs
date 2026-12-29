@@ -28,6 +28,8 @@ namespace BORis
         bool Packed => state.photoTaken && state.leaseTaken && state.keyTaken;
         internal Transform GuideTarget => Riding
             ? !state.photoTaken ? photoHit.transform : !state.leaseTaken ? leaseHit.transform : !state.keyTaken ? keyHit.transform : Suitcase
+            : !Circuit(0) && !session.Opening.HasStartedShift && post
+                ? !postEnter ? postDoor : !postAccess ? postShutter : postKeys[0]
             : !state.unlocked ? session.Opening.EntryDoor.transform : !session.Opening.HasStartedShift ? session.Opening.MainSwitch.transform
             : state.caseCarried ? placement.transform : !state.tabletTaken ? Suitcase : null;
         Transform Suitcase => caseHandle.transform;
@@ -98,11 +100,11 @@ namespace BORis
             else if (!InPrelude) player.FaceObject(lid.position - trolley.forward * .2f);
             if (state.casePlaced && state.caseOpen) RestorePhoto();
             foreach (var panel in new[] { leftDoor, rightDoor })
-                panel.gameObject.AddComponent<BoxCollider>().size = new(.934f, 2.39f, .092f);
+                panel.gameObject.AddComponent<BoxCollider>().size = new(2*LeafHalf+.01f, 2.39f, .092f);
             SetGates(Riding ? 0 : 1);
             placement.enabled = state.caseCarried;
             stopTime = Riding ? 0 : 4;
-            needle.localRotation = Quaternion.Euler(0, 0, Riding ? 45f : -47f);
+            SetFreightPosition(Riding ? 108 : 1);
         }
 
         void SetGates(float fraction)
@@ -131,9 +133,7 @@ namespace BORis
             {
                 if (!Riding) stopTime += Time.deltaTime;
                 float slow = Mathf.SmoothStep(0, 1, stopTime / 1.1f);
-                RideSeconds += Time.deltaTime * (1 - slow);
-                float angle = Mathf.Lerp(45f, -32f, 1 - Mathf.Exp(-RideSeconds * .17f));
-                needle.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(angle, -47, slow));
+                AdvanceFreight(slow);
                 if (!Riding)
                 {
                     SetGates(Mathf.SmoothStep(0, 1, (stopTime - 1.45f) / 1.47f));
@@ -280,7 +280,7 @@ namespace BORis
             keyHit.enabled = false;
             key.gameObject.SetActive(true);
             var axis = door.transform.right;
-            var hole = door.transform.TransformPoint(-.088f, .886f, 1.159f);
+            var hole = door.transform.TransformPoint(-.067f, .889f, .857f);
             var insert = hole - axis * .117f;
             var up = door.transform.rotation * Quaternion.Euler(90, 0, 0);
             key.SetPositionAndRotation(player.View.ViewportToWorldPoint(new(.76f, -.34f, .45f)), up);

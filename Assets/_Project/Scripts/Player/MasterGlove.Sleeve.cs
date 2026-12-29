@@ -4,17 +4,32 @@ namespace BORis
 {
     internal sealed partial class MasterGlove
     {
-        Cut Arm()
+        public const float SleeveLength = 1.26f;
+
+        Cut Arm(bool articulated = false)
         {
             const int skin = 0, twill = 1, hem = 2;
-            var cut = new Cut(right);
-            cut.Loft(skin,32,new Ring[]
+            var cut = new Cut(right,articulated);
+            // The ulna projects through one side at the wrist, opposite
+            // the paired flexors. Feather the skin inside the leather binding.
+            static Vector3 Flexors(int row, float theta, Vector3 p)
             {
-                new(-128,46,44,.54f), new(-101,44,40,.66f),
-                new(-84,42,37,.83f), new(-68,40,35),new(-41,37,31),
-                new(-21,36,29,.98f),new(-9,36,28,.87f),
-                new(-1,35.5f,28,.70f),new(11,31,23,.56f),new(22,19,14,.46f)
-            },.94f);
+                float line = theta + p.z*.0045f;
+                float muscle = Bell((p.z+62)/41);
+                float ridge = .033f*Mathf.Cos(3*line+.7f)
+                    + .027f*Mathf.Sin(5*line) + .018f*Mathf.Cos(7*line-.8f);
+                p.x = p.x*(1+ridge*muscle) + 2.6f*muscle;
+                p.y = p.y*(1+ridge*muscle) + 1.3f*Bell((p.x+8)/4)*Bell((p.z+28)/18);
+                return p;
+            }
+            cut.Loft(skin,40,new Ring[]
+            {
+                new(-128,46,44,.46f),new(-104,44,40,.54f),
+                new(-89,43,37,.67f),new(-82,42,36,.77f),new(-76,41,35,.91f),
+                new(-65,39,33),new(-49,36,30),new(-33,34,27),
+                new(-24,34,26,.99f),new(-17,34,25,.94f),new(-11,33,24,.80f),
+                new(-4,31,23,.65f),new(1,29,21,.57f),new(6,23,17,.46f),new(10,14,10,.39f)
+            },.90f,warp:Flexors);
 
             // Bias the folds around the elbow, then carry a finer diagonal
             // crease into the rolled cuff where the material bunches up.
@@ -26,6 +41,9 @@ namespace BORis
                 float cuff = Mathf.InverseLerp(-130,-195,p.z);
                 float roll = 1 + .024f*side + .033f*Mathf.Sin(5*angle) +
                     (.012f + .02f*elbow)*Mathf.Cos(8*theta + p.z*.013f);
+                float valley = (p.z + 201 + 16*Mathf.Sin(theta + .5f) - 8*side) / 11;
+                roll += (.062f*Bell(valley+.94f) - .11f*Bell(valley))
+                    * (.51f+.49f*Mathf.Cos(theta-.78f));
                 p.x *= roll;
                 p.y = roll*p.y + 4*elbow;
                 p.z += cuff*(11*side+8*Mathf.Cos(theta)) +
@@ -39,7 +57,8 @@ namespace BORis
                 new(-315,71,68),new(-306,74,70),new(-295,72,69),
                 new(-286,65,63,.79f),new(-278,65,62,.81f),new(-269,71,68),
                 new(-258,72,68),new(-247,68,65),new(-230,64,62,.95f),
-                new(-213,65,63),new(-192,68,65),new(-178,66,63),
+                new(-220,66,62),new(-213,65,63),new(-206,66,64),new(-200,67,65),
+                new(-192,68,65),new(-185,67,64),new(-178,66,63),
                 new(-168,60,58,.81f),new(-161,60,59,.91f),
                 new(-151,64,62),new(-140,65,63),new(-130,62,59,.79f),
                 new(-119,56,52,.62f),new(-106,46,43,.58f)
@@ -61,7 +80,16 @@ namespace BORis
                 new(-86,56,53),new(-83,55,52),new(-81,51,49,.93f),
                 new(-82,46,44,.75f),new(-84,42,39,.5f)
             },.95f,panel:(i,j) => i is 0 or 4 or 5 or 10 or 13 or 14 || j < 2 ? hem : twill,warp:Roll);
-            Stud(cut,new(37,44,-103),new(.62f,.76f,.3f),6.7f);
+            // Doubled cloth tab tucked back over the cuff, caught by a snap.
+            cut.Loft(hem,22,new Ring[]
+            {
+                new(-157,14,2.7f,.76f,40,44),new(-147,14,3.2f,.93f,43,47),
+                new(-135,14,3.2f,1,45,50),new(-126,14,3.2f,1,44,50),
+                new(-117,14,3.2f,.94f,41,48),new(-106,14,3f,1,38,46),
+                new(-98,12,2.8f,1,36,44),new(-93,8,2.8f,.89f,35,43),
+                new(-92,4,2f,.73f,34,42)
+            },.58f,new Vector3(.77f,-.64f,0));
+            Stud(cut,new(39,48,-103),new(.62f,.76f,.3f),6.5f);
             static Vector3 Edge(float a)
             {
                 float c = Mathf.Cos(a), s = Mathf.Sin(a);
@@ -73,6 +101,19 @@ namespace BORis
             {
                 float a = i * (Mathf.PI/23);
                 cut.Seam(Thread,.55f,Vector3.forward,Edge(a),Edge(a+.046f),Edge(a+.091f));
+            }
+            if (articulated)
+            {
+                // Append after the shared pattern so the AO indices at the
+                // rolled cuff still match. Continue the upper sleeve past the
+                // lower clipping edge of the overhead lens at any working depth.
+                cut.Loft(twill,40,new Ring[] {
+                    new(-1000*SleeveLength,86,80),new(-892,93,89),new(-713,104,97),
+                    new(-646,99,92),new(-612,92,85),new(-590,82,79),
+                    new(-568,78,75,.93f),new(-554,80,76),new(-529,79,75),
+                    new(-502,76,74),new(-483,72,70,.9f),new(-468,73,71),
+                    new(-457,72,70),new(-447,67,66),new(-438,62,62,.8f)
+                },warp:Folds);
             }
             return cut;
         }

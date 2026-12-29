@@ -17,6 +17,9 @@ public sealed class FirstArrivalTests
     FirstArrival Arrival => session.Arrival;
     Collider Case => GameObject.Find("Master's case").GetComponent<Collider>();
     Collider Screen => GameObject.Find("TerminalHousing").GetComponent<Collider>();
+    static readonly Vector3 AtStand = new(-3.85f, .03f, -4.24f);
+    static readonly Vector3 AtTerminal = new(4.26f, .03f, -4.15f);
+    static readonly Vector3 AtPhotoMount = new(-.47f, .03f, -4.78f);
 
     [UnitySetUp]
     public IEnumerator SetUp()
@@ -59,6 +62,14 @@ public sealed class FirstArrivalTests
         PlayInput.Set(control, false);
         yield return null;
         yield return null;
+    }
+
+    void MoveNear(Vector3 position)
+    {
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = position;
+        body.enabled = true;
     }
 
     IEnumerator AimAt(Collider target)
@@ -123,8 +134,11 @@ public sealed class FirstArrivalTests
         var cabin = session.Opening.CorridorStart;
         var carried = Case.gameObject;
         carried.SetActive(false);
-        eye.position = cabin.TransformPoint(-.45f, 1.38f, -.58f);
-        eye.LookAt(cabin.TransformPoint(.96f, .69f, .85f));
+        // Keep the observer between the master and the opening. The rider
+        // now stands farther back than the old side camera assumed.
+        float gateZ = gates.localPosition.z;
+        eye.position = cabin.TransformPoint(-.94f, 1.38f, gateZ-1.36f);
+        eye.LookAt(cabin.TransformPoint(1.17f, .94f, gateZ));
         Capture("04a-side");
         eye.SetPositionAndRotation(old.position, old.rotation);
         carried.SetActive(true);
@@ -134,12 +148,24 @@ public sealed class FirstArrivalTests
         Assert.That(gates.gameObject.activeSelf, Is.False);
         Assert.That(Arrival.GetComponent<AudioSource>().isPlaying, Is.False);
         Capture("04b-corridor");
-        carried.SetActive(false);
-        eye.position = cabin.TransformPoint(0, 1.42f, 2.6f);
-        eye.LookAt(cabin.TransformPoint(0, 1.24f, 0));
-        Capture("04c-back");
-        eye.SetPositionAndRotation(old.position, old.rotation);
-        carried.SetActive(true);
+        // From the landing the first-person torso and hands would be visible
+        // without their carried case. Hide them only for this exterior still.
+        var master = player.transform.Find("Master · walking");
+        bool visible = master && master.gameObject.activeSelf;
+        try
+        {
+            carried.SetActive(false);
+            if (visible) master.gameObject.SetActive(false);
+            eye.position = cabin.TransformPoint(.32f, 1.42f, gateZ+2.77f);
+            eye.LookAt(cabin.TransformPoint(0, 1.24f, gateZ));
+            Capture("04c-back");
+        }
+        finally
+        {
+            eye.SetPositionAndRotation(old.position, old.rotation);
+            if (visible) master.gameObject.SetActive(true);
+            carried.SetActive(true);
+        }
     }
 
     IEnumerator AimForward()
@@ -249,7 +275,10 @@ public sealed class FirstArrivalTests
         Assert.That(door.OpenFraction, Is.Zero);
         yield return new WaitForSeconds(1.18f);
         Assert.That(Arrival.Progress.unlocked && door.OpenFraction > .95f, Is.True);
-        yield return Approach(-3.62f);
+        // Clear the swinging door before crossing the aisle to the terminal.
+        float corridorX = session.Opening.CorridorStart.position.x;
+        yield return Approach(AtTerminal.z);
+        yield return Approach(AtTerminal.z, AtTerminal.x);
         yield return AimAt(Screen);
         yield return Press(Mouse.current.leftButton);
         Assert.That(player.GetComponent<InteractionController>().IsAtEquipmentShop || Arrival.IsPresenting, Is.False);
@@ -257,9 +286,7 @@ public sealed class FirstArrivalTests
         yield return AimAt(session.Window.SendButton);
         yield return Press(Mouse.current.leftButton);
         Assert.That(session.VisitorRobot == null && !session.Window.IsBusy, Is.True, "Hands full");
-        // The open door swings into the room. Walk around its free edge to the trolley.
-        float corridorX = session.Opening.CorridorStart.position.x;
-        yield return Approach(-4.65f, -1.32f);
+        yield return Approach(AtStand.z, AtStand.x);
         yield return AimAt(GameObject.Find("Suitcase stand").GetComponent<Collider>());
         Capture("07-stand");
         yield return Press(Mouse.current.leftButton);
@@ -275,11 +302,11 @@ public sealed class FirstArrivalTests
         Assert.That(Arrival.Progress.buzzPending, Is.False);
         yield return new WaitForSeconds(.85f);
         Assert.That(buzzer.isPlaying, Is.False);
-        yield return Approach(-4.65f, corridorX);
+        yield return Approach(AtStand.z, corridorX);
         yield return Approach(start);
         Assert.That(Case.bounds.center, Is.EqualTo(firstLocation));
-        yield return Approach(-4.65f);
-        yield return Approach(-4.65f, -1.32f);
+        yield return Approach(AtStand.z);
+        yield return Approach(AtStand.z, AtStand.x);
         yield return AimAt(Case);
         Capture("08-room");
         yield return Press(Mouse.current.leftButton);
@@ -288,10 +315,7 @@ public sealed class FirstArrivalTests
         yield return Load();
         Assert.That(Arrival.Progress.caseOpen && Arrival.Progress.casePlaced, Is.True);
         Assert.That(Arrival.Progress.tabletTaken, Is.False);
-        body = player.GetComponent<CharacterController>();
-        body.enabled = false;
-        body.transform.position = new(-1.32f, .03f, -4.93f);
-        body.enabled = true;
+        MoveNear(AtStand);
         yield return AimAt(Case);
         buzzer = Case.GetComponentInChildren<AudioSource>();
         yield return new WaitUntil(() => buzzer.isPlaying, System.TimeSpan.FromSeconds(2), () => Assert.Fail("Buzz on resume"));
@@ -359,10 +383,7 @@ public sealed class FirstArrivalTests
         Assert.That(store.TryReset(new WorkshopProgress
             { version = 2, nextOrder = "A-001", hasSolderingStation = true }, out var reason), Is.True, reason);
         yield return Load();
-        var body = player.GetComponent<CharacterController>();
-        body.enabled = false;
-        player.transform.position = new(-2.85f, .03f, -3.51f);
-        body.enabled = true;
+        MoveNear(AtTerminal);
         var mail = GameObject.Find("Incoming mail").GetComponent<Collider>();
         yield return AimAt(mail);
         Assert.That(Arrival.ActionFor(mail), Does.Contain("Архив"));
@@ -419,10 +440,7 @@ public sealed class FirstArrivalTests
         yield return Pocket("C-07 key", "03b-key");
         yield return Pocket("Lease", "03a-lease");
         yield return TakeCase();
-        var body = player.GetComponent<CharacterController>();
-        body.enabled = false;
-        player.transform.position = new(-1.32f, .03f, -4.93f);
-        body.enabled = true;
+        MoveNear(AtStand);
         yield return AimAt(GameObject.Find("Suitcase stand").GetComponent<Collider>());
         yield return Press(Mouse.current.leftButton);
         yield return new WaitForSeconds(.65f);
@@ -440,9 +458,7 @@ public sealed class FirstArrivalTests
         Assert.That(Arrival.Connected, Is.True);
         yield return Press(Keyboard.current.escapeKey);
         Assert.That(Arrival.Progress.messageSeen && !Arrival.Progress.messageRead, Is.True);
-        body.enabled = false;
-        player.transform.position = new(-2.85f, .03f, -3.51f);
-        body.enabled = true;
+        MoveNear(AtTerminal);
         yield return AimAt(Screen);
         Capture("12-terminal");
         yield return Press(Mouse.current.leftButton);
@@ -470,16 +486,10 @@ public sealed class FirstArrivalTests
                 caseOpen = true, tabletTaken = true, connected = true }
         }, out var reason), Is.True, reason);
         yield return Load();
-        void MoveNear(float x, float z)
-        {
-            var body = player.GetComponent<CharacterController>();
-            body.enabled = false;
-            player.transform.position = new(x, .03f, z);
-            body.enabled = true;
-        }
-        MoveNear(-.69f, -4.65f);
         var vent = Object.FindAnyObjectByType<VentilationSwitch>().GetComponentInChildren<Collider>();
+        MoveNear(new Vector3(5.12f, .03f, -3.72f));
         yield return AimAt(vent);
+        MoveNear(AtStand);
         var print = GameObject.Find("Harbour print");
         yield return AimAt(print.GetComponent<Collider>());
         yield return Press(Mouse.current.leftButton);
@@ -487,7 +497,7 @@ public sealed class FirstArrivalTests
         Assert.That(print.transform.parent, Is.EqualTo(Arrival.transform));
         Assert.That(Arrival.Progress.photoHanging, Is.False);
         Capture("master-print");
-        MoveNear(-3.48f, 1.22f);
+        MoveNear(AtPhotoMount);
         var mount = GameObject.Find("Faded photograph mark");
         yield return AimAt(mount.GetComponent<Collider>());
         yield return Press(Mouse.current.leftButton);
@@ -496,11 +506,11 @@ public sealed class FirstArrivalTests
         Assert.That(print.transform.parent, Is.EqualTo(mount.transform));
         yield return Load();
         Assert.That(Arrival.Progress.photoHanging, Is.True);
-        MoveNear(-3.48f, 1.22f);
+        MoveNear(AtPhotoMount);
         yield return AimAt(GameObject.Find("Faded photograph mark").GetComponent<Collider>());
         yield return Press(Mouse.current.leftButton);
         yield return new WaitForSeconds(.4f);
-        MoveNear(-.69f, -4.65f);
+        MoveNear(AtStand);
         yield return AimAt(Case);
         yield return Press(Mouse.current.leftButton);
         yield return new WaitForSeconds(.56f);

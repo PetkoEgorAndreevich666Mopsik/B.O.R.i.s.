@@ -198,7 +198,7 @@ namespace BORis
                     if (stroke >= PadContact)
                     {
                         PoseGrip();
-                        if (!BothPadsSeated(TrialArm)) { OpenFingers(); break; }
+                        if (!GripSeated(TrialArm)) { OpenFingers(); break; }
                         grasp = Grasp.Sensing;
                         phaseTime = 0;
                         padTouch.Play();
@@ -237,19 +237,21 @@ namespace BORis
             var arm = TrialArm;
             arm.palm.position = handHome - Vector3.up*loadTravel;
             wristCarriage.localPosition = arm.palm.position;
-            sensorLight.transform.localPosition = arm.palm.position + new Vector3(0,.034f,-.137f);
+            sensorLight.transform.localPosition = arm.palm.position + new Vector3(0,.028f,-.100f);
             replyLight.transform.localPosition = arm.palm.position + new Vector3(-.358f,.035f,-.093f);
-            PoseFingers(arm,30*(1-Ease(stroke,0,PadContact)));
+            PoseFingers(arm,(1-Ease(stroke,0,PadContact)));
             float pressure = Ease(stroke,PadContact,1);
-            foreach (var pad in arm.pads)
+            for (int i=0;i<arm.fingers.Length;i++)
             {
+                var pad = arm.fingers[i].pad;
+                float compression = .003f*pressure;
                 var at = pad.localPosition;
-                at.z = .0035f*pressure;
+                at.z = .0165f+compression*.5f;
                 pad.localPosition = at;
-                pad.localScale = new(.044f+.003f*pressure,.054f+.004f*pressure,.029f-.007f*pressure);
+                pad.localScale = new(PadWidth+.001f*pressure,Lengths[i].z-.003f+.002f*pressure,PadDepth-compression);
             }
-            loadMark.localPosition = new(.061f,.028f+.024f*pressure,-.094f);
-            bool sensed = Pinched && pressure > .45f && BothPadsSeated(arm);
+            loadMark.localPosition = new(.068f,.019f+.016f*pressure,-.062f);
+            bool sensed = Pinched && pressure > .45f && GripSeated(arm);
             sensorLight.sharedMaterial = sensed ? amber : lens;
             replyLight.sharedMaterial = sensed && grasp == Grasp.Holding ? glow : lens;
             var atCard = cardRoot.position;

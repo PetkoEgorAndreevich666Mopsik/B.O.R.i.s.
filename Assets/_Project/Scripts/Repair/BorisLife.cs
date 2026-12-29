@@ -70,6 +70,12 @@ namespace BORis
 
         void ResetStand(bool keepIsolation = false)
         {
+            if (!keepIsolation)
+                foreach (var section in sections)
+                {
+                    section.removed = false;
+                    section.travel = 0;
+                }
             foreach (var source in GetComponentsInChildren<AudioSource>())
                 if (source != room && source != airflow) source.Stop();
             side = caller = 0;
@@ -144,12 +150,15 @@ namespace BORis
             else
             {
                 bool handled = PowerInput(keys, cursor, down);
+                bool pickLid = down && !handled && !dragging && !wideHit && !slimHit && !doorHit &&
+                    !serviceDoor.gameObject.activeSelf && closeUp==0 && keys?.shiftKey.isPressed!=true;
                 if (CanFeed && closeUp == 0 && mouse != null && !handled && !wideHit && !slimHit && !doorHit)
                 {
                     var ray = view.ScreenPointToRay(cursor);
                     var point = ray.GetPoint((PanelZ - ray.origin.z) / ray.direction.z);
                     Drag(point, down, mouse.leftButton.isPressed, mouse.rightButton.wasPressedThisFrame);
                 }
+                if (pickLid && !dragging) ToggleLid(cursor);
             }
             bool inspect = !serviceDoor.gameObject.activeSelf && !dragging && keys?.shiftKey.isPressed == true;
             AimInspection(cursor,inspect);

@@ -46,7 +46,7 @@ public sealed class ConsoleDocumentTests
         Assert.That(shop.ConsoleRoot, Is.Not.Null);
         var body = player.GetComponent<CharacterController>();
         body.enabled = false;
-        player.transform.position = new Vector3(-2.85f, .03f, -3.51f);
+        player.transform.position = new Vector3(4.26f, .03f, -4.15f);
         body.enabled = true;
         MainMenuFlowTests.LookAt(player, shop.GetComponent<Collider>().bounds.center);
         Physics.SyncTransforms();
@@ -98,6 +98,42 @@ public sealed class ConsoleDocumentTests
     }
 
     [UnityTest]
+    public IEnumerator ServiceHoodCanBeOpenedReversedAndClosedAboveTheDoors()
+    {
+        yield return Load(new WorkshopProgress { version = 2, nextOrder = "A-001", hasSolderingStation = true });
+        var hood = GameObject.Find("Крышка привода").GetComponent<BoxCollider>();
+        var lamps = hood.GetComponentsInChildren<Light>();
+        var body = player.GetComponent<CharacterController>();
+        body.enabled = false;
+        player.transform.position = new Vector3(2.3f,.04f,-4.36f);
+        body.enabled = true;
+        IEnumerator ClickHood()
+        {
+            Physics.SyncTransforms();
+            MainMenuFlowTests.LookAt(player, hood.bounds.center);
+            yield return null;
+            yield return PlayInput.Click();
+        }
+        Assert.AreEqual(2, lamps.Length);
+        Assert.IsFalse(lamps[0].enabled);
+        yield return ClickHood();
+        yield return new WaitForSeconds(.23f);
+        Assert.That(Quaternion.Angle(hood.transform.localRotation,Quaternion.identity),Is.InRange(2f,113f));
+        yield return ClickHood();
+        yield return new WaitForSeconds(.71f);
+        Assert.That(Quaternion.Angle(hood.transform.localRotation,Quaternion.identity),Is.LessThan(.1f));
+        yield return ClickHood();
+        yield return new WaitForSeconds(.71f);
+        Assert.That(Quaternion.Angle(hood.transform.localRotation,Quaternion.identity),Is.EqualTo(114f).Within(.1f));
+        foreach(var light in lamps) Assert.IsTrue(light.enabled);
+        yield return ClickHood();
+        yield return new WaitForSeconds(.71f);
+        foreach(var light in lamps) Assert.IsFalse(light.enabled);
+        Assert.That(session.Window.DoorOpenness,Is.Zero);
+        Assert.IsNull(session.ActiveOrder);
+    }
+
+    [UnityTest]
     public IEnumerator TwoDeliveryRoutesAndLowArchiveKeepTheEntranceClear()
     {
         yield return Load(new WorkshopProgress { version = 2, nextOrder = "Z-001",
@@ -106,23 +142,32 @@ public sealed class ConsoleDocumentTests
         var gate = session.Transport.Reception;
         Assert.That(gate.position.y, Is.InRange(0f,.03f));
         Assert.That(GameObject.Find("Under belt"), Is.Null);
-        Assert.That(GameObject.Find("Suitcase stand").transform.position.x, Is.GreaterThan(-2.0f));
+        var stand = GameObject.Find("Suitcase stand").GetComponent<BoxCollider>();
+        float entryX = session.Opening.CorridorStart.position.x;
+        Assert.That(stand.transform.position.x + stand.size.x * .5f, Is.LessThan(entryX - .71f));
         var left = GameObject.Find("Левая створка").transform;
         var right = GameObject.Find("Правая створка").transform;
         float until = Time.time + 7;
         while (!session.ParcelAtWindow && Time.time < until)
         {
             Assert.That(session.Window.DoorOpenness,Is.Zero);
-            Assert.That(left.localPosition.z,Is.Zero);
-            Assert.That(right.localPosition.z,Is.Zero);
+            Assert.That(left.localPosition, Is.EqualTo(Vector3.zero));
+            Assert.That(right.localPosition, Is.EqualTo(Vector3.zero));
             yield return null;
         }
         Assert.That(session.ParcelAtWindow, Is.True,session.Window.ParcelStatus);
         var capsule = GameObject.Find("TweezersParcel").GetComponent<Collider>();
         var archive = GameObject.Find("Картотека Бориса").GetComponent<Collider>();
-        Assert.That(capsule.bounds.center.z, Is.LessThan(shop.transform.position.z));
-        Assert.That(shop.transform.position.z, Is.LessThan(gate.position.z));
-        Assert.That(archive.bounds.center.z, Is.GreaterThan(gate.position.z));
+        var cradle = GameObject.Find("Откидная колыбель").transform;
+        var seat = GameObject.Find("Амортизатор приёмника").transform;
+        Assert.That(Quaternion.Angle(cradle.localRotation,Quaternion.identity),Is.EqualTo(39f).Within(.2f));
+        Assert.That(Vector3.Distance(seat.position, capsule.transform.position),Is.LessThan(.002f));
+        Assert.NotNull(GameObject.Find("Лампа Бориса"));
+        Assert.IsNull(GameObject.Find("Разделители и бланки"));
+        Assert.That(capsule.bounds.center.x, Is.GreaterThan(shop.transform.position.x));
+        Assert.That(shop.transform.position.x, Is.GreaterThan(gate.position.x));
+        Assert.That(archive.bounds.center.x, Is.LessThan(gate.position.x));
+        Assert.That(archive.bounds.min.x, Is.GreaterThan(entryX + .71f));
         Assert.That(archive.bounds.center.y, Is.LessThan(shop.transform.position.y));
         Assert.That(GameObject.Find("Заказ A-001"),Is.Not.Null);
         Assert.That(GameObject.Find("Заказ B-001"),Is.Not.Null);
@@ -131,7 +176,7 @@ public sealed class ConsoleDocumentTests
         yield return new WaitForSeconds(1f);
         var body = player.GetComponent<CharacterController>();
         body.enabled = false;
-        player.transform.position = new Vector3(-3.72f,.04f,1.81f);
+        player.transform.position = new Vector3(-1.06f, .04f, -5.02f);
         body.enabled = true;
         MainMenuFlowTests.LookAt(player,archive.bounds.center);
         Physics.SyncTransforms();
@@ -142,6 +187,79 @@ public sealed class ConsoleDocumentTests
         Assert.That(first.position.y,Is.GreaterThan(archive.transform.position.y+.22f));
         Assert.That(session.ActiveOrder,Is.Null);
         Assert.That(session.CompletedOrders,Is.EqualTo(2));
+    }
+
+    [UnityTest]
+    public IEnumerator WestWallKeepsTheBareBenchUntilTheFirstCompletedOrder()
+    {
+        yield return Load(new WorkshopProgress { version = 2, nextOrder = "A-001", hasSolderingStation = true });
+        var stock = GameObject.Find("Stock").transform;
+        Assert.IsTrue(stock.Find("Stock_oak").GetComponent<MeshRenderer>().enabled);
+        Assert.IsFalse(stock.Find("Пополнение склада • C-07").gameObject.activeInHierarchy);
+        Assert.IsNotNull(GameObject.Find("Station_oak"));
+        Assert.IsNull(GameObject.Find("Плафон 2А"));
+        Assert.IsNull(GameObject.Find("Доска • рама на роликах"));
+        Assert.IsNull(GameObject.Find("Fitout_glass"));
+    }
+
+    [UnityTest]
+    public IEnumerator CoastalAisleConnectsIntakeToStockAndPrecisionBench()
+    {
+        yield return Load(new WorkshopProgress { version = 2, nextOrder = "B-001",
+            hasSolderingStation = true, completedOrderIds = new[] { "A-001" }, completedOrders = 1 });
+        var bay = session.Window.transform;
+        var line = bay.Find("OutsideArrival");
+        var gate = session.Transport.Reception;
+        Assert.That(bay.position.z, Is.EqualTo(session.Opening.EntryDoor.transform.position.z).Within(.25f));
+        Assert.That(line.position.z, Is.LessThan(bay.position.z - 5));
+        Assert.That(gate.position.x, Is.EqualTo(line.position.x).Within(.01f));
+        Assert.That(gate.position.z, Is.GreaterThan(bay.position.z + 1));
+        var stock = GameObject.Find("Stock").transform;
+        var motors = GameObject.Find("Motor spares").transform;
+        var fine = GameObject.Find("Точная механика • стол 15А").transform;
+        Assert.IsTrue(stock.Find("Пополнение склада • C-07").gameObject.activeInHierarchy);
+        var lens = GameObject.Find("Fitout_glass").GetComponent<MeshRenderer>();
+        Assert.That(lens.enabled && lens.sharedMaterial.shader.isSupported,Is.True);
+        Assert.That(lens.bounds.size.x,Is.LessThan(.23f));
+        Assert.That(lens.bounds.center.y,Is.InRange(1.1f,1.3f));
+        Assert.IsTrue(stock.Find("Stock_oak").GetComponent<MeshRenderer>().enabled);
+        foreach (var unit in new[] { stock, motors, fine })
+            Assert.That(unit.position.x, Is.LessThan(-4.5f), unit.name);
+        Assert.That(stock.position.z, Is.LessThan(motors.position.z));
+        Assert.That(motors.position.z, Is.LessThan(fine.position.z));
+
+        var body = player.GetComponent<CharacterController>();
+        void Walk(float x, float z)
+        {
+            var target = new Vector3(x, body.transform.position.y, z);
+            body.Move(target - body.transform.position);
+            Assert.That(Vector3.Distance(target, body.transform.position), Is.LessThan(.12f), $"Aisle to {target}");
+        }
+        Walk(-2.72f,-4.15f);
+        Walk(-2.72f,.84f);
+        Walk(-3.12f,.84f);
+        yield return null;
+        IEnumerator Use(Collider target)
+        {
+            MainMenuFlowTests.LookAt(player, target.bounds.center);
+            yield return null;
+            yield return PlayInput.Click();
+        }
+        var handle = GameObject.Find("Доска • рама на роликах").GetComponent<Collider>();
+        float start = handle.bounds.center.z;
+        yield return Use(handle);
+        yield return new WaitForSeconds(.8f);
+        Assert.That(handle.bounds.center.z, Is.LessThan(start - .36f));
+        yield return Use(handle);
+        yield return new WaitForSeconds(.8f);
+        Assert.That(handle.bounds.center.z, Is.EqualTo(start).Within(.01f));
+        var shade = GameObject.Find("Плафон 2А").GetComponent<Collider>();
+        var lamp = shade.GetComponentInChildren<Light>();
+        Assert.That(lamp.enabled, Is.True);
+        yield return Use(shade);
+        Assert.That(lamp.enabled, Is.False);
+        yield return Use(shade);
+        Assert.That(lamp.enabled, Is.True);
     }
 
     IEnumerator Approach()

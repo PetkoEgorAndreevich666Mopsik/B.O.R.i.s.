@@ -90,7 +90,7 @@ namespace BORis
             {
                 if (mouse.rightButton.isPressed || (SettingsMenu.ToggleHoldEnabled ? pressed : !held))
                     benchDriver.End();
-                else benchDriver.Hold(Dt);
+                else benchDriver.HoldFromInput(Dt);
                 if (!TurningDriver)
                 {
                     Commit();
@@ -107,7 +107,6 @@ namespace BORis
             {
                 benchDriver.Select(view);
                 benchDriver.FollowPointer(pointer);
-                WorkshopAudio.Play(WorkshopSound.ToolPickUp, .2f);
                 return true;
             }
             if (!rig.Fasteners.TryGetValue(hover, out var screw) || !screw.isActiveAndEnabled)

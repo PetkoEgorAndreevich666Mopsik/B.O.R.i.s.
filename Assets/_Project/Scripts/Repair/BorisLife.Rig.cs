@@ -5,23 +5,24 @@ namespace BORis
 {
     public sealed partial class BorisLife
     {
-        const float WristOffset = .179f;
         const float ShoulderX = .544f, ArmLength = .313f;
 
         sealed class Side
         {
             public bool connected = true, legConnected = true;
             public float probe, balance;
-            public Transform plug, legPlug, enamelFace, hipSeat, isolator;
+            public Transform plug, legPlug, enamelFace, thumbFace, hipSeat, isolator;
             public LineRenderer legFeed;
             public LimbLoom armLoom, legLoom;
             public Renderer loadPad, stepPad;
             public LoomRun driverRun;
-            public Transform eye, ear, thigh, shin, knee, foot, upper, forearm, elbow, palm, finger, pad, panel, bed;
+            public Transform eye, ear, thigh, shin, knee, foot, upper, forearm, elbow, palm, panel, bed;
             public Renderer pickup, sent, back, sole, handle;
-            public Transform wrist, wide, slim;
-            public readonly Transform[] pads = new Transform[2];
-            public readonly Transform[] jaws = new Transform[2];
+            public Transform wrist, wide, slim, shoulderCap;
+            public Transform wristFork, wristCross, wristRocker;
+            public readonly Digit[] fingers = new Digit[4];
+            public Transform saddle, thumb, thumbEnd, heel;
+            public int handSign;
         }
 
         readonly Side[] limbs = { new(), new() };
@@ -35,6 +36,7 @@ namespace BORis
         {
             body = Child(transform, "Chassis", default);
             head = Child(body, "Neck", default);
+            BuildLidRacks();
             BuildShell();
             for (int i=0; i<2; i++) BuildSide(limbs[i], 2*i-1);
             DressLooms();
@@ -45,7 +47,7 @@ namespace BORis
             var root = Child(transform, s < 0 ? "Left of frame" : "Right of frame", default);
             BuildShellSide(part,s);
             BuildArm(part, root, s);
-            BuildLeg(part,root);
+            BuildLeg(part,root,s);
             PrepareInspection(part,s);
 
             Piece(root,"Rail",new(s*1.57f,.486f,PanelZ),new(1.52f,.079f,.19f),steel);
@@ -53,7 +55,7 @@ namespace BORis
             Piece(root,"Stand",new(1.63f*s,.222f,PanelZ),new(.168f,.45f,.17f),dark);
             part.bed = Piece(root,"Rubber rest",default,new(.576f,.07f,.134f),rubber);
             part.panel = Child(root,"Panel",default);
-            Piece(part.panel,"Lip",default,new(.58f,.462f,.088f),cream);
+            part.thumbFace = Piece(part.panel,"Lip",default,new(.58f,.462f,.088f),cream);
             part.enamelFace = Piece(part.panel,"Enamel",new(0,0,-.044f),new(.518f,.399f,.021f),enamel);
             for (int j=-1; j<=1; j+=2)
                 Disc(part.panel,"Rivet",new(.208f*s,j*.149f,-.064f),.037f,.011f,brass);
@@ -138,26 +140,12 @@ namespace BORis
                 part.bed.localScale = new(.576f,.049f-give,.134f);
                 CatchEdge(part, s, near);
                 bool confirmed = branch.DrivePowered && (part.probe>0 ?
-                    Quaternion.Angle(part.finger.localRotation,Quaternion.Euler(17,0,0))<.1f :
-                    power.Awake && near && grip>=Clamp && BothPadsSeated(part));
+                    ProbeReached(part) :
+                    power.Awake && near && grip>=Clamp && GripSeated(part));
                 part.back.sharedMaterial = confirmed ? glow : dark;
                 RouteArm(part,s,branch,command,confirmed);
             }
             if (inspection.gameObject.activeSelf) ShowLooms(power);
-        }
-
-        // Test the working face of each rubber pad against the enamel.
-        // The outside lip of the panel and the motor command cannot close it.
-        static bool BothPadsSeated(Side part)
-        {
-            foreach (var pad in part.pads)
-            {
-                var face = part.enamelFace;
-                var p = face.InverseTransformPoint(pad.TransformPoint(0,0,.5f));
-                if (Mathf.Abs(p.z+.5f)*face.localScale.z>.001f || Mathf.Abs(p.y)>.5f ||
-                    (Mathf.Abs(p.x)-.5f)*face.localScale.x>=pad.localScale.x*.5f) return false;
-            }
-            return true;
         }
 
         void CatchEdge(Side part, int s, bool near)
@@ -168,35 +156,26 @@ namespace BORis
             float flexion = Ease(part.probe,0,.42f) - Ease(part.probe,.62f,1.1f);
             float balance = Mathf.Max(near ? 0 : part.balance, .59f*flexion);
             float raise = Ease(t,0,.40f);
-            float reach = Ease(t,.195f,.52f);
+            float reach = Ease(t,.186f,.60f);
             float lower = Ease(t,.46f,Touch);
-            float swing = Ease(t,0,.20f) - Ease(t,.34f,.495f);
-            float offer = Ease(t,.115f,.43f);
+            float swing = Ease(t,0,.20f) - Ease(t,.34f,.55f);
+            float offer = Ease(t,.23f,.55f);
 
             // Keep the fingers inside the stop until they are high enough. The off hand
             // follows the weight transfer with a small counter-swing, then relaxes again.
-            Vector3 rest = body.TransformPoint(s*.592f,-.376f+.430f*balance,-.191f-.304f*balance);
+            float outward = .080f*swing+.093f*Mathf.Sin(Mathf.PI*balance);
+            Vector3 rest = body.TransformPoint(s*(.542f+outward),-.376f+.430f*balance,-.075f-.304f*balance);
             Vector3 edge = part.panel.position + new Vector3(-s*.222f,.239f,0);
-            Vector3 wrist = Vector3.Lerp(rest,edge + new Vector3(-s*WristOffset,.048f,0),reach);
-            wrist.y = Mathf.Lerp(rest.y,edge.y+.048f,raise) + .158f*(raise-lower);
-            wrist.z = Mathf.Lerp(rest.z,edge.z,Ease(t,0,.25f)) - .094f*swing;
-            float turn = Mathf.Lerp(87-23*balance,0,offer);
-            float span = Mathf.Lerp(.094f,WristOffset,offer);
-            var offset = Quaternion.Euler(0,0,-s*turn) * new Vector3(s*span,0,0);
-            offset.z -= .171f*swing+.137f*balance;
-            var bridge = offset + Vector3.back*(offer*.064f);
-            var carrier = near ? Quaternion.identity : body.rotation;
-            var socket = carrier*Quaternion.FromToRotation(Vector3.right*s,bridge);
-            part.palm.position = wrist + carrier*(offset - Vector3.up*.048f);
-            var cuff = slimGrip ? part.slim : part.wide;
-            cuff.SetPositionAndRotation(wrist + carrier*bridge*.5f,socket);
-            cuff.localScale = new((bridge.magnitude-.080f)/.083f,1,1);
-            part.palm.rotation = carrier*Quaternion.Euler(0,-s*27*(1-offer),-s*9*(1-offer));
-            part.wrist.position = wrist;
-            part.wrist.rotation = socket;
+            // The grip is a rigid casting. Approach from in front of the stop,
+            // then rotate into the exact contact pose before lowering the pads.
+            Vector3 target = edge + part.wrist.localPosition;
+            Vector3 wrist = Vector3.Lerp(rest,target,reach);
+            wrist.y = Mathf.Lerp(rest.y,target.y,raise) + .158f*(raise-lower);
+            wrist.z = Mathf.Lerp(rest.z,target.z,Ease(t,0,.25f)) - .195f*swing;
+            BendArm(part,s,wrist,offer,reach);
             float open = Ease(t,.16f,.46f) - Ease(t,Touch,Clamp);
-            PoseFingers(part,30*open-25*(1-offer)+42*flexion);
-            BendArm(part,s);
+            // Tuck the thumb behind the workpiece before the wrist flexes.
+            PoseFingers(part,open,1-offer,flexion,1-Ease(t,.153f,.314f));
         }
 
         void PlantFoot(Side part, int s, bool near, float load, RobotPower power)
@@ -221,7 +200,7 @@ namespace BORis
             part.hipSeat.position = hip + body.forward*.03f;
             Link(part.isolator,hip+body.up*.024f,body.TransformPoint(s*.19f,-.286f,0));
             Joint(part.thigh,part.shin,part.knee,hip,
-                part.foot.TransformPoint(0,.137f,0), Vector3.back, .326f);
+                part.foot.TransformPoint(0,.137f,0), Vector3.back, LegLength);
             part.knee.rotation = Quaternion.Slerp(part.thigh.rotation,part.shin.rotation,.5f);
             RouteLeg(part,s,power,contact);
         }

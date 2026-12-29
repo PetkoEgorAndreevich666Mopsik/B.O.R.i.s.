@@ -108,7 +108,7 @@ public sealed partial class BobWorkshopInteractionTests
         yield return new WaitUntil(() => session.ParcelAtWindow, System.TimeSpan.FromSeconds(12),
             () => Assert.Fail(session.Window.ParcelStatus));
         var capsule = GameObject.Find("SpareGearParcel").GetComponent<Collider>();
-        Assert.That(capsule.bounds.center.z, Is.LessThan(session.Window.transform.position.z - 2f));
+        Assert.That(capsule.bounds.center.x, Is.GreaterThan(session.Window.transform.position.x + 2f));
         yield return Approach(capsule.bounds.center + session.Window.transform.forward*1.52f,capsule);
         yield return PlayInput.Click();
         yield return new WaitForSeconds(1f);

@@ -40,6 +40,18 @@ namespace BORis
             return b;
         }
 
+        Mesh BakeMesh(string label,Batch b)
+        {
+            var mesh=new Mesh { name=label };
+            if(b.points.Count>65534) mesh.indexFormat=IndexFormat.UInt32;
+            mesh.SetVertices(b.points);mesh.SetNormals(b.normals);mesh.SetUVs(0,b.uv);
+            mesh.SetTriangles(b.indices,0);
+            mesh.RecalculateTangents();
+            mesh.UploadMeshData(true);
+            owned.Add(mesh);
+            return mesh;
+        }
+
         Transform Finish(string label,Transform parent,Vector3 pivot=default)
         {
             var root=new GameObject(label).transform;
@@ -49,13 +61,7 @@ namespace BORis
             {
                 var m=item.Key;
                 var b=item.Value;
-                var mesh=new Mesh { name=label+" / "+m.name };
-                if(b.points.Count>65534) mesh.indexFormat=IndexFormat.UInt32;
-                mesh.SetVertices(b.points);mesh.SetNormals(b.normals);mesh.SetUVs(0,b.uv);
-                mesh.SetTriangles(b.indices,0);
-                mesh.RecalculateTangents();
-                mesh.UploadMeshData(true);
-                owned.Add(mesh);
+                var mesh=BakeMesh(label+" / "+m.name,b);
                 var node=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
                 node.transform.SetParent(root,false);
                 node.transform.localPosition=-pivot;

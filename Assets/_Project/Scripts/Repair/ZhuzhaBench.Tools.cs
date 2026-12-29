@@ -115,18 +115,18 @@ namespace BORis
             DropDriver();
             StowTool();
             if (putBack) return;
+            var aim = OverPaper ? (Vector2)view.ViewportToScreenPoint(new Vector3(.56f,.43f)) : pointer;
             if (takeBrush)
             {
                 cleaningBrush.Select(view);
-                cleaningBrush.FollowPointer(pointer);
+                cleaningBrush.FollowPointer(aim);
                 AlignTools();
             }
             else
             {
                 tweezers.Take(view);
-                tweezers.Drag(pointer);
+                tweezers.Drag(aim);
             }
-            WorkshopAudio.Play(WorkshopSound.ToolPickUp, .2f);
         }
 
         bool HandleTools(Mouse mouse, Keyboard keys)
@@ -142,8 +142,10 @@ namespace BORis
                 return true;
             }
 
-            if (Brushing) cleaningBrush.FollowPointer(pointer);
-            if (UsingTweezers)
+            // A UI press is delivered on release. Keep the outgoing tool at
+            // the workpiece while the mouse travels over the tool slots.
+            if (Brushing && !OverPaper) cleaningBrush.FollowPointer(pointer);
+            if (UsingTweezers && !OverPaper)
             {
                 if (OverTip) tweezers.At(rig.LineTip, false);
                 else tweezers.Drag(pointer);

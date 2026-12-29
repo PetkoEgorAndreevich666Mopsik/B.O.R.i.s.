@@ -3,7 +3,7 @@ using UnityEngine;
 namespace BORis
 {
     [RequireComponent(typeof(AudioSource))]
-    public sealed class SolderingTool : RepairTool
+    public sealed partial class SolderingTool : RepairTool
     {
         [SerializeField] WorkshopSession session;
         [SerializeField] AudioClip solderSound;
@@ -26,6 +26,8 @@ namespace BORis
 
         protected override void Awake()
         {
+            // RepairTool stores this pose for pickup and return.
+            if (GetComponentInParent<Workbench>() is { } bench) FitRest(bench.transform);
             base.Awake();
             audioSource = GetComponent<AudioSource>();
             audioSource.playOnAwake = false;
@@ -90,10 +92,10 @@ namespace BORis
             var player = view.GetComponentInParent<PlayerController>();
             queryMask = player != null ? ~(1 << player.gameObject.layer) : ~0;
             SetColliders(false);
+            if (!HitsJoint(pointer,out _)) { End(); return false; }
+            StartApproach(camera);
             Drag(pointer);
-            if (!HasContact) { End(); return false; }
-            WorkshopAudio.Play(WorkshopSound.ToolPickUp, .13f, transform.position);
-            return true;
+            return IsActive;
         }
 
         bool HitsJoint(Vector2 pointer, out RaycastHit hit) =>
@@ -113,8 +115,8 @@ namespace BORis
         {
             if (!IsAvailable || Target == null || repair == null || view == null || !repair.CanSolder(Target, session, out _)) { End(); return; }
             bool hadContact = HasContact;
-            HasContact = HitsJoint(pointer, out RaycastHit hit);
-            if (!HasContact)
+            HasContact = false;
+            if (!HitsJoint(pointer, out RaycastHit hit))
             {
                 if (hadContact) StopHeating();
                 // Lift the tip towards the camera while keeping its screen position under the cursor.
@@ -126,8 +128,14 @@ namespace BORis
             }
             float position = Mathf.Clamp01(Target.PositionOnSeam(hit.point));
             Vector3 tip = Target.PointOnSeam(position) - Target.transform.forward * .006f;
+            // Lay the barrel across the seam. Leave the tip and the next
+            // unheated segment visible beyond the operator's left thumb.
             transform.SetPositionAndRotation(tip,
-                Quaternion.LookRotation(hit.normal, view.transform.up) * Quaternion.Euler(60f, 0f, -25f));
+                Quaternion.LookRotation(hit.normal, view.transform.up) * Quaternion.Euler(53f, 0f, -51f));
+            // Never bridge a stroke from the pickup click. The first sample
+            // after landing establishes a new baseline at the actual tip.
+            if (IsApproaching) return;
+            HasContact = true;
             int added = 0;
             if (hadContact)
             {

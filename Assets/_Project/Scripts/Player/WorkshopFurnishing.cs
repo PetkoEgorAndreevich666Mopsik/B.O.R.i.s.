@@ -14,32 +14,20 @@ namespace BORis
         readonly Dictionary<Material, List<int>> faces = new();
         Material oak, frame, door, red, steel, brass, shadow, paper, winding, lens;
 
-        internal static void Build(Transform parent, Material oak)
+        internal static void Build(Transform parent, Material oak, bool openRack)
         {
             if (parent.GetComponent<WorkshopFurnishing>()) return;
-            Transform room = null, storage = null, opening = null, bench = null;
+            Transform room = null, storage = null, bench = null;
             foreach (var root in parent.gameObject.scene.GetRootGameObjects())
             {
                 if (root.TryGetComponent<CoastalWeather>(out _)) room = root.transform.Find("Workshop");
                 if (root.name == "Existing workshop fittings") storage = root.transform.Find("Storage");
-                if (root.TryGetComponent<WorkshopSession>(out _)) opening = root.transform.Find("Workshop opening");
                 if (root.TryGetComponent<Workbench>(out _)) bench = root.transform;
             }
             if (!room || !room.Find("Stock")) return;
-            // The open suitcase sits below the original ventilation switch.
-            // Keep both the control and its sign on the entry side of the lid.
-            var vent = storage ? storage.Find("Ventilation switch") : null;
-            if (vent)
-            {
-                var adjustment = Vector3.right * (-1.18f - vent.position.x);
-                vent.position += adjustment;
-                room.Find("Switch legend vent").position += adjustment;
-            }
             var kit = parent.gameObject.AddComponent<WorkshopFurnishing>();
             kit.Palette(oak);
-            kit.RearWall(room, storage, opening);
-            foreach (Transform item in room)
-                if (item.name == "Parts locker") kit.Locker(item);
+            kit.SideWalls(room, storage, openRack);
             kit.Calibration(room.Find("Calibration station"));
             if (bench) kit.Bench(bench);
             kit.vertices.TrimExcess();
@@ -225,118 +213,91 @@ namespace BORis
             Box(door,x-.022f,y-.004f,z-.009f,.055f,.003f,.003f);
         }
 
-        void Locker(Transform locker)
+        void SideWalls(Transform room, Transform storage, bool openRack)
         {
-            ReplaceShell(locker);
-            // Three independent carcasses at the original collider positions.
-            Box(shadow,0,.07f,0,.59f,.14f,.99f,.018f);
-            Box(frame,0,1.117f,0,.694f,2.05f,1.127f,.024f);
-            Box(shadow,-.348f,1.116f,0,.019f,1.946f,1.05f);
-            bool center = Mathf.Abs(locker.position.z+3.18f) < .3f;
-            for (int i = 0; i < 6; i++)
-            {
-                float y = .302f+.325f*i;
-                Box(center ? red : door,-.375f,y,0,.054f,.316f,1.028f,.011f);
-                Box(steel,-.402f,y+.146f,0,.009f,.008f,.992f,.002f);
-                foreach (int end in new[]{-1,1})
-                    Rod(steel,new(-.4f,y+.103f,end*.46f),new(-.412f,y+.103f,end*.46f),.012f,6);
-                Box(brass,-.405f,y-.055f,-.341f,.012f,.075f,.18f,.004f);
-                Box(paper,-.412f,y-.055f,-.341f,.004f,.058f,.16f);
-                Box(door,-.415f,y-.046f,-.353f,.003f,.006f,.113f);
-                foreach (int s in new[] {-1,1})
-                    Rod(steel,new(-.399f,y+.038f,.18f*s),new(-.462f,y+.038f,.18f*s),.021f);
-                Box(steel,-.464f,y+.038f,0,.045f,.05f,.423f,.013f);
-                Box(frame,-.461f,y+.018f,0,.04f,.028f,.32f,.008f);
-                if (i != 5) continue;
-                Rod(steel,new(-.40f,y,.387f),new(-.417f,y,.387f),.037f,20);
-                Box(shadow,-.419f,y,.387f,.005f,.034f,.006f);
-            }
-            Box(steel,0,2.143f,0,.718f,.024f,1.138f,.008f);
-            for (int end = -1; end<=1; end+=2)
-            {
-                Box(door,-.349f,1.112f,end*.536f,.032f,2.001f,.048f,.011f);
-                for (int j=0;j<5;j++)
-                    Rod(steel,new(-.361f,.162f+j*.478f,end*.536f),new(-.378f,.162f+j*.478f,end*.536f),.014f,6);
-            }
-            Batch("Parts locker · enamel drawers",locker);
-        }
-
-        void RearWall(Transform room, Transform storage, Transform opening)
-        {
-            // The Store pivot is at the back rail. The 870 mm deep occupied
-            // footprint is centred on (1.42,-6.11), clear of the case trolley.
             var stock = room.Find("Stock");
-            stock.SetPositionAndRotation(new(1.42f,0,-6.57f), Quaternion.Euler(0,180,0));
             ReplaceShell(stock);
-            Stock(stock);
+            if (!openRack) Stock(stock);
 
             var motors = room.Find("Motor spares");
-            motors.SetPositionAndRotation(new(3.75f,0,-6.15f), Quaternion.Euler(0,-90,0));
             ReplaceShell(motors);
             var basePoint = new GameObject("Motor service").transform;
             basePoint.SetParent(transform,false);
             basePoint.SetPositionAndRotation(motors.position, stock.rotation);
             Motors(basePoint);
 
-            // The clock and its two independent world canvases move together.
             var clock = room.Find("Shift panel");
-            Vector3 delta = new Vector3(3.83f,3.16f,-6.456f) - clock.position;
-            clock.position += delta;
-            room.Find("Shift clock").position += delta;
-            room.Find("Stencil shift").position += delta;
             clock.Find("Housing").GetComponent<Renderer>().sharedMaterial = frame;
             clock.Find("Bezel").GetComponent<Renderer>().sharedMaterial = steel;
-            var shelf = room.Find("Parts shelf");
-            shelf.SetPositionAndRotation(new(3.75f,2.12f,-6.26f),Quaternion.Euler(0,-90,0));
-            shelf.GetComponent<Renderer>().sharedMaterial = oak;
-            room.Find("Ceiling diffusers/Service strip").SetPositionAndRotation(
-                new(3.75f,2.064f,-6.06f),shelf.rotation);
-            if (opening) opening.Find("Parts shelf downlight").position = new(3.75f,2.025f,-6.06f);
-            if (storage) ExtractionBay(storage,room);
+            room.Find("Parts shelf").GetComponent<Renderer>().sharedMaterial = oak;
+            if (!storage) return;
+            Place(storage.Find("Pegboard"),basePoint,new(0,1.197f,.321f));
+            Place(storage.Find("Upper spare parts case"),basePoint,new(-.42f,2.16f,.11f));
+            Place(storage.Find("Spare parts case"),basePoint,new(.42f,2.16f,.11f));
+            ExtractionBay(storage,room);
+        }
+
+        void Place(Transform item, Transform station, Vector3 local)
+        {
+            item.SetPositionAndRotation(station.TransformPoint(local),station.rotation);
+            foreach (var renderer in item.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                var mats = renderer.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                    if (mats[i].name.Contains("Enamel")) mats[i] = door;
+                    else if (mats[i].name.Contains("Frame")) mats[i] = frame;
+                renderer.sharedMaterials = mats;
+            }
         }
 
         void ExtractionBay(Transform storage, Transform room)
         {
-            // Keep the extractor's particle emitter with its intake, and the
-            // switch on the wall above the cart. Spare cases rest on the shelf.
-            void Place(string name, float x, float y, float z)
-            {
-                var item = storage.Find(name);
-                item.position = new(x,y,z);
-                foreach (var renderer in item.GetComponentsInChildren<MeshRenderer>(true))
-                {
-                    var mats = renderer.sharedMaterials;
-                    for (int i = 0; i < mats.Length; i++)
-                        if (mats[i].name.Contains("Enamel")) mats[i] = door;
-                        else if (mats[i].name.Contains("Frame")) mats[i] = frame;
-                    renderer.sharedMaterials = mats;
-                }
-            }
-            // Reuse the spare-parts shelf and both original brackets as one bay.
-            Vector3 offset = new Vector3(5.34f,2.264f,-6.302f)-storage.Find("Shelf near bench").position;
-            foreach (Transform item in storage)
-                if (item.name == "Shelf bracket" || item.name == "Shelf near bench") item.position += offset;
-            storage.Find("Shelf near bench").GetComponent<Renderer>().sharedMaterial = oak;
-            Place("Under-shelf fixture",5.34f,2.173f,-6.125f);
-            room.Find("Task lights/Shelf diffuser").position = new(5.34f,2.227f,-6.176f);
-            Place("PartsRack",5.34f,1.006f,-6.37f);
-            Place("PowerStrip",5.34f,1.529f,-6.474f);
-            Place("Solder fume extractor",5.34f,2.69f,-6.439f);
-            Place("Pegboard",3.75f,1.197f,-6.471f);
-            Place("Upper spare parts case",3.33f,2.16f,-6.26f);
-            Place("Spare parts case",4.17f,2.16f,-6.26f);
-
             var counter = new GameObject("Ventilation bench").transform;
             counter.SetParent(transform,false);
-            counter.SetPositionAndRotation(new(5.34f,0,-6.15f),Quaternion.Euler(0,180,0));
+            counter.SetPositionAndRotation(new(6.12f,0,-2.43f),Quaternion.Euler(0,90,0));
+
+            // Three lower cabinets, two on top. Keep the first counter clear
+            // so the ventilation switch remains accessible from the aisle.
+            const float pitch = .83f, first = 1.12f;
+            for (int i = 0; i < 3; i++)
+            {
+                var drawers = storage.Find("Drawer bank " + (i+1));
+                drawers.localScale = new(.78f,1,1);
+                Place(drawers,counter,new(first+i*pitch,0,.17f));
+            }
+            var shelf = storage.Find("Shelf near bench");
+            Vector3 ledge = new(0,2.264f,.26f);
+            int upper = 1;
+            foreach (Transform item in storage)
+            {
+                if (item.name == "Service spares")
+                {
+                    Place(item,counter,new(first+upper*pitch,.863f,.17f));
+                    upper++;
+                }
+                else if (item.name == "Shelf bracket")
+                    Place(item,counter,ledge + (item.localPosition - shelf.localPosition));
+            }
+            Place(shelf,counter,ledge);
+            shelf.GetComponent<Renderer>().sharedMaterial = oak;
+            room.Find("Task lights/Shelf diffuser").SetPositionAndRotation(
+                counter.TransformPoint(0,2.227f,.134f),counter.rotation);
+            storage.Find("Under-shelf fixture").SetPositionAndRotation(
+                counter.TransformPoint(0,2.173f,.083f),Quaternion.LookRotation(counter.TransformDirection(0,-1,.28f)));
+            Place(storage.Find("PartsRack"),counter,new(0,1.006f,.22f));
+            Place(storage.Find("PowerStrip"),counter,new(0,1.529f,.377f));
+            Place(storage.Find("Solder fume extractor"),counter,new(0,2.48f,.388f));
+
             var body = counter.gameObject.AddComponent<BoxCollider>();
             body.center = new(0,.50f,0);
             body.size = new(1.27f,1,.747f);
+            Box(frame,0,1.87f,.435f,1.275f,1.79f,.026f,.007f);
             Box(frame,0,.51f,0,1.27f,.89f,.732f,.024f);
             Box(shadow,0,.049f,0,1.16f,.098f,.66f,.013f);
             Box(oak,0,.966f,0,1.326f,.08f,.78f,.015f);
             for (int s = -1; s <= 1; s+=2)
             {
+                Box(frame,s*.47f,1.87f,.514f,.05f,1.77f,.132f,.007f);
                 float x = s*.301f;
                 Box(door,x,.51f,-.375f,.58f,.80f,.038f,.017f);
                 Pull(x,.785f,-.398f,.195f);
@@ -448,9 +409,19 @@ namespace BORis
                     Box(shadow,x,.225f+k*.042f,-.368f,.242f,.018f,.011f,.005f);
 
                 // The large motors are supported by their feet, low on the counter.
-                float r = j == 0 ? .168f : .142f;
+                float r = j == 0 ? .168f : j < 0 ? .129f : .149f;
                 Box(shadow,x,.912f,0,.405f,.024f,.497f,.008f);
                 Box(frame,x,.956f,0,.344f,.067f,.357f,.013f);
+                foreach (int side in new[]{-1,1})
+                {
+                    float foot=x+.147f*side;
+                    Box(door,foot,.952f,0,.069f,.038f,.43f,.006f);
+                    foreach (float end in new[]{-.19f,.19f})
+                    {
+                        Rod(shadow,new(foot,.97f,end),new(foot,.975f,end),.022f,12);
+                        Rod(steel,new(foot,.974f,end),new(foot,.989f,end),.013f,6);
+                    }
+                }
                 float h = .953f + r;
                 Rod(frame,new(x,h,.199f),new(x,h,-.145f),r,28);
                 for (int i = 0; i < 11; i++)
@@ -459,22 +430,26 @@ namespace BORis
                     Rod(door,new(x,h,z),new(x,h,z-.015f),r+.018f,24);
                 }
                 Rod(steel,new(x,h,-.142f),new(x,h,-.169f),r+.011f,24);
-                Rod(door,new(x,h,-.165f),new(x,h,-.204f),r,24);
+                Rod(j == -1 ? red : door,new(x,h,-.165f),new(x,h,-.204f),r,28);
                 Rod(steel,new(x,h,-.201f),new(x,h,-.222f),r*.56f,16);
                 Rod(shadow,new(x,h,-.22f),new(x,h,-.23f),r*.39f,16);
                 Rod(steel,new(x,h,-.228f),new(x,h,-.338f),r*.25f,16);
+                Box(frame,x,h+r*.253f,-.296f,.014f,.008f,.063f,.002f);
+                Rod(frame,new(x,h,-.338f),new(x,h,-.339f),r*.087f,16);
                 Box(door,x,h+r+.019f,.06f,.185f,.061f,.131f,.015f);
                 Box(brass,x,h+r+.052f,.06f,.107f,.009f,.071f);
                 for (int i=0; i<6; i++)
                 {
                     float a = Mathf.PI*i/3;
                     float px = x+Mathf.Sin(a)*r*.77f, py = h+Mathf.Cos(a)*r*.77f;
-                    Rod(steel,new(px,py,-.20f),new(px,py,-.217f),.014f,6);
+                    Rod(shadow,new(px,py,-.204f),new(px,py,-.207f),.018f,12);
+                    Rod(steel,new(px,py,-.206f),new(px,py,-.217f),.012f,6);
                 }
             }
             foreach (int s in new[]{-1,1})
             {
                 float x = .661f*s;
+                Box(frame,x,1.564f,.403f,.087f,1.025f,.094f,.007f);
                 Box(frame,x,2.052f,.111f,.056f,.057f,.479f,.007f);
                 Rod(frame,new(x,2.05f,-.079f),new(x,1.822f,.366f),.024f);
             }
@@ -657,8 +632,8 @@ namespace BORis
 
         void Bench(Transform bench)
         {
-            // Tint the existing imported frame without replacing the table or
-            // changing the physical floor used by CarryVolume and RobotTransport.
+            // Keep the original functional parts in place, preserving
+            // the physical floor used by CarryVolume and RobotTransport.
             var model = bench.Find("WorkbenchModel/BlenderMesh");
             if (model)
             {
@@ -690,7 +665,7 @@ namespace BORis
                 switch (part.name)
                 {
                     case "Front edge": case "Side edge": renderer.enabled = false; break;
-                    case "Drawer case": renderer.sharedMaterial = frame; break;
+                    case "Drawer case": renderer.sharedMaterial = frame; renderer.enabled = false; break;
                     case "Tool drawer": renderer.sharedMaterial = red; renderer.enabled = moving; break;
                     case "Handle": renderer.sharedMaterial = steel; renderer.enabled = moving; break;
                     case "Label": renderer.enabled = moving; break;
@@ -706,70 +681,6 @@ namespace BORis
                     if (renderer.name == "Tray") renderer.sharedMaterial = frame;
                 }
             }
-            // An edge-glued apron and two replaceable vise shoes. Fasteners
-            // stop below the working plane, clear of the ramp and the drawer.
-            Box(oak,0,1.003f,-.953f,3.392f,.178f,.045f,.014f);
-            Box(oak,0,1.003f,.953f,3.392f,.178f,.045f,.014f);
-            var nicks = new System.Random(714);
-            for (int i=0;i<52;i++)
-            {
-                float px = (float)nicks.NextDouble()*2.88f-1.44f;
-                float w = .003f+.033f*(float)nicks.NextDouble();
-                float py = 1.062f+.017f*(float)nicks.NextDouble();
-                Box(i%5 == 0 ? brass : winding,px,py,-.976f,w,.003f,.002f);
-            }
-            for (int side=-1; side<=1; side+=2)
-            {
-                float x = side*1.03f;
-                Box(oak,side*1.701f,1.003f,0,.04f,.178f,1.923f,.013f);
-                Box(frame,side*1.428f,.167f,0,.123f,.139f,1.491f,.015f);
-                for (int j=0;j<3;j++)
-                {
-                    // Keep the complete original A-02 face and linkage free.
-                    if (side>0 && j==2) continue;
-                    float y = .374f+j*.212f;
-                    Box(red,x,y,-.893f,.774f,.19f,.044f,.012f);
-                    Pull(x,y+.028f,-.917f,.229f);
-                    Tag(x-side*.277f,y,-.92f);
-                }
-                Box(frame,x,.251f,-.39f,.856f,.043f,1.01f,.009f);
-                Box(steel,x,.93f,-.756f,.804f,.041f,.265f,.008f);
-                foreach (int end in new[] {-1,1})
-                {
-                    float xx=side*1.42f, zz=end*.7f;
-                    Box(frame,xx,.477f,zz,.164f,.838f,.167f,.016f);
-                    Box(door,xx,.135f,zz,.189f,.086f,.19f,.011f);
-                    Box(door,xx,.797f,zz,.203f,.188f,.204f,.012f);
-                    Box(shadow,xx,.037f,zz,.236f,.074f,.211f,.012f);
-                    Box(frame,side*1.619f,.997f,end*.982f,.184f,.164f,.026f,.01f);
-                    Box(door,side*1.718f,.997f,end*.841f,.026f,.164f,.268f,.01f);
-                    for (int j=0;j<2;j++)
-                    {
-                        float py=.958f+j*.079f;
-                        Rod(steel,new(side*1.619f,py,end*.991f),new(side*1.619f,py,end*1.004f),.02f,6);
-                        Rod(steel,new(side*1.726f,py,end*.79f),new(side*1.742f,py,end*.79f),.02f,6);
-                        Rod(steel,new(side*1.51f,.798f,end*(.654f+j*.09f)),new(side*1.535f,.798f,end*(.654f+j*.09f)),.023f,6);
-                    }
-                }
-            }
-            // Cross braces tie the legs together under a shallow oak shelf.
-            Box(oak,0,.226f,0,2.675f,.064f,1.416f,.011f);
-            for (int end=-1; end<=1; end+=2)
-            {
-                Box(frame,0,.169f,end*.704f,2.816f,.114f,.118f,.016f);
-                Box(door,0,.215f,end*.766f,2.659f,.022f,.013f,.005f);
-                Box(frame,0,.848f,end*.70f,2.84f,.133f,.174f,.022f);
-            }
-            // Stored screw clamp under the front left corner.
-            Box(door,-1.503f,.899f,-.872f,.111f,.046f,.181f,.012f);
-            Box(red,-1.503f,.818f,-.952f,.087f,.213f,.082f,.021f);
-            Box(red,-1.503f,.718f,-.881f,.088f,.072f,.217f,.016f);
-            Rod(steel,new(-1.503f,.566f,-.821f),new(-1.503f,.878f,-.821f),.019f,16);
-            for (int j=0;j<8;j++)
-                Rod(door,new(-1.503f,.594f+.011f*j,-.821f),new(-1.503f,.6f+.011f*j,-.821f),.022f);
-            Rod(steel,new(-1.503f,.569f,-.936f),new(-1.503f,.569f,-.736f),.012f);
-            Rod(brass,new(-1.503f,.559f,-.821f),new(-1.503f,.594f,-.821f),.033f);
-            Batch("Workbench · oak and oxide",bench);
         }
     }
 }

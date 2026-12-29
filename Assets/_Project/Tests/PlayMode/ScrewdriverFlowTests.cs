@@ -170,6 +170,7 @@ public sealed class ScrewdriverFlowTests
         Assert.That(tool.Target, Is.SameAs(screw));
         InputSystem.QueueStateEvent(mouse, new MouseState { position = Center, buttons = 1, scroll = new Vector2(0, -120) });
         yield return null; yield return null;
+        yield return PlayInput.WaitForThread(tool);
         Assert.That(screw.Tightness, Is.LessThan(1f));
         yield return Pointer(Center, false);
         Assert.That(tool.IsTurning, Is.False);
@@ -231,9 +232,38 @@ public sealed class ScrewdriverFlowTests
     }
 
     [UnityTest]
+    public IEnumerator ReleaseDuringPickupLeavesTheThreadAndSoundUntouched()
+    {
+        float previous = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1/30f;
+            var before = screw.Tightness;
+            var pose = screw.transform.localRotation;
+            var sound = tool.GetComponent<AudioSource>();
+            yield return Pointer(Center,true);
+            Assert.That(tool.Target,Is.SameAs(screw));
+            for (int i=0; i<7; ++i)
+            {
+                yield return null;
+                Assert.That(sound.isPlaying,Is.False);
+                Assert.That(screw.Tightness,Is.EqualTo(before));
+            }
+            yield return Pointer(Center,false);
+            yield return new WaitForSeconds(.7f);
+            Assert.That(tool.IsTurning,Is.False);
+            Assert.That(screw.transform.localRotation,Is.EqualTo(pose));
+            Assert.That(screw.Tightness,Is.EqualTo(before));
+            Assert.That(sound.isPlaying,Is.False);
+        }
+        finally { Time.captureDeltaTime = previous; }
+    }
+
+    [UnityTest]
     public IEnumerator PartialTurnSurvivesReleaseAndWorkbenchVisits()
     {
         yield return Pointer(Center, true);
+        yield return PlayInput.WaitForThread(tool);
         yield return new WaitForSeconds(.1f);
         yield return Pointer(Center, false);
         float progress = screw.Tightness;
@@ -302,6 +332,7 @@ public sealed class ScrewdriverFlowTests
         yield return Pointer(Center, true);
         yield return Pointer(Center + Vector2.right * 60f, true);
         yield return Pointer(Center + new Vector2(52f, 30f), true);
+        yield return PlayInput.WaitForThread(tool);
         Assert.That(screw.Tightness, Is.LessThan(1f));
         float progress = screw.Tightness;
         interaction.SendMessage("OnApplicationFocus", false);

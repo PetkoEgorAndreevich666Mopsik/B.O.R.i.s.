@@ -187,6 +187,9 @@ public sealed class BrushFlowTests
             yield return Pointer(head, true);
             yield return Pointer(head, false);
             Assert.That(interaction.Screwdriver.IsTurning, Is.True);
+            // Toggle mode keeps the capture through the empty reach. Only
+            // the second click after contact should leave a partial turn.
+            yield return PlayInput.WaitForThread(interaction.Screwdriver);
             yield return Pointer(head, true);
             yield return Pointer(head, false);
             Assert.That(interaction.Screwdriver.IsTurning, Is.False);

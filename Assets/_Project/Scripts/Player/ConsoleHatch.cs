@@ -19,7 +19,7 @@ namespace BORis
         {
             var root = new GameObject("ConsoleHatch");
             root.transform.SetParent(parent, false);
-            root.transform.SetPositionAndRotation(new(-4.898f,.278f,-3.65f),
+            root.transform.SetLocalPositionAndRotation(new(-4.898f,.278f,-3.65f),
                 Quaternion.LookRotation(Vector3.up, Vector3.right));
             var hatch = root.AddComponent<ConsoleHatch>();
             hatch.Paints();

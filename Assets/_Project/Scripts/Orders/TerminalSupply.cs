@@ -73,7 +73,10 @@ namespace BORis
             var plaque = new GameObject("Supply label", typeof(Canvas)).GetComponent<Canvas>();
             plaque.renderMode = RenderMode.WorldSpace;
             plaque.transform.SetParent(root, false);
-            plaque.transform.SetLocalPositionAndRotation(new(-.218f, .79f, 1.542f), Quaternion.Euler(0, 180, 0));
+            var labelPoint = window.gameObject.scene.name == "CoastalWorkshop"
+                ? new Vector3(-1.087f, .795f, 1.584f)
+                : new Vector3(-.218f, .79f, 1.542f);
+            plaque.transform.SetLocalPositionAndRotation(labelPoint, Quaternion.Euler(0, 180, 0));
             plaque.transform.localScale = Vector3.one * .001f;
             var stencil = Object.Instantiate(state, plaque.transform, false);
             stencil.name = "Terminal supply stencil";

@@ -350,7 +350,7 @@ public sealed partial class BorisLifeTests
     }
 
     [UnityTest]
-    public IEnumerator ReadbackRequiresBothPadsAndTheBrakesHoldAfterLanding()
+    public IEnumerator ReadbackRequiresAllFiveContactsAndTheBrakesHoldAfterLanding()
     {
         yield return Tap(keys.cKey);
         var bay = chest.Find("Behind flanges");
@@ -371,8 +371,8 @@ public sealed partial class BorisLifeTests
         }
         // Simulate a recessed tip on an otherwise closed gripper. The command
         // and grip phase stay unchanged while the physical contact is lost.
-        var tips = right.Find("Grip/Pad").Cast<Transform>().Where(t=>t.name=="Tip").ToArray();
-        Assert.That(tips.Length,Is.EqualTo(2));
+        var tips = right.Find("Grip").GetComponentsInChildren<Transform>().Where(t=>t.name is "Tip" or "Heel").ToArray();
+        Assert.That(tips.Length,Is.EqualTo(5));
         foreach (var tip in tips)
         {
             var seated = tip.localPosition;

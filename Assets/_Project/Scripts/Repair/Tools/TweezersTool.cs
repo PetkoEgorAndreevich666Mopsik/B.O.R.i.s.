@@ -8,6 +8,7 @@ namespace BORis
     public sealed class TweezersTool : RepairTool
     {
         const float Tip = .083f;
+        internal override Vector3 WorkPoint => transform.position - transform.right * Tip;
         readonly Transform[] blades = new Transform[2];
         readonly Material[] finishes = new Material[(int)Finish.Brass + 1];
         readonly Mesh[] shapes = new Mesh[3];
@@ -116,7 +117,13 @@ namespace BORis
                 pinching = pinch;
                 Spread();
             }
-            var attitude = eye.transform.rotation * Quaternion.Euler(0, 29, -27) * Quaternion.AngleAxis(72, Vector3.right);
+            // Approach from below the neighbouring bristle wheel. Rotate
+            // about the working tip so the wire remains exactly on the cursor.
+            // Mirror the heel and the spring plane about the tip for the
+            // left-hand cradle. The working point stays under the pointer.
+            bool left = eye.transform.InverseTransformPoint(Dock.position).x < 0;
+            var attitude = eye.transform.rotation * Quaternion.Euler(0,left ? 126 : 54,-43)
+                * Quaternion.AngleAxis(left ? 96 : 84, Vector3.right);
             transform.SetPositionAndRotation(tip + attitude * Vector3.right * Tip, attitude);
         }
 

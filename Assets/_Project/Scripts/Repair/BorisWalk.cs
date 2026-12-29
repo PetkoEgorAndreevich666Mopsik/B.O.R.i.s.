@@ -15,9 +15,8 @@ namespace BORis
         const float BodyHeight = HipOffset + LegLength;
         const float Side = .19f;
         static readonly Quaternion Across = Quaternion.Euler(0, -90f, 0);
-        static readonly Quaternion CounterFacing = Quaternion.Euler(0, 90f, 0);
-        static readonly Quaternion WorkshopFacing = Quaternion.Euler(0, -57f, 0);
-        static readonly Quaternion MenuFacing = Quaternion.Euler(0, -21f, 0);
+        Quaternion WorkshopFacing => ramp.CounterFacing * Quaternion.Euler(0, -147f, 0);
+        Quaternion MenuFacing => ramp.CounterFacing * Quaternion.Euler(0, -111f, 0);
         static readonly Quaternion RightRest = Quaternion.Euler(0, 0, -70f);
         static readonly Quaternion LeftRest = Quaternion.Euler(0, 0, -10f);
         readonly Transform[] legs = new Transform[2], feet = new Transform[2];
@@ -135,7 +134,7 @@ namespace BORis
         internal void BeginMenuPose()
         {
             menuArm = left.GetComponentInParent<BorisMount>();
-            pivot.SetPositionAndRotation(ramp.Counter + new Vector3(.22f, BodyHeight, 0), MenuFacing);
+            pivot.SetPositionAndRotation(ramp.Counter + ramp.CounterFacing * new Vector3(0, BodyHeight, .22f), MenuFacing);
             PlantFeet();
             PoseInMenu(0);
         }
@@ -191,7 +190,9 @@ namespace BORis
             PlaceAtCounter();
         }
 
-        // The coast route uses the clear aisle on the sea side of the bench.
+        // Both trips between the counter and the windows pass west of the round bench.
+        Vector3 CounterApproach => ramp.Counter + ramp.CounterFacing * new Vector3(-2.1f, 0, 1.05f);
+
         // Reserve both legs before launching, so a broken path never strands him.
         bool PrepareFloor()
         {
@@ -202,7 +203,7 @@ namespace BORis
                 byCurtains.y = from.y;
             }
             float aisle = reveal != null ? byCurtains.z : from.z - 3.12f;
-            var sources = new List<NavMeshBuildSource>(3);
+            var sources = new List<NavMeshBuildSource>(4);
             void Strip(Vector3 a, Vector3 b)
             {
                 sources.Add(new NavMeshBuildSource
@@ -212,13 +213,16 @@ namespace BORis
                     size = new Vector3(Mathf.Abs(a.x - b.x) + 1.70f, .1f, Mathf.Abs(a.z - b.z) + 1.70f)
                 });
             }
-            Vector3 bend = new(from.x, from.y, aisle), corner = new(to.x, to.y, aisle);
+            Vector3 approach = reveal != null ? CounterApproach : to;
+            Vector3 bend = new(from.x, from.y, aisle), corner = new(approach.x, approach.y, aisle);
             Strip(from, bend);
             Strip(bend, corner);
-            Strip(corner, to);
+            Strip(corner, approach);
+            if (reveal != null) Strip(approach, to);
             var bounds = new Bounds(from, Vector3.zero);
             bounds.Encapsulate(to);
             bounds.Encapsulate(bend);
+            bounds.Encapsulate(approach);
             bounds.Expand(new Vector3(2f, 4f, 2f));
             var settings = NavMesh.GetSettingsByID(0);
             settings.overrideVoxelSize = true;
@@ -340,21 +344,22 @@ namespace BORis
                 var observer = player.GetComponent<PlayerController>();
                 while (observer.IsReturning) yield return null;
                 yield return reveal.Open(observer, pivot, head, right);
-                yield return Turn(byCurtains, CounterFacing);
+                var west = Quaternion.Euler(0, 90, 0);
+                yield return Turn(byCurtains, west);
                 if (!agent.SetPath(returnPath)) agent.SetDestination(ramp.Counter);
-                yield return WalkAisle(ramp.Counter, CounterFacing);
+                yield return WalkAisle(ramp.Counter, west);
             }
             else
             {
                 yield return Turn(at, Quaternion.identity);
                 yield return WalkAisle(ramp.Counter, Quaternion.identity);
             }
-            yield return Turn(ramp.Counter, CounterFacing);
+            yield return Turn(ramp.Counter, ramp.CounterFacing);
             // Check the window, then turn back to the mechanic in two planted steps per turn.
             var supply = reveal != null ? FindAnyObjectByType<ServiceWindow>()?.Supply : null;
             if (supply != null) yield return ReconnectTerminal(supply);
             else yield return new WaitForSeconds(.32f);
-            yield return Turn(ramp.Counter, Quaternion.Euler(0, 16f, 0));
+            yield return Turn(ramp.Counter, ramp.CounterFacing * Quaternion.Euler(0, -74f, 0));
             yield return Turn(ramp.Counter, WorkshopFacing);
             PlaceAtCounter();
         }

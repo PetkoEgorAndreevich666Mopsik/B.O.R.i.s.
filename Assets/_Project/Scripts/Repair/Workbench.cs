@@ -15,6 +15,7 @@ namespace BORis
         [SerializeField, Min(0f)] float surfaceClearance = .025f;
         [SerializeField] Renderer[] inspectionOccluders = System.Array.Empty<Renderer>();
         bool[] occluderStates;
+        PlayerController returningPlayer;
         Light taskLight;
         Pose pendantPose;
         float pendantPower, pendantRange, pendantCone, pendantInnerCone;
@@ -35,6 +36,9 @@ namespace BORis
         float previousFieldOfView;
         Vector3 partVelocity;
         Vector3 overviewPosition, inspectionPivot, cameraVelocity;
+        Vector3 approach, returnFrom;
+        float approachDepth, approachTime, returnTime;
+        bool reaching;
         Transform inspectionRoot;
         RepairPart framingPart, liftedPart;
         bool liftedPartWasSupported;
@@ -65,7 +69,7 @@ namespace BORis
             : new Pose(robot.InspectionPivot.position, robot.InspectionPivot.rotation);
         // Zoom moves the inspected object rather than the camera. Keep the whole
         // interaction surface reachable at the widest inspection distance.
-        public float CameraOffset => view == null ? 0f : Mathf.Max(Vector3.Distance(view.position, overviewPosition),
+        public float CameraOffset => view == null ? 0f : Mathf.Max(Vector3.Distance(view.position, InspectionEye),
             IsFocused ? Mathf.Max(0f, inspectionDistance - initialDistance) : 0f)
             + Mathf.Max(0f, initialDistance - 2.5f);
         public Collider TestButton => testButton;
@@ -209,6 +213,7 @@ namespace BORis
         public bool Enter(Camera camera, bool focusRobot = true)
         {
             if (!HasRobot || IsOccupied || LeavingBench || cameraAnchor == null || camera == null) return false;
+            RestoreVisibility();
             view = camera.transform;
             robotRestPose = new Pose(robot.InspectionPivot.position, robot.InspectionPivot.rotation);
             hasRobotDisplayPosition = false;
@@ -415,6 +420,67 @@ namespace BORis
         internal float InspectionZoom(float distance, float wheel, float min, float max) =>
             Mathf.Clamp(distance * Mathf.Exp(-Mathf.Sign(wheel) * zoomStep), min, max);
 
+        float ApproachLimit => Mathf.Clamp(inspectionDistance-minimumDistance,0,.4f);
+        Vector3 InspectionEye => overviewPosition + approach;
+        bool EnteringView => Vector3.Distance(view.position,InspectionEye) > .001f
+            || Quaternion.Angle(view.rotation,overviewRotation) > .1f;
+
+        // Always derive the same world pose, including the first frame after
+        // pausing a tool. Accumulating deltas on a parented eye loses precision.
+        void PlaceEye() => view.SetPositionAndRotation(InspectionEye,overviewRotation);
+
+        // The inspection distance belongs to the wheel. Lean the eye into the
+        // reach instead, so every ray and the visible tool use the same view.
+        internal void FollowReach(Vector3? point, Vector2 pointer, float travel)
+        {
+            if (!view || Time.deltaTime <= 0) return;
+            var previous = approach;
+            if (point.HasValue && IsFocused && GameplaySettings.BenchMotion > 0)
+            {
+                if (!reaching)
+                {
+                    if (EnteringView) return;
+                    // Measure once from the unshifted eye. Following the live
+                    // tip would make the view pump at every gap in a seam.
+                    var p = view.InverseTransformDirection(point.Value - overviewPosition);
+                    // The bench is tilted. The far edge and a reach across
+                    // the body take more weight than work near the apron.
+                    float reach = p.z + .65f*p.y + .25f*Mathf.Abs(p.x);
+                    float far = Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.24f,1.77f,reach));
+                    float steps = 3f * GameplaySettings.BenchMotion * .01f;
+                    float fraction = Mathf.Min(.26f,1f-Mathf.Exp(-steps*zoomStep));
+                    approachDepth = Mathf.Clamp(p.z*far*fraction,0,ApproachLimit);
+                    approachTime = 0;
+                    reaching = true;
+                }
+                // Start after the tool clears its socket. A tool already in
+                // hand still needs a short ease-in. Never zoom a second time
+                // when a stroke is resumed during the initial hold.
+                approachTime = Mathf.Min(approachTime+Time.deltaTime/.25f,Mathf.Clamp01(travel/.9f));
+                float depth = approachDepth*Mathf.SmoothStep(0,1,approachTime);
+                float step = depth-Vector3.Dot(approach,view.forward);
+                if (step > .000001f)
+                {
+                    // Add only this frame's travel along the pointer ray.
+                    // The user's own sideways stroke remains independent.
+                    var direction = inspectionCamera.ScreenPointToRay(pointer).direction;
+                    approach += direction * (step / Vector3.Dot(direction,view.forward));
+                }
+            }
+            else if (reaching || approach != Vector3.zero)
+            {
+                if (reaching)
+                {
+                    reaching = false;
+                    returnFrom = approach;
+                    returnTime = -.14f;
+                }
+                returnTime += Time.deltaTime;
+                approach = returnFrom * (1-Mathf.SmoothStep(0,1,returnTime/.32f));
+            }
+            if (!previous.Equals(approach)) PlaceEye();
+        }
+
         // Moving fixtures keep their own pivot instead of spinning the client
         // out of the cradle. The bench still owns the eye and restores it on exit.
         internal void FrameStation(Vector3 position, Quaternion rotation)
@@ -467,6 +533,17 @@ namespace BORis
                 if (zoom != 0f)
                 {
                     inspectionDistance = InspectionZoom(inspectionDistance, zoom, minimumDistance, maximumDistance);
+                    // A wheel step can consume the remaining clearance while
+                    // the hand is withdrawing. Trim both ends of the return
+                    // so the eye cannot rebound on the following frame.
+                    float depth = Vector3.Dot(approach,view.forward);
+                    if (depth > ApproachLimit)
+                    {
+                        float scale = ApproachLimit/depth;
+                        approach *= scale;
+                        returnFrom *= scale;
+                        PlaceEye();
+                    }
                     changed = true;
                 }
                 Vector3 center = inspectionPivot + overviewRotation * Vector3.forward * (inspectionDistance - initialDistance);
@@ -482,15 +559,14 @@ namespace BORis
                 }
             }
             if (changed) Physics.SyncTransforms();
-            bool moving = Vector3.Distance(view.position, overviewPosition) > .001f
-                || Quaternion.Angle(view.rotation, overviewRotation) > .1f;
+            bool moving = EnteringView;
             if (moving)
             {
-                view.position = Vector3.SmoothDamp(view.position, overviewPosition, ref cameraVelocity, .2f,
+                view.position = Vector3.SmoothDamp(view.position, InspectionEye, ref cameraVelocity, .2f,
                     Mathf.Infinity, Time.unscaledDeltaTime);
                 view.rotation = Quaternion.Slerp(view.rotation, overviewRotation, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
             }
-            else view.SetPositionAndRotation(overviewPosition, overviewRotation);
+            else PlaceEye();
             inspectionCamera.fieldOfView = Mathf.Lerp(inspectionCamera.fieldOfView, FramingFieldOfView,
                 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
             return moving || changed;
@@ -607,7 +683,7 @@ namespace BORis
 
         // Only inspection may hide the roof and work light. The player can stay seated
         // throughout the walk, so releasing the camera and restoring the room are separate.
-        void RestoreRoom()
+        void RestoreRoom(PlayerController returning = null)
         {
             if (occluderStates == null) return;
             if (taskLight != null)
@@ -619,21 +695,42 @@ namespace BORis
                 taskLight.innerSpotAngle = pendantInnerCone;
                 taskLight = null;
             }
-            for (int i = 0; i < inspectionOccluders.Length; i++)
-                if (inspectionOccluders[i] != null) inspectionOccluders[i].forceRenderingOff = occluderStates[i];
             foreach (var collider in occluderColliders)
                 if (collider.Key != null) collider.Key.enabled = collider.Value;
             occluderColliders.Clear();
+            // The eye starts its return inside the pendant. Reset physics and
+            // illumination now, but let the eye clear the shade before showing it.
+            returningPlayer = returning;
+            if (!returningPlayer || !returningPlayer.IsReturning) RestoreVisibility();
+        }
+
+        void LateUpdate()
+        {
+            if (occluderStates != null && view == null && (!returningPlayer || !returningPlayer.IsReturning))
+                RestoreVisibility();
+        }
+
+        void RestoreVisibility()
+        {
+            if (occluderStates == null) return;
+            for (int i = 0; i < inspectionOccluders.Length; i++)
+                if (inspectionOccluders[i] != null) inspectionOccluders[i].forceRenderingOff = occluderStates[i];
             occluderStates = null;
+            returningPlayer = null;
         }
 
         public void Exit(bool immediate = true)
         {
+            reaching = false;
+            approach = Vector3.zero;
             if (DriveStand != null) DriveStand.Cancel();
             if (robot != null) robot.CancelTest();
             ReturnToOverview(true);
-            if (view == null) return;
-            RestoreRoom();
+            if (view == null)
+            {
+                if (immediate) RestoreVisibility();
+                return;
+            }
             var player = view.GetComponentInParent<PlayerController>();
             if (player != null && !immediate && LeavingBench && robot.Walk.AtCounter)
                 previousRotation = player.FaceOnReturn(previousPosition, robot.InspectionPivot.position);
@@ -643,6 +740,7 @@ namespace BORis
                 view.SetLocalPositionAndRotation(previousPosition, previousRotation);
                 inspectionCamera.fieldOfView = previousFieldOfView;
             }
+            RestoreRoom(immediate ? null : player);
             view = null;
             inspectionCamera = null;
         }

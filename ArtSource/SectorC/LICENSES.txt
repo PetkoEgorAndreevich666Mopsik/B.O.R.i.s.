@@ -1,0 +1,17 @@
+Poly Haven / CC0 1.0 Universal
+https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Concrete Wall 009 — Charlotte Baglioni
+https://polyhaven.com/a/concrete_wall_009
+Metal Plate 02 — Rob Tuytel
+https://polyhaven.com/a/metal_plate_02
+
+The following 1K JPEG files in Assets/_Project/Resources/SectorC are the
+unmodified diffuse and OpenGL normal maps used by ServiceHall.shader.
+SHA-256
+
+59811fad71658323462287b072eef22ebb857c13bba63eeff34842a4d4dba8fe  concrete_wall_009_diff_1k.jpg
+0caa2f8681b5c81de775d32deb6ad0644e9f943015faf42e1e7cccfbd6c5c04f  concrete_wall_009_nor_gl_1k.jpg
+6e80877d0e9d5973d96298c6091df7ace906b0a6760afc4f3592e4855f3f1d4c  metal_plate_02_diff_1k.jpg
+58736fbb8aa4fc6690cf8152b174db65caf22a766375b625fb0087e1bc955bc7  metal_plate_02_nor_gl_1k.jpg

@@ -42,7 +42,7 @@ public sealed partial class BorisLifeTests
             yield return Tap(keys.gKey);
             Assert.That(heart.sharedMaterial,Is.Not.SameAs(live));
             var anchors = new[] {chest,free.Find("Elbow"),free.Find("Grip"),
-                near.Find("Grip/Pad"),near.Find("Knee"),foot};
+                near.Find("Grip/Index/Middle/Distal/Tip"),near.Find("Knee"),foot};
             var poses = anchors.Select(p => new Pose(p.position,p.rotation)).ToArray();
             foreach (bool service in new[] {false,true})
             {
@@ -84,10 +84,37 @@ public sealed partial class BorisLifeTests
             r.name=="Grip readback" && r.transform.position.x>0);
         var pad = chest.GetComponentsInChildren<Renderer>().Single(r =>
             r.name=="Return" && r.transform.position.x>0);
-        var finger = stand.Find("Right of frame/Grip/Finger");
+        var palm = stand.Find("Right of frame/Grip");
+        void ThumbInView()
+        {
+            foreach (int sign in new[] {-1,1})
+            {
+                var hand = stand.Find(sign<0 ? "Left of frame/Grip" : "Right of frame/Grip");
+                var shell = hand.Find("Palm");
+                var end = hand.Find("Opposition/Thumb/Distal/Thumb end");
+                // Compare with the actual contour in the gameplay view, not the rotated bounding box.
+                float Beyond(Vector3 point) => -sign*Vector3.Dot(point-shell.position,camera.transform.right);
+                float edge = shell.GetComponent<MeshFilter>().sharedMesh.vertices.Max(v=>Beyond(shell.TransformPoint(v)));
+                Assert.That(Beyond(end.position)-edge, Is.GreaterThan(.01f), hand.parent.name);
+            }
+        }
+        ThumbInView();
+        HandFrame(palm,new(.02f,.72f,-1),"hand-back");
+        HandFrame(palm,new(-.62f,-1,-.33f),"hand-thumb");
+        HandFrame(palm,new(-1,.2f,-.66f),"hand-base");
+        var finger = palm.Find("Index");
+        var thumb = palm.Find("Opposition/Thumb/Distal/Heel");
+        float aperture = Vector3.Distance(thumb.position,finger.Find("Middle/Distal/Tip").position);
         var rest = finger.localRotation;
         yield return Tap(keys.spaceKey);
         yield return new WaitForSeconds(.42f);
+        ThumbInView();
+        ArmFrame(palm.parent,"right-probe",true);
+        Frame("probe-both");
+        HandFrame(palm,new(-.18f,.9f,-.84f),"hand-probe");
+        // The extended fingers now curl toward the opposed thumb during the test.
+        Assert.That(Vector3.Distance(thumb.position,finger.Find("Middle/Distal/Tip").position),
+            Is.LessThan(aperture-.01f));
         var closed = finger.localRotation;
         Assert.That(sensor.sharedMaterial,Is.SameAs(live));
         Assert.That(pad.sharedMaterial,Is.SameAs(live));
@@ -96,6 +123,10 @@ public sealed partial class BorisLifeTests
         Assert.That(Quaternion.Angle(rest,finger.localRotation),Is.GreaterThan(1));
         Assert.That(sensor.sharedMaterial,Is.Not.SameAs(live));
         Assert.That(pad.sharedMaterial,Is.Not.SameAs(live));
+        yield return new WaitForSeconds(.35f);
+        Assert.That(Vector3.Distance(thumb.position,finger.Find("Middle/Distal/Tip").position),
+            Is.EqualTo(aperture).Within(.0001f));
+        Assert.That(Quaternion.Angle(rest,finger.localRotation),Is.LessThan(.1f));
     }
 
     [UnityTest]

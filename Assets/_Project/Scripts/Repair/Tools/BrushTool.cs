@@ -33,6 +33,8 @@ namespace BORis
         Vector3 surfaceAnchorNormal;
         bool hasSurfaceAnchor;
         float airDepth;
+        float previewDepth, releasedAt = float.NegativeInfinity;
+        Quaternion releaseRotation = Quaternion.identity;
         float lastDustEmissionTime = float.NegativeInfinity;
         int queryMask;
         float loosePartReach;
@@ -42,6 +44,7 @@ namespace BORis
         public DirtPatch Target { get; private set; }
         public override bool IsActive => repair != null;
         public bool HasContact { get; private set; }
+        internal override Vector3 WorkPoint => transform.TransformPoint(bristles.Contact);
         public bool IsDustEmitting => dustParticles != null && dustParticles.isEmitting;
         public float DustStopDelay => dustStopDelay;
 
@@ -85,6 +88,42 @@ namespace BORis
 
         public bool Begin(RobotRepair robot, Camera camera, Vector2 pointer) =>
             Begin(robot, camera, pointer, 0f, false);
+
+        protected override void Preview(Camera camera, Vector2 pointer)
+        {
+            // Only pose the bristles. Leave the stroke, its sampling history
+            // and the target untouched until the button is actually pressed.
+            Ray ray = camera.ScreenPointToRay(pointer);
+            var player = camera.GetComponentInParent<PlayerController>();
+            int mask = player ? ~(1 << player.gameObject.layer) : ~0;
+            if (!Physics.Raycast(ray,out var hit,Reach,mask,QueryTriggerInteraction.Ignore))
+            {
+                if (previewDepth <= 0) { base.Preview(camera,pointer); return; }
+                var air = camera.ScreenToWorldPoint(new Vector3(pointer.x,pointer.y,previewDepth));
+                transform.position = air - transform.TransformVector(bristles.Contact);
+                return;
+            }
+            // Aim at the flat panel rather than the screw's picking sphere.
+            float lift = 0;
+            if (hit.collider.GetComponentInParent<ScrewFastener>() is { BrushSurface: { } panel } screw
+                && panel.TryGetComponent(out Collider face) && face.Raycast(ray,out var projected,Reach)
+                && panel.AcceptsContact(projected.normal))
+            {
+                hit = projected;
+                var offset = screw.transform.position - hit.point;
+                if (!screw.IsRemoved)
+                    lift = Mathf.SmoothStep(.014f + Vector3.Dot(offset,hit.normal),0,
+                        Vector3.ProjectOnPlane(offset,hit.normal).magnitude/.038f);
+            }
+            var axis = Vector3.ProjectOnPlane(camera.transform.right,hit.normal);
+            if (axis.sqrMagnitude < .000001f) axis = Vector3.ProjectOnPlane(camera.transform.up,hit.normal);
+            var rest = Quaternion.LookRotation(hit.normal,axis) * Quaternion.Euler(handleSurfaceAngle,0,0);
+            float elapsed = Time.time - releasedAt;
+            transform.rotation = Quaternion.Slerp(releaseRotation,rest,Mathf.SmoothStep(0,1,elapsed/.16f));
+            var tip = hit.point + hit.normal*(lift + .018f*Mathf.SmoothStep(0,1,elapsed/.09f));
+            previewDepth = camera.WorldToScreenPoint(tip).z;
+            transform.position = tip - transform.TransformVector(bristles.Contact);
+        }
 
         // A detached part can be on the far side of a tray. Limit the
         // extension to its far edge for this stroke, preserving occlusion.
@@ -208,6 +247,16 @@ namespace BORis
 
         public override void End()
         {
+            if (IsSelected && hasSurfaceAnchor)
+            {
+                releaseRotation = transform.rotation;
+                releasedAt = Time.time;
+            }
+            else if (!IsSelected)
+            {
+                releasedAt = float.NegativeInfinity;
+                previewDepth = 0;
+            }
             Target = null;
             repair = null;
             loosePartReach = 0;

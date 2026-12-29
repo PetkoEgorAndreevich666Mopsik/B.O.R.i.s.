@@ -96,7 +96,11 @@ namespace BORis
         {
             if (opening != null) room = opening.Capture();
             // A quit during the initial fade must not skip the lift on resume.
-            if (Arrival != null && !Arrival.InPrelude) arrivalState = Arrival.Progress;
+            if (Arrival != null && !Arrival.InPrelude)
+            {
+                Arrival.CaptureInk();
+                arrivalState = Arrival.Progress;
+            }
             if (opening != null && opening.HasStartedShift && !coast.started && weather != null)
             {
                 // The light can be switched on and the menu opened before the next weather tick.

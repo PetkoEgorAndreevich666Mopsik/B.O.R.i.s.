@@ -177,13 +177,15 @@ namespace BORis
         void Gameplay()
         {
             Bar("Sensitivity", "Чувствительность мыши", draft.sensitivity, n => draft.sensitivity = n);
+            Bar("BenchMotion", "Движение камеры у верстака", draft.benchMotion, n => draft.benchMotion = n);
             Choice("HoldModeButton", "Взаимодействие", () => draft.toggle ? "Два нажатия" : "Удержание", _ => draft.toggle = !draft.toggle);
             Switch("Subtitles", "Субтитры", () => draft.subtitles, value => draft.subtitles = value);
             Choice("UiScale", "Масштаб интерфейса", () => $"{draft.scale}%", n =>
                 draft.scale = Mathf.Clamp(draft.scale + 5 * n, 80, 150));
             Switch("ControlHints", "Подсказки управления", () => draft.hints, value => draft.hints = value);
             Switch("EasyLine", "Леска по одному витку", () => draft.easyLine, value => draft.easyLine = value);
-            help.text = "Реплики без озвучки останутся видны. Советы по ремонту доступны по запросу.";
+            help.text = "При 0% камера не следует за движениями мастера.\n" +
+                "Реплики без озвучки видны всегда. Советы по ремонту доступны по запросу.";
         }
 
         static int Cycle(int value, int step, int count) => (value + step + count) % count;
@@ -191,7 +193,9 @@ namespace BORis
         Image Row(string name, string title)
         {
             bool detail = name is "Shadows" or "AntiAliasing" or "PostProcessing";
-            float y = detail ? 347 + 65 * (rows.Count - 3) : 294 + 65 * (rows.Count - graphicsLabels.Count);
+            // Seven gameplay rows share the same space above the footer.
+            float height = tab == 2 ? 55 : 64;
+            float y = detail ? 347 + 65 * (rows.Count - 3) : 294 + (height + 1) * (rows.Count - graphicsLabels.Count);
             if (detail)
             {
                 var option = Box(page,name,996,y,499,64,Color.white);
@@ -200,10 +204,10 @@ namespace BORis
                 Label(option.transform,"Title",title,9,0,211,64,22,Cream);
                 return option;
             }
-            var row = Box(page, name, 96, y, 812, 64, Color.white);
+            var row = Box(page, name, 96, y, 812, height, Color.white);
             row.raycastTarget = true;
-            Box(row.transform, "Line", 19, 62, 792, 2, new Color(.68f, .78f, .72f, .14f));
-            Label(row.transform, "Title", title, 19, 0, 446, 64, 23, Cream);
+            Box(row.transform, "Line", 19, height-2, 792, 2, new Color(.68f, .78f, .72f, .14f));
+            Label(row.transform, "Title", title, 19, 0, 435, height, 23, Cream);
             return row;
         }
 
@@ -214,6 +218,7 @@ namespace BORis
         {
             var image = Row(name, title);
             var root = image.transform;
+            float height = image.rectTransform.rect.height;
             bool detail = image.rectTransform.rect.width < 600;
             int offset = detail ? 313 : 0;
             var button = image.gameObject.AddComponent<SettingsChoice>();
@@ -222,24 +227,24 @@ namespace BORis
             button.gameObject.AddComponent<MenuFocus>();
             rows.Add(button);
             var value = Label(root, "Value", "", state == null ? 520-offset : 650-offset, 0, state == null ? 228 : 72,
-                64, 22, Cream, true, TextAnchor.MiddleCenter);
+                height, 22, Cream, true, TextAnchor.MiddleCenter);
             Image track = null, knob = null;
             if (state == null)
             {
-                Label(root, "Previous", "‹", detail ? 209 : 470, -3, 40, 64, 38, Muted);
-                Label(root, "Next", "›", 779-offset, -3, 32, 64, 38, Muted);
+                Label(root, "Previous", "‹", detail ? 209 : 470, -3, 40, height, 38, Muted);
+                Label(root, "Next", "›", 779-offset, -3, 32, height, 38, Muted);
             }
             else
             {
-                track = Box(root, "Track", 740-offset, 19, 56, 26, Gold);
-                knob = Box(root, "Knob", 743, 22, 22, 20, Ink);
+                track = Box(root, "Track", 740-offset, height*.5f-13, 56, 26, Gold);
+                knob = Box(root, "Knob", 743, height*.5f-10, 22, 20, Ink);
             }
             void Show()
             {
                 value.text = read();
                 if (state == null) return;
                 track.color = state() ? Gold : Muted;
-                Place(knob, (state() ? 771 : 743)-offset, 22, 22, 20);
+                Place(knob, (state() ? 771 : 743)-offset, height*.5f-10, 22, 20);
             }
             button.Step = n => { change(n); Show(); WorkshopAudio.Play(WorkshopSound.UiClick, .16f); };
             button.onClick.AddListener(() => button.Step(1));
@@ -250,15 +255,16 @@ namespace BORis
         void Bar(string name, string title, int value, Action<int> change, int channel = -1)
         {
             var row = Row(name, title);
+            float height = row.rectTransform.rect.height;
             row.raycastTarget = false;
-            var hit = Box(row.transform, "Bar", 458, 3, 270, 58, Color.clear);
+            var hit = Box(row.transform, "Bar", 458, 3, 270, height-6, Color.clear);
             hit.raycastTarget = true;
             var slider = hit.gameObject.AddComponent<Slider>();
             slider.targetGraphic = row;
             slider.colors = RowColors();
             slider.gameObject.AddComponent<MenuFocus>().channel = channel;
             rows.Add(slider);
-            var track = Box(hit.transform, "Track", 12, 26, 246, 5, new Color(.43f, .55f, .52f));
+            var track = Box(hit.transform, "Track", 12, height*.5f-6, 246, 5, new Color(.43f, .55f, .52f));
             var fill = Box(track.transform, "Fill", 0, 0, 0, 0, Gold);
             var knob = Box(track.transform, "Knob", 0, 0, 11, 18, Cream);
             fill.rectTransform.anchoredPosition = knob.rectTransform.anchoredPosition = Vector2.zero;
@@ -270,7 +276,7 @@ namespace BORis
             slider.wholeNumbers = true;
             slider.value = value;
             string Format(int v) => name == "Sensitivity" ? v.ToString() : v + "%";
-            var number = Label(row.transform, "Value", Format(value), 720, 0, 82, 64, 22, Cream, true, TextAnchor.MiddleRight);
+            var number = Label(row.transform, "Value", Format(value), 730, 0, 72, height, 22, Cream, true, TextAnchor.MiddleRight);
             slider.onValueChanged.AddListener(n => { change((int)n); number.text = Format((int)n); });
         }
 

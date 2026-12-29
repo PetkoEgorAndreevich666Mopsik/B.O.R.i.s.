@@ -347,6 +347,7 @@ public sealed class WorkshopSaveMenuTests
         yield return null;
         Assert.That(interaction.PointedScrew, Is.SameAs(screw));
         PlayInput.Set(mouse.leftButton, true);
+        yield return PlayInput.WaitForThread(interaction.Screwdriver);
         yield return new WaitForSecondsRealtime(.14f);
         Assert.That(interaction.Screwdriver.IsTurning && !screw.IsTight, Is.True);
         yield return Tap(Key.P);

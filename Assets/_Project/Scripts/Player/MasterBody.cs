@@ -39,8 +39,8 @@ namespace BORis
             renderer.rootBone = frame;
             renderer.sharedMesh = skin;
             renderer.localBounds = new Bounds(new Vector3(0, .8f, 0), new Vector3(1.3f, 1.9f, 1.9f));
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
+            renderer.shadowCastingMode = ShadowCastingMode.On;
+            renderer.receiveShadows = true;
             ResetFeet();
             Tick(0, 0);
         }
@@ -167,14 +167,16 @@ namespace BORis
             Vector3 ankle = bones[right ? 6 : 3].localPosition;
             float swing = Mathf.Clamp((Stance(right ? 1 : 0).z - ankle.z) * .46f, -.13f, .15f);
             float breathe = Mathf.Sin(clock * 2.2f + side) * .004f;
+            float lag = Mathf.Clamp(Vector3.Dot(frame.forward,speed),-3,3)*.004f;
             var w = new Vector3(side * (.292f + look * .018f) + sway,
-                .889f + .48f * Mathf.Abs(swing) + breathe, .036f + swing + .026f * look + breathe);
+                .889f + .48f * Mathf.Abs(swing) + breathe + side*.006f,
+                .036f + swing + .026f * look + breathe - lag + side*.008f);
             var e = new Vector3(side * .285f + sway, 1.144f + breathe, -.193f + .55f*swing);
             wrist = frame.TransformPoint(w);
             elbow = frame.TransformPoint(e);
             rotation = frame.rotation * Quaternion.LookRotation(
-                new Vector3(side*.04f, -1, .26f + 1.33f*swing),
-                new Vector3(side, 0f, .53f));
+                new Vector3(side*.04f, -1, .32f + 1.33f*swing - 3*lag),
+                new Vector3(side, 0f, .53f + .035f*side + .8f*swing));
         }
 
         public void Dispose()

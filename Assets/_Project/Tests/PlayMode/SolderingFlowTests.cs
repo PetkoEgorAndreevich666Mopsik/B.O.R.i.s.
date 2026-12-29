@@ -60,6 +60,30 @@ public sealed class SolderingFlowTests
 
     Vector2 ScreenPosition(float position) => interaction.View.WorldToScreenPoint(joint.PointOnSeam(position));
 
+    void AssertCold(float progress, AudioSource sound, ParticleSystem vapor)
+    {
+        Assert.That(tool.HasContact, Is.False);
+        Assert.That(tool.IsHeating, Is.False);
+        Assert.That(joint.Progress, Is.EqualTo(progress));
+        Assert.That(sound.isPlaying, Is.False, "The solder loop started before the tip arrived.");
+        Assert.That(vapor.isEmitting, Is.False, "Vapor started while the iron was still in the air.");
+    }
+
+    IEnumerator WaitForTip()
+    {
+        var sound = tool.GetComponent<AudioSource>();
+        var vapor = tool.GetComponentInChildren<ParticleSystem>(true);
+        float before = joint.Progress;
+        float deadline = Time.realtimeSinceStartup + 3f;
+        while (tool.IsActive && !tool.HasContact && Time.realtimeSinceStartup < deadline)
+        {
+            AssertCold(before, sound, vapor);
+            yield return null;
+        }
+        Assert.That(tool.IsActive && tool.HasContact, Is.True, "The tip never seated. " + PointerState(mouse.position.ReadValue()));
+        Assert.That(joint.Progress, Is.EqualTo(before), "First contact must only anchor the stroke.");
+    }
+
     static List<RaycastResult> UiHits(Vector2 pointer)
     {
         var hits = new List<RaycastResult>();
@@ -138,8 +162,10 @@ public sealed class SolderingFlowTests
         }
         finally { if (!hints) RepairHUD.ShowControlHints = false; }
         yield return Pointer(ScreenPosition(.02f), true);
+        yield return WaitForTip();
         yield return Pointer(ScreenPosition(.25f), true);
         Assert.That(joint.Progress, Is.GreaterThan(0f).And.LessThan(1f));
+        Assert.That(tool.IsHeating, Is.True);
         Assert.That(label.text, Does.StartWith("Пайка"));
         var audio = tool.GetComponent<AudioSource>();
         Assert.That(audio.clip, Is.EqualTo(Resources.Load<AudioClip>("WorkshopSounds/SolderLoop")));
@@ -169,6 +195,7 @@ public sealed class SolderingFlowTests
         Assert.That(interaction.IsInspecting, Is.True);
         yield return Pointer(ScreenPosition(.01f), true);
         Assert.That(tool.IsActive, Is.True);
+        yield return WaitForTip();
         for (int i = 1; i <= 30; i++)
         {
             Vector2 pointer = ScreenPosition(.01f + .98f * i / 30);
@@ -334,6 +361,7 @@ public sealed class SolderingFlowTests
         Assert.That(tool.IsSelected, Is.False);
         yield return Pointer(ScreenPosition(.01f), true);
         Assert.That(tool.Target, Is.SameAs(joint), "The seam must be reachable through the real camera ray.");
+        yield return WaitForTip();
         for (int i = 1; i <= 20; i++) yield return Pointer(ScreenPosition(.01f + i * .049f), true);
         yield return Pointer(ScreenPosition(.99f));
         Assert.That(joint.IsRepaired, Is.True);
@@ -347,6 +375,166 @@ public sealed class SolderingFlowTests
     }
 
     [UnityTest]
+    public IEnumerator ReleaseDuringApproachCancelsColdAndNextStrokeStartsAtCurrentPointer()
+    {
+        yield return EnterC();
+        PrepareSeam();
+        yield return WaitForOpenSeam();
+        var sound = tool.GetComponent<AudioSource>();
+        var vapor = tool.GetComponentInChildren<ParticleSystem>(true);
+        Assert.That(vapor, Is.Not.Null);
+        float step = Time.captureDeltaTime;
+        try
+        {
+            // Sample the early frames even on a slow test runner.
+            Time.captureDeltaTime = 1f / 30f;
+            yield return Pointer(ScreenPosition(.05f), true);
+            Assert.That(tool.IsActive, Is.True);
+            Assert.That(tool.Target, Is.SameAs(joint));
+            AssertCold(0, sound, vapor);
+            yield return Pointer(ScreenPosition(.45f), true);
+            AssertCold(0, sound, vapor);
+            yield return Pointer(ScreenPosition(.45f));
+            Assert.That(tool.IsActive, Is.False);
+            Assert.That(tool.Target, Is.Null);
+            AssertCold(0, sound, vapor);
+
+            // The second press crosses most of the seam in the air. Only
+            // the short movement after touchdown should leave a solder bead.
+            yield return Pointer(ScreenPosition(.02f), true);
+            Assert.That(tool.IsActive, Is.True);
+            AssertCold(0, sound, vapor);
+            yield return Pointer(ScreenPosition(.72f), true);
+            AssertCold(0, sound, vapor);
+            yield return WaitForTip();
+            Assert.That(joint.PositionOnSeam(tool.transform.position), Is.EqualTo(.72f).Within(.035f));
+            Assert.That(joint.Progress, Is.Zero);
+            Assert.That(tool.IsHeating, Is.False);
+            Assert.That(sound.isPlaying, Is.False);
+            yield return Pointer(ScreenPosition(.93f), true);
+            Assert.That(joint.Progress, Is.InRange(.15f,.35f));
+            Assert.That(tool.IsHeating, Is.True);
+            Assert.That(sound.isPlaying, Is.True);
+            Assert.That(vapor.isEmitting, Is.True);
+            yield return Pointer(ScreenPosition(.93f));
+            Assert.That(tool.IsActive, Is.False);
+            Assert.That(sound.isPlaying, Is.False);
+            Assert.That(vapor.isEmitting, Is.False);
+        }
+        finally { Time.captureDeltaTime = step; }
+    }
+
+    [UnityTest]
+    public IEnumerator ReachKeepsTheIronOnTargetAndRestoresManualZoom()
+    {
+        using var settings = new SettingsSnapshot();
+        yield return EnterC();
+        PrepareSeam();
+        yield return WaitForOpenSeam();
+        var bench = robot.GetComponentInParent<Workbench>();
+        var view = interaction.View;
+        yield return new WaitUntil(() => !interaction.IsViewMoving, System.TimeSpan.FromSeconds(3),
+            () => Assert.Fail("Inspection did not settle."));
+        var home = view.transform.position;
+        var before = joint.transform.position;
+        bench.UpdateView(Vector2.zero,-1);
+        yield return null;
+        var manual = joint.transform.position;
+        Assert.That(Vector3.Distance(before,manual), Is.GreaterThan(.01f));
+        foreach (int amount in new[] { 0, 100 })
+        {
+            GameplaySettings.BenchMotion = amount;
+            var aim = ScreenPosition(.35f);
+            yield return Pointer(aim,true);
+            yield return WaitForTip();
+            Assert.That(Vector2.Distance(aim,ScreenPosition(.35f)),Is.LessThan(.5f));
+            float advance = Vector3.Dot(view.transform.position-home,view.transform.forward);
+            if (amount == 0) Assert.That(advance,Is.EqualTo(0f).Within(.001f));
+            else Assert.That(advance,Is.InRange(.15f,.401f));
+            var settled = view.transform.position;
+            yield return new WaitForSeconds(.15f);
+            Assert.That(Vector3.Distance(settled,view.transform.position),Is.LessThan(.001f));
+            Assert.That(joint.Progress,Is.Zero);
+            yield return Pointer(aim);
+            yield return new WaitForSeconds(.6f);
+            Assert.That(Vector3.Distance(view.transform.position,home),Is.LessThan(.001f));
+            Assert.That(Vector3.Distance(joint.transform.position,manual),Is.LessThan(.001f));
+        }
+
+        // Roll all the way in before the withdrawal begins, then immediately
+        // resume. The wheel needs the full remaining range for itself.
+        yield return Pointer(ScreenPosition(.5f),true);
+        yield return WaitForTip();
+        yield return Pointer(ScreenPosition(.5f));
+        Assert.That(Vector3.Distance(view.transform.position,home),Is.GreaterThan(.1f));
+        for (int i=0; i<20; i++) bench.UpdateView(Vector2.zero,1);
+        Assert.That(Vector3.Distance(view.transform.position,home),Is.LessThan(.001f));
+        yield return Pointer(ScreenPosition(.5f),true);
+        yield return WaitForTip();
+        Assert.That(Vector3.Distance(view.transform.position,home),Is.LessThan(.001f));
+        Assert.That(joint.Progress,Is.Zero);
+        yield return Pointer(ScreenPosition(.5f));
+    }
+
+    [UnityTest]
+    public IEnumerator IronTakesAndReturnsThroughTheNearLeftRest()
+    {
+        yield return EnterC();
+        PrepareSeam();
+        yield return WaitForOpenSeam();
+        var hand = interaction.transform.Find("Master · workbench/Glove.L");
+        var dock = tool.transform.TransformPoint(0,.133f,0);
+        var at = interaction.View.WorldToViewportPoint(dock);
+        Assert.That(at.x,Is.InRange(.1f,.5f),"Iron must be on the operator's left");
+        Assert.That(at.y,Is.InRange(.04f,.45f),"Use the near edge of the bench");
+        float Gap() => Vector3.Distance(dock,hand.TransformPoint(0,-.034f,.08545f));
+        float step = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f/30;
+            yield return Pointer(ScreenPosition(.14f),true);
+            float pickup = float.PositiveInfinity;
+            for (int i=0; i<32 && !tool.HasContact; ++i)
+            {
+                pickup = Mathf.Min(pickup,Gap());
+                Assert.That(interaction.View.WorldToViewportPoint(hand.position).x,Is.LessThan(.55f));
+                yield return null;
+            }
+            Assert.That(tool.HasContact,Is.True);
+            Assert.That(pickup,Is.LessThan(.006f),"Left hand missed the parked grip");
+            yield return Pointer(ScreenPosition(.14f));
+            float seat = float.PositiveInfinity;
+            for (int i=0; i<30; ++i)
+            {
+                seat = Mathf.Min(seat,Gap());
+                Assert.That(tool.HasContact,Is.False);
+                yield return null;
+            }
+            Assert.That(seat,Is.LessThan(.006f),"Hand released before seating the iron");
+            Assert.That(Vector3.Distance(tool.transform.TransformPoint(0,.133f,0),dock),Is.LessThan(.001f));
+            Assert.That(joint.Progress,Is.Zero);
+        }
+        finally { Time.captureDeltaTime = step; }
+    }
+
+    [UnityTest]
+    public IEnumerator DirectBeginWithoutHandsCanStillSolderSynchronously()
+    {
+        yield return EnterC();
+        PrepareSeam();
+        yield return WaitForOpenSeam();
+        interaction.GetComponent<MasterPresence>().enabled = false;
+        Assert.That(tool.Begin(joint, interaction.View, ScreenPosition(.05f)), Is.True);
+        Assert.That(tool.HasContact, Is.True);
+        Assert.That(joint.Progress, Is.Zero);
+        tool.Drag(ScreenPosition(.35f));
+        Assert.That(joint.Progress, Is.InRange(.2f,.5f));
+        Assert.That(tool.IsHeating, Is.True);
+        tool.End();
+        Assert.That(tool.IsActive, Is.False);
+    }
+
+    [UnityTest]
     public IEnumerator StationaryHoldCannotRepairAndCancelPreservesVisiblePartialWork()
     {
         yield return EnterC(); PrepareSeam();
@@ -355,8 +543,12 @@ public sealed class SolderingFlowTests
         yield return Pointer(handle, true); yield return Pointer(handle);
         Assert.That(tool.IsSelected, Is.False, "The iron works directly on the seam without selection.");
         yield return Pointer(ScreenPosition(.05f), true);
+        yield return WaitForTip();
         Assert.That(tool.HasContact, Is.True, "Initial seam contact. " + PointerState(ScreenPosition(.05f)));
         yield return new WaitForSeconds(.2f);
+        Assert.That(tool.HasContact, Is.True);
+        Assert.That(tool.IsHeating, Is.False);
+        Assert.That(tool.GetComponent<AudioSource>().isPlaying, Is.False);
         Assert.That(joint.Progress, Is.Zero);
         yield return Pointer(ScreenPosition(.35f), true);
         float progress = joint.Progress;
@@ -368,6 +560,7 @@ public sealed class SolderingFlowTests
         Assert.That(tool.GetComponent<AudioSource>().isPlaying, Is.False);
         yield return Pointer(ScreenPosition(.35f));
         yield return Pointer(ScreenPosition(.4f), true);
+        yield return WaitForTip();
         yield return Press(Key.Digit1);
         Assert.That(tool.IsActive, Is.False);
         Assert.That(joint.Progress, Is.EqualTo(progress));
@@ -378,6 +571,7 @@ public sealed class SolderingFlowTests
 
         Assert.That(tool.IsSelected, Is.False);
         yield return Pointer(ScreenPosition(.99f), true);
+        yield return WaitForTip();
         yield return Pointer(ScreenPosition(.01f), true);
         yield return Pointer(ScreenPosition(.01f));
         Assert.That(joint.IsRepaired, Is.True, "Reverse travel can finish the seam.");
@@ -392,6 +586,7 @@ public sealed class SolderingFlowTests
         yield return WaitForOpenSeam();
         yield return Pointer(ScreenPosition(.05f), true);
         yield return Pointer(ScreenPosition(.05f));
+        yield return WaitForTip();
         Assert.That(tool.IsActive && tool.HasContact, Is.True);
         Assert.That(joint.Progress, Is.Zero);
         yield return Pointer(ScreenPosition(.3f));
@@ -412,6 +607,7 @@ public sealed class SolderingFlowTests
         yield return Pointer(ScreenPosition(.85f), true);
         yield return Pointer(ScreenPosition(.85f));
         Assert.That(tool.IsActive, Is.True);
+        yield return WaitForTip();
         yield return Press(Key.Escape);
         Assert.That(tool.IsActive, Is.False);
         Assert.That(interaction.IsAtWorkbench, Is.True);
@@ -430,6 +626,7 @@ public sealed class SolderingFlowTests
         Physics.SyncTransforms();
         Assert.That(SeamIsReachable(.5f), Is.False);
         yield return Pointer(ScreenPosition(.01f), true);
+        yield return WaitForTip();
         Assert.That(tool.HasContact, Is.True);
         yield return Pointer(ScreenPosition(.99f), true);
         Assert.That(tool.HasContact, Is.True);
@@ -448,6 +645,7 @@ public sealed class SolderingFlowTests
         yield return EnterC(); PrepareSeam();
         yield return WaitForOpenSeam();
         yield return Pointer(ScreenPosition(.05f), true);
+        yield return WaitForTip();
         Assert.That(tool.HasContact, Is.True, "Initial seam contact. " + PointerState(ScreenPosition(.05f)));
         yield return Pointer(ScreenPosition(-1f), true);
         Assert.That(tool.HasContact, Is.False);
@@ -552,6 +750,7 @@ public sealed class SolderingFlowTests
         yield return WaitForOpenSeam();
         yield return Pointer(ScreenPosition(.1f), true);
         Assert.That(tool.IsActive, Is.True, PointerState(ScreenPosition(.1f)));
+        yield return WaitForTip();
         var overlay = new GameObject("SolderBlockingUI", typeof(RectTransform), typeof(Image));
         var hud = Object.FindObjectsByType<Text>(FindObjectsInactive.Include).Single(t => t.name == "Hint").canvas;
         overlay.transform.SetParent(hud.rootCanvas.transform, false);

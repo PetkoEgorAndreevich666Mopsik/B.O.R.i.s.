@@ -13,8 +13,14 @@ namespace BORis
         Light glints, western, desk, sill;
         Texture2D caustic, mullions, threshold;
         float wet, pulse;
+        CoastRain rainfall;
+        CoastSnow snowfall;
         internal float Wetness => wet;
-        internal void RestoreWetness(float value) => wet=Mathf.Clamp01(value);
+        internal void RestoreWetness(float value)
+        {
+            wet=Mathf.Clamp01(value);
+            rainfall?.ResetFront();
+        }
         bool previousFog;
         Color previousColor;
         float previousDensity, previousStart, previousEnd;
@@ -24,6 +30,9 @@ namespace BORis
 
         void Awake()
         {
+            var front=transform.Find("Ocean frontage");
+            rainfall=new CoastRain(front);
+            snowfall=new CoastSnow(front);
             previousFog=RenderSettings.fog;
             previousColor=RenderSettings.fogColor;
             previousMode=RenderSettings.fogMode;
@@ -39,6 +48,9 @@ namespace BORis
             bloom.threshold.Override(1.06f);
             bloom.intensity.Override(.146f);
             bloom.scatter.Override(.48f);
+            // Keep isolated HDR outliers out of the entire bloom pyramid.
+            // The lamp cores, beacon and lightning remain below this ceiling.
+            bloom.clamp.Override(32f);
             var mapping=profile.Add<Tonemapping>();
             mapping.mode.Override(TonemappingMode.Neutral);
             var edge=profile.Add<Vignette>();
@@ -182,14 +194,16 @@ namespace BORis
             }
         }
 
-        internal void Apply(CoastSky sky,float storm,float fog,float snow,float beam,ParticleSystem rain,float aperture)
+        internal void Apply(CoastSky sky,float storm,float fog,float snow,float snowpack,float thaw,float beam,ParticleSystem rain,float aperture)
         {
             float shower=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.405f,.92f,storm));
-            wet=Mathf.MoveTowards(wet,shower,Time.deltaTime*(shower>wet ? .11f : .011f));
-            float flurry=shower*snow;
+            float water=Mathf.Max(shower*(1-.68f*snow),Mathf.Max(thaw*.75f,.18f*snow));
+            wet=Mathf.MoveTowards(wet,water,Time.deltaTime*(water>wet ? .11f : .011f));
+            snowfall.Apply(snow);
             float gale=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.844f,.997f,storm));
             var emission=rain.emission;
-            emission.rateOverTime=Mathf.Lerp(2110*shower+960*gale,210,snow);
+            // Use the legacy emitter only if a GPU pass is unavailable.
+            emission.rateOverTime=Mathf.Lerp(rainfall.Supported?0:2110*shower+960*gale,snowfall.Supported?0:210,snow);
             var main=rain.main;
             // Leave room for a full lifetime of rain in the strongest gusts.
             if(main.maxParticles<3400)main.maxParticles=3400;
@@ -202,10 +216,8 @@ namespace BORis
             velocity.y=Mathf.Lerp(-10.25f,-2.12f,snow);
             var renderer=rain.GetComponent<ParticleSystemRenderer>();
             renderer.velocityScale=Mathf.Lerp(.012f+.0025f*gale,.0005f,snow);
-            // Soft, distant sheet lightning with enough time between strokes.
-            float clock=Time.time%57.6f;
-            pulse=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.91f,1,storm))*Mathf.Exp(-4.3f*Mathf.Abs(clock-21.5f));
-            Shader.SetGlobalVector("_BorisAir",new Vector4(wet,flurry,sky.Sidereal,pulse));
+            pulse=rainfall.Apply(storm,snow,wet);
+            Shader.SetGlobalVector("_BorisAir",new Vector4(wet,snowpack,sky.Sidereal,pulse));
             // Coastal shaders already integrate marine haze in world space.
             // Keep URP's fallback mist off the walls inside the 12 x 9.6 m shop.
             RenderSettings.fog=fog>.005f || storm>.25f;
@@ -224,6 +236,8 @@ namespace BORis
         }
         void OnDestroy()
         {
+            snowfall?.Dispose();
+            rainfall?.Dispose();
             if(caustic)Destroy(caustic);
             if(threshold)Destroy(threshold);
             if(mullions)Destroy(mullions);
@@ -233,6 +247,8 @@ namespace BORis
         }
         void OnDisable()
         {
+            snowfall?.Apply(0);
+            rainfall?.Hide();
             if(glints)glints.enabled=false;
             if(western)western.enabled=false;
             if(sill)sill.enabled=false;

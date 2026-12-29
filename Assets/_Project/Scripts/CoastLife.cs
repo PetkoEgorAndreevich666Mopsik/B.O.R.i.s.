@@ -41,9 +41,9 @@ namespace BORis
             float clock=weather.Hour*115;
             float local=(float)(session.PlaySeconds%3600);
             Show(habitat,true);
-            Birds(clock,local);
+            Birds(clock);
             NoticeCoast();
-            Inspection(clock,local);
+            Inspection(weather.MachineryClock,local);
             Ships(clock,local,newShift);
             Shoal(Time.time);
             lastDay=session.Day;
@@ -96,6 +96,8 @@ namespace BORis
 
         void OnDisable()
         {
+            Shader.SetGlobalVector(ProbeId,Vector4.zero);
+            Shader.SetGlobalVector(SledId,Vector4.zero);
             gauge?.Release();
             gauge=null;
             primed=false;

@@ -41,6 +41,17 @@ namespace BORis
                 if (vertices.Count >= 65535) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
                 mesh.SetVertices(vertices);
                 mesh.SetUVs(0, uv);
+                var wear = new Vector2[vertices.Count];
+                for (int i=0; i<vertices.Count; ++i)
+                {
+                    Vector3 p=vertices[i];
+                    float fleck = PerlinNoise(35*p.x+8,29*p.y+11*p.z);
+                    float knee = Clamp01(1-Abs(p.y-Knee)*11)*InverseLerp(.035f,.10f,p.z);
+                    float toe = InverseLerp(.12f,.225f,p.z)*InverseLerp(.14f,.062f,p.y);
+                    float pocket = Clamp01(1-Abs(p.x-.13f)*18)*Clamp01(1-Abs(p.y-1.12f)*9);
+                    wear[i] = new Vector2((knee*.62f+toe)*fleck, pocket*Clamp01(1.4f-2*fleck));
+                }
+                mesh.SetUVs(1, wear);
                 mesh.SetColors(colors);
                 mesh.boneWeights = weights.ToArray();
                 mesh.bindposes = bind;
@@ -184,6 +195,18 @@ namespace BORis
                     foreach (float u in new[] { .035f, .965f })
                         Cord(m.Hem,.0026f,14,t => Pocket(u,t));
                     Stud(Pocket(.5f,.89f,.009f),.012f);
+                    if (side < 0)
+                    {
+                        // Twin service chevrons, cut from the same buff hide
+                        // as the glove pads and caught under a stitched edge.
+                        Patch(m.Hem, 9, 5, (u,v) => Pocket(.82f-.53f*u,.28f+.29f*v,.003f));
+                        for (int i=0;i<2;++i)
+                        {
+                            float a=.39f+.19f*i;
+                            Patch(m.Worn,4,4,(u,v) => Pocket(a+.126f*(1-u)+.061f*v,.32f+.20f*v,.004f));
+                        }
+                        Stitches(8, t=>Pocket(.31f+.49f*t,.55f,.004f),.00072f);
+                    }
                 }
                 for (int i = 0; i < 6; ++i)
                     Stud(Coat(-.009f,.93f+.094f*i,.008f),.012f);

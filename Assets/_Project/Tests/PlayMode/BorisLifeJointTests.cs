@@ -13,6 +13,7 @@ public sealed partial class BorisLifeTests
         public readonly bool leg;
         public readonly Transform pivot, end, tip;
         readonly Transform upper;
+        readonly Vector3 guideSeat, sensorSeat;
         readonly LineRenderer wire;
         readonly string label;
         float shortest = float.PositiveInfinity, longest, restBow;
@@ -29,6 +30,8 @@ public sealed partial class BorisLifeTests
             pivot = limb.Find(leg ? "Knee" : "Elbow");
             end = limb.Find(leg ? "Foot/Ankle pivot" : "Grip/Socket");
             tip = limb.Find(leg ? "Foot/Contact" : "Grip");
+            guideSeat = tip.InverseTransformPoint(wire.GetPosition(wire.positionCount-2));
+            sensorSeat = tip.InverseTransformPoint(EndOf(wire));
             restBow = Sample();
         }
 
@@ -38,11 +41,22 @@ public sealed partial class BorisLifeTests
             var root = leg ? 2*upper.position-p : upper.position;
             var axis = Vector3.Cross(root-p,end.position-p).normalized;
             Assert.That(axis.sqrMagnitude,Is.GreaterThan(.99f),label);
-            int last = wire.positionCount-4;
+            // The wrist adds two guides downstream of the elbow relief.
+            int last = wire.positionCount-(leg ? 4 : 6);
             Assert.That(last,Is.GreaterThan(8),label);
             Assert.That(Vector3.Distance(wire.GetPosition(6),root),Is.LessThan(.03f),label);
             Assert.That(Vector3.Distance(wire.GetPosition(last+2),end.position),Is.LessThan(.03f),label);
             Assert.That(Vector3.Distance(EndOf(wire),tip.position),Is.LessThan(.12f),label);
+            if (!leg)
+            {
+                Assert.That(Vector3.Distance(tip.TransformPoint(guideSeat),wire.GetPosition(last+4)),
+                    Is.LessThan(.0001f),label+" guide moved inside the socket");
+                Assert.That(Vector3.Distance(tip.TransformPoint(sensorSeat),EndOf(wire)),
+                    Is.LessThan(.0001f),label+" terminal moved inside the palm");
+                var outlet = wire.GetPosition(last+4)-end.position;
+                Assert.That(Vector3.Dot(outlet,end.right*side),Is.EqualTo(.064f).Within(.0001f),label);
+                Assert.That(Vector3.ProjectOnPlane(outlet,end.right).magnitude,Is.LessThan(.014f),label);
+            }
             var start = wire.GetPosition(8)-p;
             var finish = wire.GetPosition(last)-p;
             Assert.That(Vector3.Dot(start,(root-p).normalized),Is.EqualTo(.2f).Within(.001f),label);

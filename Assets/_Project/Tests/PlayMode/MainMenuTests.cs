@@ -8,6 +8,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -647,8 +648,9 @@ public sealed partial class MainMenuFlowTests
         yield return PressMouse();
 
         Vector3 windowApproach = session.Window.SendButton.bounds.center + session.Window.transform.forward * 1.6f;
-        yield return WalkTo(player, new Vector3(-1.32f, 0, -4.93f));
-        LookAt(player, GameObject.Find("Suitcase stand").GetComponent<Collider>().bounds.center);
+        var stand = GameObject.Find("Suitcase stand").GetComponent<Collider>();
+        yield return WalkTo(player, stand.transform.TransformPoint(-.34f, 0, -1.24f));
+        LookAt(player, stand.bounds.center);
         yield return PressMouse();
         yield return new WaitForSeconds(.66f);
         Assert.That(session.Arrival.Progress.casePlaced, Is.True);
@@ -1214,6 +1216,7 @@ public sealed partial class MainMenuFlowTests
         for (int i = 0; i <= 20; i++)
         {
             yield return Move(seam.PointOnSeam(.01f + .98f * i / 20f), !twoClicks || i == 0);
+            if (i == 0) yield return WaitForIron(input.Soldering);
             if (i == 9) Capture("03-solder");
             if (!seam.IsRepaired) Assert.That(input.Soldering.HasContact, Is.True, $"Lost seam at {i}/20, {input.PointedObject}");
         }
@@ -1427,12 +1430,14 @@ public sealed partial class MainMenuFlowTests
         Assert.That(robot.SolderJoint.Progress, Is.Zero);
         yield return PressMouse();
         Assert.That(input.Soldering.IsActive, Is.True);
+        yield return WaitForIron(input.Soldering);
         yield return Point(robot.SolderJoint.PointOnSeam(.48f));
         yield return KeyPress(Key.Escape);
         Assert.That(input.Soldering.IsActive, Is.False);
         Assert.That(robot.SolderJoint.Progress, Is.InRange(.3f, .65f));
         yield return Point(robot.SolderJoint.PointOnSeam(.99f));
         yield return PressMouse();
+        yield return WaitForIron(input.Soldering);
         yield return Point(robot.SolderJoint.PointOnSeam(.41f));
         Assert.That(robot.SolderJoint.IsRepaired, Is.True);
         Assert.That(player.GetComponentsInChildren<Text>().Any(t => t.text.Contains("Контакт восстановлен")), Is.False);
@@ -1442,9 +1447,15 @@ public sealed partial class MainMenuFlowTests
         SaveFrame(player.View, hint, "repaired", true);
     }
 
+    static WaitUntil WaitForIron(SolderingTool iron) =>
+        new WaitUntil(() => iron.IsActive && iron.HasContact, TimeSpan.FromSeconds(3),
+            () => Assert.Fail("The iron did not reach the broken trace."));
+
     [UnityTest]
     public IEnumerator ThreeWeldsWithToggleAndBlockedDescent()
     {
+        using var preferences = new SettingsSnapshot();
+        GameplaySettings.BenchMotion = 65;
         var saved = new WorkshopProgress
         {
             version = 2, nextOrder = "boris-introduction", activeOrder = "boris-introduction",
@@ -1471,6 +1482,43 @@ public sealed partial class MainMenuFlowTests
         yield return FinishBoris(true, true);
     }
 
+    static void AssertShoulderSupport(Workbench bench, Camera view, Transform left, Transform right)
+    {
+        // Measure the posed leather, not the pivot of the glove. At least
+        // the heel and the fingertips must touch the same work surface.
+        var surface = bench.transform.Find("ServiceMat").TransformPoint(0,.5f,0);
+        var mesh = new Mesh();
+        try
+        {
+            left.GetComponent<SkinnedMeshRenderer>().BakeMesh(mesh);
+            float heel = float.PositiveInfinity, pads = float.PositiveInfinity;
+            foreach (var vertex in mesh.vertices)
+            {
+                var p = left.TransformPoint(vertex);
+                float gap = Vector3.Dot(p-surface,bench.transform.up);
+                if (vertex.z < .09f) heel = Mathf.Min(heel,gap);
+                else pads = Mathf.Min(pads,gap);
+            }
+            Assert.That(heel, Is.InRange(-.001f,.0015f), "Heel of supporting palm above or inside the bench.");
+            Assert.That(pads, Is.InRange(-.001f,.0015f), "Supporting fingertips above or inside the bench.");
+            var cuff = left.Find("Rolled sleeve");
+            cuff.GetComponent<SkinnedMeshRenderer>().BakeMesh(mesh);
+            float clearance = mesh.vertices.Min(v => Vector3.Dot(cuff.TransformPoint(v)-surface,bench.transform.up));
+            Assert.That(clearance, Is.GreaterThan(0), "Left sleeve passed through the bench.");
+        }
+        finally { Object.Destroy(mesh); }
+        var chest = left.parent.Find("Workbench · chest");
+        Assert.That(view.transform.InverseTransformPoint(chest.position).x, Is.LessThan(-.24f));
+        var sleeve = right.Find("Rolled sleeve");
+        var elbow = sleeve.Find("Elbow");
+        Assert.That(Vector3.Distance(sleeve.position,elbow.TransformPoint(0,0,-.285f)),
+            Is.EqualTo(.285f).Within(.001f), "Reaching must not stretch the forearm.");
+        Assert.That(Vector3.Angle(right.forward,sleeve.forward), Is.LessThan(24f),
+            "The wrist should not be at the limit of its bend on the far seam.");
+        Assert.That(Vector3.Angle(sleeve.forward,elbow.forward), Is.GreaterThan(18f),
+            "The torch arm locked straight across the bench.");
+    }
+
     IEnumerator FinishBoris(bool coastal, bool block = false, bool resumeBetweenWelds = false)
     {
         bool toggle = coastal || block || resumeBetweenWelds;
@@ -1494,6 +1542,8 @@ public sealed partial class MainMenuFlowTests
         }
         Assert.That(bench.IsOccupied, Is.True);
         Assert.That(robot.CanWalk(out _), Is.False);
+        yield return new WaitUntil(() => bench.IsFocused && !input.IsViewMoving, TimeSpan.FromSeconds(3),
+            () => Assert.Fail("Bench camera still moving before the first limb pickup"));
         Capture("07-kit");
         for (int i = 0; i < 3; i++)
         {
@@ -1512,6 +1562,9 @@ public sealed partial class MainMenuFlowTests
                 yield return Pick();
                 var wrong = robot.GetComponentsInChildren<BorisMount>().First(m => m != mount);
                 yield return Move(wrong.Seam.position, !toggle);
+                Assert.That(input.HeldLimb, Is.SameAs(mount),
+                    $"Drop before confirmation. Toggle {SettingsMenu.ToggleHoldEnabled}, UI {input.IsPointerOverUI}, {input.LimbFeedback}");
+                Assert.That(input.PointedMount, Is.SameAs(wrong), "Wrong socket must be under the pointer before drop");
                 yield return Move(wrong.Seam.position, toggle);
                 yield return Move(from);
                 Assert.That(input.LimbFeedback, Does.Contain("Другая опора"));
@@ -1570,36 +1623,149 @@ public sealed partial class MainMenuFlowTests
             Assert.That(robot.RunTest(out string reason), Is.False);
             Assert.That(reason, Does.Contain(mount.Label));
             Assert.That(robot.CanTurn(robot.Cover.Screws[0], out _), Is.False);
-            yield return Move(mount.Point(.01f), true);
-            Assert.That(input.Welder != null && input.Welder.Contact, Is.True,
-                $"{mount.Label} blocked by {input.PointedObject}, pointer {mouse.position.ReadValue()}, " +
-                $"start {view.WorldToScreenPoint(mount.Point(.01f))}, socket {mount.Seam.GetComponent<Collider>().bounds}");
-            var hiss = input.Welder.GetComponent<AudioSource>();
+            var welder = input.Welder;
+            Assert.That(welder && welder.isActiveAndEnabled, Is.True, "The torch should already be on the rack.");
+            var hands = player.transform.Find("Master · workbench");
+            var right = hands.Find("Glove.R").GetComponent<SkinnedMeshRenderer>();
+            var left = hands.Find("Glove.L");
+            Vector3 Handle() => welder.transform.TransformPoint(0,.236f,0);
+            // Pressure moves the glove's grip centre by less than a millimetre.
+            float Gap(Transform glove, Vector3 handle) =>
+                Vector3.Distance(glove.TransformPoint(0,-.034f,.086f),handle);
+            var rackGrip = Handle();
+            float pickupGap = float.PositiveInfinity;
+            var hiss = welder.GetComponent<AudioSource>();
+            var sparks = welder.GetComponentsInChildren<Transform>(true).Where(t => t.name == "Spatter").ToArray();
+            Assert.That(sparks, Is.Not.Empty);
             Assert.That(hiss.clip.name, Is.EqualTo("WeldLoop"));
-            Assert.That(hiss.loop && hiss.isPlaying, Is.True);
+            void AssertCold(float progress)
+            {
+                Assert.That(welder.Contact, Is.False, mount.Label);
+                Assert.That(hiss.isPlaying, Is.False, "The torch must be silent in flight.");
+                Assert.That(sparks.Any(s => s.gameObject.activeInHierarchy), Is.False, "Sparks before contact.");
+                Assert.That(mount.Progress, Is.EqualTo(progress), "Aiming in flight must not weld the seam.");
+            }
+
+            IEnumerator Approach(float press, float aim, bool cancel = false)
+            {
+                float previous = mount.Progress;
+                PlayInput.Move(mouse, view.WorldToScreenPoint(mount.Point(press)));
+                PlayInput.Set(mouse.leftButton, true);
+                yield return new WaitUntil(() => mouse.leftButton.isPressed, TimeSpan.FromSeconds(2),
+                    () => Assert.Fail("Torch press did not reach the game."));
+                Assert.That(welder.IsActive, Is.True,
+                    $"{mount.Label} blocked by {input.PointedObject}, pointer {mouse.position.ReadValue()}, " +
+                    $"start {view.WorldToScreenPoint(mount.Point(press))}, socket {mount.Seam.GetComponent<Collider>().bounds}");
+                Assert.That(welder.Target, Is.SameAs(mount));
+                AssertCold(previous);
+
+                // Move across the groove during pickup. The first hot sample
+                // must start here, without bridging back to the press point.
+                PlayInput.Move(mouse, view.WorldToScreenPoint(mount.Point(aim)));
+                PlayInput.Set(mouse.leftButton, !toggle);
+                if (cancel)
+                {
+                    yield return null;
+                    Assert.That(welder.IsActive, Is.True);
+                    AssertCold(previous);
+                    PlayInput.Set(mouse.leftButton, toggle);
+                    yield return new WaitUntil(() => !welder.IsActive, TimeSpan.FromSeconds(2),
+                        () => Assert.Fail("Could not cancel the approaching torch."));
+                    AssertCold(previous);
+                    yield return Move(mount.Point(.01f));
+                    Assert.That(welder.IsActive, Is.False);
+                    AssertCold(previous);
+                    yield break;
+                }
+
+                yield return new WaitUntil(() =>
+                {
+                    Assert.That(welder.IsActive, Is.True, $"Dropped the torch over {mount.Label}.");
+                    pickupGap = Mathf.Min(pickupGap, Gap(right.transform,rackGrip));
+                    if (!welder.Contact) AssertCold(previous);
+                    return welder.Contact;
+                }, TimeSpan.FromSeconds(3), () => Assert.Fail($"No contact at {mount.Label} {aim:F2}."));
+                Assert.That(hiss.loop && hiss.isPlaying, Is.True);
+                Assert.That(sparks.Any(s => s.gameObject.activeInHierarchy), Is.True);
+                Assert.That(mount.Progress, Is.EqualTo(previous), "First contact cannot complete a stroke.");
+
+                // Update positions the tool. Let LateUpdate fit the gloves
+                // before checking that same handle position on either seam.
+                var contactGrip = Handle();
+                yield return null;
+                Assert.That(right.enabled && right.gameObject.activeInHierarchy, Is.True);
+                Assert.That(right.GetBlendShapeWeight(right.sharedMesh.GetBlendShapeIndex("Wrap")),
+                    Is.GreaterThan(50f), "The fingers must stay closed around the torch.");
+                Assert.That(Gap(right.transform,contactGrip), Is.LessThan(.005f), $"Lost right grip at {mount.Label}.");
+                Assert.That(Gap(left,contactGrip), Is.GreaterThan(.045f), $"Both hands gripping {mount.Label}.");
+            }
+
+            bool checkReach = block && i == 0;
+            var overview = new Pose(view.transform.position,view.transform.rotation);
+            Vector2 Tip() => view.WorldToViewportPoint(mount.Point(.01f));
+            float Width() => Vector2.Distance(Tip(),view.WorldToViewportPoint(mount.Point(.99f)));
+            var start = Tip();
+            float width = Width();
+            if (i == 0) yield return Approach(.01f, .83f, cancel: true);
+            if (checkReach) Assert.That(Vector3.Distance(overview.position,view.transform.position),
+                Is.LessThan(.001f),"A cancelled pickup must not move the eye.");
+            yield return Approach(.83f, .01f);
+            var workingEye = view.transform.position;
+            if (checkReach)
+            {
+                Assert.That(Width()/width, Is.InRange(1.18f,1.33f),"Expected about two wheel steps.");
+                Assert.That(Vector2.Scale(Tip()-start,new Vector2(1920,1080)).magnitude,
+                    Is.LessThan(.5f),"Approach displaced the point under the cursor.");
+                Assert.That(Quaternion.Angle(view.transform.rotation,overview.rotation),Is.LessThan(.05f));
+                Assert.That(bench.CameraOffset,Is.LessThan(.002f),"Leaning increased tool reach.");
+            }
+            var planted = left.position;
+            var leather = left.GetComponent<SkinnedMeshRenderer>();
+            Assert.That(leather.GetBlendShapeWeight(leather.sharedMesh.GetBlendShapeIndex("Brace")),
+                Is.EqualTo(i == 0 ? 100f : 0f).Within(.01f), mount.Label);
+            if (i == 0) Assert.That(pickupGap, Is.LessThan(.005f), "The right hand must take the parked torch.");
+            yield return Move(mount.Point(.18f), !toggle);
+            Assert.That(mount.Progress, Is.InRange(.1f, .3f), "Only the short stroke after contact should count.");
             yield return Move(mount.Point(.43f), !toggle);
             Assert.That(mount.Progress, Is.InRange(.3f, .6f), $"{mount.Label}, contact {input.Welder.Contact}, pointer {mouse.position.ReadValue()}");
             if (i == 0)
             {
                 yield return new WaitForSecondsRealtime(.18f);
+                AssertShoulderSupport(bench,view,left,right.transform);
+                if (block) AssertBenchCamera(view,-1,mount.Point(.01f),mount.Point(.99f));
                 Capture("08-welding");
             }
             float partial = mount.Progress;
             yield return Move(robot.TalkAnchor.position, !toggle);
+            if (checkReach) Assert.That(Vector3.Distance(workingEye,view.transform.position),
+                Is.LessThan(.001f),"The camera followed a stray motion off the seam.");
             Assert.That(input.Welder.Contact, Is.False);
             Assert.That(hiss.isPlaying, Is.False, "Breaking contact must silence the torch");
+            Assert.That(sparks.Any(s => s.gameObject.activeInHierarchy), Is.False);
             yield return Move(mount.Point(.99f), !toggle);
+            Assert.That(welder.Contact, Is.True, "The tip should re-engage at the far end.");
+            if (i == 0) Assert.That(Vector3.Distance(planted,left.position), Is.LessThan(.001f),
+                "The supporting hand slid as the torch crossed the gap.");
             Assert.That(mount.Progress, Is.EqualTo(partial));
             yield return Move(mount.Point(.99f), toggle);
             Assert.That(input.Welder.IsActive, Is.False);
             yield return Move(mount.Point(.99f));
             Assert.That(input.PointedMount, Is.SameAs(mount), $"Restarting {mount.Label} blocked by {input.PointedObject}");
-            yield return Move(mount.Point(.99f), true);
+            yield return Approach(.99f, .99f);
+            if (checkReach) Assert.That(Vector3.Dot(view.transform.position-workingEye,view.transform.forward),
+                Is.LessThan(.001f),"Restarting a stroke stacked another zoom.");
             Assert.That(input.Welder.IsActive && input.Welder.Contact, Is.True, $"No contact at {mount.Label} end");
             yield return Move(mount.Point(.02f), !toggle);
             yield return Move(mount.Point(.02f));
             Assert.That(mount.Welded, Is.True, $"{mount.Label} {mount.Progress}");
             Assert.That(hiss.isPlaying || input.Welder.IsActive, Is.False);
+            AssertCold(1f);
+            if (checkReach)
+            {
+                yield return new WaitForSeconds(.5f);
+                Assert.That(Vector3.Distance(overview.position,view.transform.position),Is.LessThan(.001f));
+                Assert.That(Width()/width,Is.EqualTo(1f).Within(.002f));
+            }
             Assert.That(robot.WeldedLimbs, Is.EqualTo((1 << (i + 1)) - 1));
             var store = new WorkshopProgressStore(session.SavePath, 2);
             Assert.That(store.TryLoad(out var checkpoint, out string error), Is.True, error);
@@ -1713,6 +1879,56 @@ public sealed partial class MainMenuFlowTests
         Assert.That(session.VisitorRobot.IsIntroduction, Is.False);
     }
 
+    // Observe the render itself. Looking at the transform in Update would
+    // miss both a missing lean and a wrongly compensated screen position.
+    internal static void AssertBenchCamera(Camera view, int direction, params Vector3[] points)
+    {
+        if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) return;
+        var target = view.targetTexture;
+        var previous = RenderTexture.active;
+        var buffer = RenderTexture.GetTemporary(480,270,24);
+        var baseEye = new Pose(view.transform.position,view.transform.rotation);
+        var offset = Vector3.zero;
+        float drift = 0;
+        bool rendered = false;
+        try
+        {
+            view.targetTexture = buffer;
+            var projection = view.projectionMatrix;
+            var pointer = Mouse.current.position.ReadValue();
+            var ray = view.ScreenPointToRay(pointer);
+            var before = points.Select(p => view.WorldToViewportPoint(p)).ToArray();
+            void Sample(ScriptableRenderContext context, Camera camera)
+            {
+                if (camera != view) return;
+                rendered = true;
+                offset = Quaternion.Inverse(baseEye.rotation)*(view.transform.position-baseEye.position);
+                for (int i=0; i<points.Length; ++i)
+                {
+                    Vector2 delta = view.WorldToViewportPoint(points[i])-before[i];
+                    drift = Mathf.Max(drift,Vector2.Scale(delta,new Vector2(1920,1080)).magnitude);
+                }
+            }
+            RenderPipelineManager.beginCameraRendering += Sample;
+            try { view.Render(); }
+            finally { RenderPipelineManager.beginCameraRendering -= Sample; }
+            Assert.That(rendered, Is.True);
+            if (direction == 0) Assert.That(offset, Is.EqualTo(Vector3.zero));
+            else Assert.That(direction*offset.x, Is.GreaterThan(.003f));
+            Assert.That(offset.magnitude, Is.LessThan(.065f));
+            Assert.That(drift, Is.LessThan(.5f), "Working point drift at 1080p");
+            Assert.That(view.transform.position, Is.EqualTo(baseEye.position));
+            Assert.That(view.projectionMatrix, Is.EqualTo(projection));
+            Assert.That(view.ScreenPointToRay(pointer).GetPoint(2), Is.EqualTo(ray.GetPoint(2)));
+        }
+        finally
+        {
+            view.targetTexture = target;
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(buffer);
+        }
+    }
+
     internal static void SaveFrame(Camera view, Text label, string name, bool includeHud = false,
                                    RepairHintView marker = null, string directory = null)
     {
@@ -1735,6 +1951,7 @@ public sealed partial class MainMenuFlowTests
         var cameraData = view.GetComponent("UniversalAdditionalCameraData");
         var effects = cameraData?.GetType().GetProperty("renderPostProcessing");
         var originalEffects = effects?.GetValue(cameraData);
+        (Transform root, Vector3 position)[] hudPositions = null;
         try
         {
             view.targetTexture = buffer;
@@ -1749,8 +1966,26 @@ public sealed partial class MainMenuFlowTests
                 canvas.planeDistance = view.nearClipPlane + .05f;
                 foreach (var text in canvas.GetComponentsInChildren<Text>()) text.SetVerticesDirty();
                 Canvas.ForceUpdateCanvases();
+                // Unity lays out this temporary canvas before camera callbacks.
+                // Match the centre of the rendered frustum, as in the live overlay.
+                var hands = view.GetComponentInParent<MasterPresence>();
+                var offset = hands ? hands.BenchViewOffset(canvas.planeDistance) : Vector3.zero;
+                if (offset != Vector3.zero)
+                {
+                    var t = view.transform;
+                    var centre = t.position + t.forward*canvas.planeDistance;
+                    Vector2 pixels = view.WorldToScreenPoint(centre+offset)-view.WorldToScreenPoint(centre);
+                    hudPositions = canvas.transform.Cast<Transform>().Select(root => (root,root.localPosition)).ToArray();
+                    foreach (var item in hudPositions)
+                        item.root.localPosition += (Vector3)(pixels/canvas.scaleFactor);
+                }
             }
-            view.Render();
+            try { view.Render(); }
+            finally
+            {
+                if (hudPositions != null)
+                    foreach (var item in hudPositions) item.root.localPosition = item.position;
+            }
             if (marker != null)
                 Assert.That(RectTransformUtility.RectangleContainsScreenPoint(marker.rectTransform,
                     view.WorldToScreenPoint(marker.Target.position), view), Is.True,

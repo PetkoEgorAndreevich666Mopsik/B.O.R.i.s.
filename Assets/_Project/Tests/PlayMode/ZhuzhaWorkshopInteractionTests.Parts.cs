@@ -134,6 +134,7 @@ public sealed partial class ZhuzhaWorkshopInteractionTests
         var head = rig.Node("BoltR").GetComponent<ScrewFastener>();
         var driver = bench.GetComponentInChildren<ScrewdriverTool>();
         yield return PlayInput.Gesture(true, ScreenPoint(head.transform.position));
+        yield return PlayInput.WaitForThread(driver);
         yield return new WaitForSeconds(.14f);
         Assert.That(driver.Target, Is.SameAs(head));
         Assert.That(Vector3.Dot(driver.transform.up, -rig.Root.up), Is.GreaterThan(.999f));
@@ -155,6 +156,7 @@ public sealed partial class ZhuzhaWorkshopInteractionTests
         yield return Enter();
         Assert.That(tray.Count, Is.EqualTo(1), "A return to the bench must not drop another screw");
         yield return PlayInput.Gesture(true, ScreenPoint(head.transform.position));
+        yield return PlayInput.WaitForThread(driver);
         yield return new WaitForSeconds(.14f);
         yield return PlayInput.Gesture(false);
         Assert.That(tray.Count, Is.Zero);
@@ -233,6 +235,7 @@ public sealed partial class ZhuzhaWorkshopInteractionTests
         Assert.That(driver.IsSelected, Is.True);
         yield return PlayInput.Click(ScreenPoint(head.transform.position));
         Assert.That(driver.IsTurning, Is.True);
+        yield return PlayInput.WaitForThread(driver);
         yield return PlayInput.Click();
         Assert.That(driver.IsTurning, Is.False);
         Assert.That(head.Tightness, Is.InRange(.01f, .99f));

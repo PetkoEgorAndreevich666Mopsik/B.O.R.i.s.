@@ -34,21 +34,26 @@ namespace BORis
             BuildHandCradle();
             BuildGrip(TrialArm,transform,1);
             var arm = TrialArm;
-            arm.slim.localPosition = new(-.101f,.037f,0);
-            arm.slim.localScale = new(1.32f,1,1);
+            // The tabletop trial bolts the palm to a fixed carriage.
+            Piece(arm.wrist,"Wrist pin",new(.047f,0,0),new(.032f,.020f,.032f),steel,drum)
+                .localRotation = Quaternion.Euler(0,0,90);
+            Piece(arm.wide,"Cuff",default,new(.083f,.084f,.088f),jade,rounded);
+            for (int j=-1;j<=1;j+=2)
+                Piece(arm.slim,"Cuff",new(0,0,j*.025f),new(.083f,.080f,.037f),jade,rounded);
+            arm.wide.localPosition = arm.slim.localPosition = new(-.101f,.037f,0);
+            arm.wide.localScale = arm.slim.localScale = new(1.32f,1,1);
             arm.wrist.localPosition = new(-.16f,.037f,0);
-            loadMark = Piece(arm.palm,"Plunger",default,new(.008f,.011f,.041f),brass);
-            Piece(arm.palm,"Plunger track",new(.059f,.04f,-.094f),new(.008f,.046f,.044f),dark);
-            Disc(arm.palm,"Cap",new(0,.034f,-.128f),.060f,.004f,dark);
-            Disc(arm.palm,"Seat",new(0,.034f,-.132f),.041f,.004f,brass);
-            sensorLight = Disc(transform,"Sensor",handHome+new Vector3(0,.034f,-.137f),
-                .029f,.003f,lens).GetComponent<Renderer>();
+            arm.wrist.localRotation = Quaternion.identity;
+            loadMark = Piece(arm.palm,"Plunger",default,new(.005f,.009f,.024f),brass);
+            Piece(arm.palm,"Plunger track",new(.065f,.027f,-.062f),new(.005f,.028f,.028f),dark);
+            Disc(arm.palm,"Cap",new(0,.028f,-.094f),.031f,.002f,dark);
+            Disc(arm.palm,"Seat",new(0,.028f,-.097f),.024f,.002f,brass);
+            sensorLight = Disc(transform,"Sensor",handHome+new Vector3(0,.028f,-.100f),
+                .017f,.0015f,lens).GetComponent<Renderer>();
             cardRoot = BuildIntakeCard(transform);
             gameObject.AddComponent<MasterHandoff>().Bind(cardRoot, () => carrying);
-            // Envelope of the polished finger lands. Reuse the healthy body's
-            // two independent face-contact tests even during a failed transfer.
-            arm.enamelFace = Child(cardRoot,"Contact witness",new(0,-.059f,-.0515f));
-            arm.enamelFace.localScale = new(.122f,.074f,.006f);
+            arm.enamelFace = cardRoot.Find("Finger land");
+            arm.thumbFace = cardRoot.Find("Thumb land");
             shade = Paint("102628",0,.12f);
             contactShade = Piece(transform,"Contact shadow",default,Vector3.one,shade,ball);
 

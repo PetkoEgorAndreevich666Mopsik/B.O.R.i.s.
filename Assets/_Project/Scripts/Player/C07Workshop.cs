@@ -13,9 +13,9 @@ namespace BORis
         Renderer lamp;
         Transform[] slips;
         int filed = -1;
-        static readonly Vector3 PlugOffset = new(-1.02f, 0, 1.34f);
+        static readonly Vector3 PlugOffset = new(-1.34f, 0, -1.02f);
         internal static Vector3 CounterOffset(Transform part) =>
-            part.gameObject.scene.name == "CoastalWorkshop" ? PlugOffset : Vector3.zero;
+            part.gameObject.scene.name == "CoastalWorkshop" ? part.TransformDirection(PlugOffset) : Vector3.zero;
 
         internal static void Install(CoastalWeather coast, WorkshopSession owner)
         {
@@ -33,11 +33,16 @@ namespace BORis
             art.Receiving();
             art.Pendant();
             art.Lighting();
-            WorkshopFurnishing.Build(root.transform,Resources.Load<Material>("C07Surfaces/Oak"));
+            if (owner.BenchTarget && owner.BenchTarget.parent) art.joineryParts = LoadJoinery();
+            bool openRack = art.joineryParts != null &&
+                System.Array.Exists(art.joineryParts, part => part.name == "Stock_oak" && part.sharedMesh);
+            WorkshopFurnishing.Build(root.transform,Resources.Load<Material>("C07Surfaces/Oak"),openRack);
             art.MarineFinishes();
+            art.Workstations();
+            art.InstallMail();
             art.shop = owner.Window.GetComponentInChildren<EquipmentShop>(true);
-            Transform desktop = art.Node("Место мастера", new(-5.17f,.86f,-3.39f));
-            desktop.rotation = Quaternion.Euler(0, -90, 0);
+            Transform desktop = art.IntakeNode("Место мастера", new(-5.17f,.86f,-3.39f));
+            desktop.localRotation = Quaternion.Euler(0, -90, 0);
             art.shop.InstallConsole(desktop);
             art.shop.TicketFiled += art.StoreTicket;
         }
@@ -45,7 +50,9 @@ namespace BORis
         void LateUpdate()
         {
             if (!window || !left) return;
+            TickMail();
             float opening = window.DoorOpenness * 1.03f;
+            AnimateDrive(opening);
             left.localPosition = Vector3.back * opening;
             right.localPosition = Vector3.forward * opening;
             if (shade && lamp && shade.gameObject.activeSelf == lamp.forceRenderingOff)
@@ -56,6 +63,7 @@ namespace BORis
                 StoreTicket(session.FirstRepair.OrderId);
                 foreach (var id in session.CompletedOrderIds) StoreTicket(id);
             }
+            UpdateDesk();
             if (archiveCollider && filed > 0) AnimateArchive();
         }
 

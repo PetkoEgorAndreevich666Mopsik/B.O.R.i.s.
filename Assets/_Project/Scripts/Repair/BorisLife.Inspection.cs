@@ -10,6 +10,7 @@ namespace BORis
         UnityEngine.UI.Image inspectionBackdrop;
         int focusSide;
         bool kneeFocus, narrowNotes;
+        bool WristFocus => jointFocus && jointFocus == limbs[focusSide>0 ? 1 : 0].palm;
 
         void AimInspection(Vector2 cursor,bool inspect)
         {
@@ -30,18 +31,21 @@ namespace BORis
                 for (int i=0;i<2;i++)
                 {
                     Consider(limbs[i].elbow,i*2-1,false);
+                    Consider(limbs[i].palm,i*2-1,false);
                     Consider(limbs[i].knee,i*2-1,true);
                 }
             }
             closeUp = Mathf.MoveTowards(closeUp,inspect ? 1 : 0,Time.deltaTime*5);
             if (closeUp == 0) jointFocus = null;
             float wide = Mathf.Max(1.40f,2.10f/view.aspect);
-            float detail = jointFocus ? Mathf.Max(kneeFocus ? .35f : .392f,.55f/view.aspect) :
+            float detail = WristFocus ? Mathf.Max(.245f,.36f/view.aspect) :
+                jointFocus ? Mathf.Max(kneeFocus ? .35f : .392f,.55f/view.aspect) :
                 Mathf.Max(.60f,.82f/view.aspect);
             view.orthographicSize = Mathf.SmoothStep(wide,detail,closeUp);
+            var target = WristFocus ? Quaternion.Euler(12,-focusSide*14,0) :
+                Quaternion.Euler(5,-focusSide*(kneeFocus ? 46 : 55),0);
             view.transform.localRotation = jointFocus ?
-                Quaternion.Slerp(frontView,Quaternion.Euler(5,-focusSide*(kneeFocus ? 46 : 55),0),
-                    Mathf.SmoothStep(0,1,closeUp)) : frontView;
+                Quaternion.Slerp(frontView,target,Mathf.SmoothStep(0,1,closeUp)) : frontView;
         }
 
         void FollowInspection()
@@ -63,6 +67,7 @@ namespace BORis
         void InspectionCaptions()
         {
             bool show = !serviceDoor.gameObject.activeSelf;
+            if (lidRacks.gameObject.activeSelf != show) lidRacks.gameObject.SetActive(show);
             inspectionBackdrop.enabled = show && closeUp>=.5f;
             if (keyLeft.transform.parent.gameObject.activeSelf != show)
             {
@@ -71,7 +76,7 @@ namespace BORis
             }
             detailHint.enabled = show && !jointFocus && !dragging;
             if (detailHint.enabled) detailHint.text = closeUp < .5f ?
-                "ЛКМ   Вилка    ·    Shift   Грудь, локоть, колено" : "Укажите узел или жгут";
+                "ЛКМ   Вилка    ·    Shift   Грудь, локоть, кисть, колено" : "Укажите узел или жгут";
             if (!show) return;
             bool narrow = !jointFocus && closeUp >= .5f;
             if (narrow != narrowNotes)
@@ -92,6 +97,15 @@ namespace BORis
             {
                 var part = limbs[focusSide > 0 ? 1 : 0];
                 var loom = kneeFocus ? part.legLoom : part.armLoom;
+                if (WristFocus)
+                {
+                    keyLeft.text = "Запястье   ·   Две оси\nВилка держит поперечную ось.\nВторая ось поворачивает кисть вбок.";
+                    keyRight.text = !inputClosed ? "Общий ввод разомкнут" :
+                        !part.connected ? "Ветка руки отключена" :
+                        loom.reporting ? "Датчик подтвердил сжатие" :
+                        loom.requested ? "Кисть движется" : "Пробел   ·   Проба кистей";
+                    return;
+                }
                 keyLeft.text = (kneeFocus ? "Колено" : "Локоть") + "   ·   Редуктор 2 к 1\n" +
                     "Мотор вращает малую шестерню.\n" +
                     (kneeFocus ? "Большая поворачивает голень." : "Большая поворачивает предплечье.");
@@ -110,7 +124,7 @@ namespace BORis
                     (!inputClosed ? "Вентилятор стоит.\nОбдува нет." : blowerLoad > .45f ? "Поток воздуха\nотклоняет флажок." : "Вентилятор работает\nна малом ходу.");
                 return;
             }
-            keyLeft.text = "Для осмотра под кожухом\nнаведите на локоть или колено\nи удерживайте Shift.";
+            keyLeft.text = "ЛКМ по крышке руки или ноги\nснимает её. Чтобы вернуть,\nнажмите на крышку в стойке.";
             keyRight.text = "<color=#FFCC72>Питание от сердца</color>\n<color=#FF99B9>Команда от платы</color>\n<color=#74F2EF>Ответ датчика в кисти или стопе</color>";
         }
     }

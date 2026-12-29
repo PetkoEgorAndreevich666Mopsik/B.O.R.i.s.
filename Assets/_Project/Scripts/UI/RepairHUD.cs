@@ -331,7 +331,8 @@ namespace BORis
                     var welder = interaction.Welder;
                     solderTarget = welder.Target.Seam;
                     solderProgress = welder.Target.Progress;
-                    contextText = !welder.Contact ? "Нет контакта · верните горелку на шов"
+                    contextText = welder.IsApproaching ? "Подносим горелку к шву"
+                        : !welder.Contact ? "Нет контакта · верните горелку на шов"
                         : $"{welder.Target.Label} · шов {Mathf.RoundToInt(solderProgress * 100f)}%";
                 }
                 else if (introduction && !working && interaction.LimbFeedback.Length > 0)
@@ -864,7 +865,7 @@ namespace BORis
                 }
                 else if (arrival.Goal.Length > 0)
                     task = !state.unlocked ? "Откройте дверь C-07" : !session.Opening.HasStartedShift ? "Включите свет в мастерской"
-                        : state.caseCarried ? "Поставьте чемодан на тележку справа от входа" : !state.tabletTaken ? "Достаньте планшет из чемодана"
+                        : state.caseCarried ? "Поставьте чемодан на тележку слева от входа" : !state.tabletTaken ? "Достаньте планшет из чемодана"
                         : !state.connected ? "Подключите планшет к сети C-07" : !state.messageSeen ? "Откройте письмо Миры"
                         : "Вызовите Бориса кнопкой у окна";
                 if (hints) keys = state.tabletTaken && !state.messageSeen ? "Tab  Планшет" : "ЛКМ  Взаимодействовать";
@@ -897,6 +898,7 @@ namespace BORis
         {
             if (!tool.IsActive) return SettingsMenu.ToggleHoldEnabled
                 ? "ЛКМ · Начать пайку, ещё раз — остановить" : "Зажмите ЛКМ и ведите по шву";
+            if (tool.IsApproaching) return "Подносим паяльник к шву";
             if (!tool.HasContact) return SettingsMenu.ToggleHoldEnabled
                 ? "Верните жало на шов · ЛКМ — остановить" : "Нет касания · верните жало на шов";
             if (!tool.IsHeating) return "Пайка · касание · ведите жало вдоль шва";

@@ -10,6 +10,7 @@ namespace BORis
         [SerializeField] AudioClip stopSound;
         AudioSource audioSource;
         Camera view;
+        MasterPresence master;
         System.Func<ScrewFastener, float, float> turn;
         Transform slot;
         Vector2 previousOffset;
@@ -56,6 +57,7 @@ namespace BORis
             // Cover screws nest their slot under the head. Drive screws use a direct child.
             slot = screw.transform.Find("ScrewSlot") ?? screw.transform.Find("ScrewHead/ScrewSlot") ?? screw.transform;
             view = camera;
+            master = camera.GetComponentInParent<MasterPresence>();
             SetColliders(false);
             previousOffset = pointer - (Vector2)view.WorldToScreenPoint(screw.transform.position);
             hasPrevious = previousOffset.sqrMagnitude >= deadZone * deadZone;
@@ -92,6 +94,19 @@ namespace BORis
             if (Target == null) return;
             previousOffset = pointer - (Vector2)view.WorldToScreenPoint(Target.transform.position);
             hasPrevious = previousOffset.sqrMagnitude >= deadZone * deadZone;
+        }
+
+        // Capture the screw on press, but apply no torque (or loop sound)
+        // until the visible blade is in the slot. Releasing cancels the reach.
+        // The two-turn action still fits a roughly one-second hold.
+        internal void HoldFromInput(float deltaTime)
+        {
+            if (master && master.isActiveAndEnabled)
+            {
+                if (!master.DriverSeated(this)) return;
+                Hold(deltaTime * 1.5f);
+            }
+            else Hold(deltaTime);
         }
 
         public void Hold(float deltaTime)
@@ -141,6 +156,7 @@ namespace BORis
         public override void End()
         {
             Target = null;
+            master = null;
             turn = null;
             slot = null;
             hasPrevious = false;

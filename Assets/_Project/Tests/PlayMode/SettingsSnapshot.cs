@@ -15,7 +15,7 @@ internal sealed class SettingsSnapshot : IDisposable
         foreach (string name in new[] { "Display.Width", "Display.Height", "Display.Mode", "Display.Quality",
             "Display.Cap", "Display.Sync", "Display.Brightness", "Display.AA", "Display.Post", "Display.Shadows",
             "Input.ToggleHold", "Input.ControlHints", "Input.EasyLine",
-            "Input.Sensitivity", "UI.Scale", "UI.Subtitles" })
+            "Input.Sensitivity", "Input.BenchMotion", "UI.Scale", "UI.Subtitles" })
         {
             var key = "BORis." + name;
             int v = PlayerPrefs.GetInt(key);
