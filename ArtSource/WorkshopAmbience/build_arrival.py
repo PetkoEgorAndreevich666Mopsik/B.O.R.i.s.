@@ -1,24 +1,29 @@
-"""Original lift, paper and tablet foley. Run with stock Python 3."""
-from array import array
-from math import exp, sin, tau, pi
-from pathlib import Path
+"""Paper and tablet foley, plus dry source sounds for build_freight.py."""
 import random
 import sys
 import wave
+from array import array
+from math import exp, pi, sin, tau
+from pathlib import Path
 
 RATE = 24000
 OUT = Path(__file__).resolve().parents[2] / 'Assets/_Project/Resources/WorkshopSounds'
 
 
-def render(name, seconds, sample):
+def samples(seconds, sample):
     noise = random.Random(707)
     data = array('h')
     filtered = 0
     for i in range(round(RATE * seconds)):
         t = i / RATE
-        filtered += (.43 if name == 'PaperLift' else .09) * (noise.uniform(-1, 1) - filtered)
+        filtered += (.43 if sample is paper else .09) * (noise.uniform(-1, 1) - filtered)
         value = sample(t, filtered)
         data.append(round(30000 * max(-1, min(1, value))))
+    return data
+
+
+def render(name, seconds, sample):
+    data = samples(seconds, sample)
     if sys.byteorder != "little":
         data.byteswap()
     with wave.open(str(OUT / (name + '.wav')), 'wb') as clip:
@@ -61,7 +66,5 @@ def paper(t, n):
 
 
 if __name__ == '__main__':
-    render('FreightLift', 6, lift)
-    render('LiftBrake', 3.26, brake)
     render('TabletBuzz', .74, buzz)
     render('PaperLift', .38, paper)

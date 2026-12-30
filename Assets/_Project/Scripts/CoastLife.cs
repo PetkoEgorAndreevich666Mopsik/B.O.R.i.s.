@@ -49,10 +49,7 @@ namespace BORis
             lastDay=session.Day;
         }
 
-        readonly Transform[] fish = new Transform[6];
-        readonly Transform[] fins = new Transform[6];
-        Transform shoal;
-        float shelter, circuit, dart;
+        float dart;
 
         // One asynchronous pair feeds both the close water track and all six
         // swimmers. An unsupported device keeps quiet circulation and ambience.
@@ -74,6 +71,7 @@ namespace BORis
             notch.SetFloat("_WaterLevel",tide.SeaLevel);
             notch.SetFloat("_WakeTime",tide.WakeAge);
             notch.SetVector("_BorisSky",Shader.GetGlobalVector("_BorisSky"));
+            notch.SetVector("_BorisFront",Shader.GetGlobalVector("_BorisFront"));
             notch.SetVector("_NotchClock",new Vector4(0,t,0,0));
             notch.SetBuffer(sampleKernel,"Notch",gauge);
             notch.Dispatch(sampleKernel,1,1,1);
@@ -96,6 +94,7 @@ namespace BORis
 
         void OnDisable()
         {
+            if(tide) tide.ShadePool(null,Vector3.zero);
             Shader.SetGlobalVector(ProbeId,Vector4.zero);
             Shader.SetGlobalVector(SledId,Vector4.zero);
             gauge?.Release();
@@ -115,30 +114,7 @@ namespace BORis
                     receiveSample=ReceiveSample;
                 }
             }
-            shoal=Group(habitat,"Tidal pool shoal");
-            for(int i=0;i<fish.Length;i++)
-            {
-                // The silver band catches light only as the flank rolls up.
-                Loft(0x91aba5,12,new(-.052f,.001f,.004f,.002f),new(-.022f,.002f,.009f,.005f),
-                    new(.007f,0,.013f,.009f),new(.033f,0,.011f,.007f),new(.053f,.002f,.002f,.002f));
-                for(int j=0;j<colours.Count;j++)
-                {
-                    int side=Min(j%12,12-j%12);
-                    colours[j]=side switch {
-                        0 or 1 => Tint(i%2==0 ? 0x3f6a67 : 0x49636a,.58f),
-                        2 => Tint(0x7fa7a6,.67f),
-                        3 => Tint(0xd4e5df,.87f),
-                        _ => Tint(0xa6b9ae,.56f) };
-                }
-                Shaft(new(.035f,.003f,-.007f),new(.035f,.003f,.007f),.002f,Ink,7);
-                fish[i]=Finish(shoal,"Silverside");
-                for(int sign=-1;sign<=1;sign+=2)
-                    Loft(0x688880,6,new(-.022f,sign*.013f,.001f,.0006f),
-                        new(-.012f,sign*.005f,.006f,.001f),new(0,.001f,.003f,.002f));
-                fins[i]=Finish(fish[i],"Tail fin");
-                fins[i].localPosition=Vector3.left*.05f;
-                fish[i].localScale=Vector3.one*(.79f+.048f*i);
-            }
+            BuildPoolAnimals();
         }
 
         bool seenBird, seenBeam;
@@ -197,27 +173,7 @@ namespace BORis
             float startle=Clamp01(1.6f*(SpillAtShoal-shoalMean));
             dart=Lerp(dart,startle,1-Exp(-(startle>dart ? 15 : 3)*dt));
 
-            // Retained water never drains. Tighten the circuit behind the
-            // ridge at low water instead of despawning the whole school.
-            float depth=InverseLerp(-1.14f,-.98f,tide.SeaLevel);
-            shelter=MoveTowards(shelter,Max(1-depth,weather.Storm),dt*.37f);
-            float width=.64f-.22f*shelter;
-            float speed=.51f+.12f*Sin(t*.91f)+.059f*Sin(t*1.63f)+.94f*dart;
-            circuit=Repeat(circuit+speed*dt,2*PI);
-            for(int i=0;i<fish.Length;i++)
-            {
-                float a=circuit-i*.635f+.053f*Sin(t*.86f+i*.65f);
-                float x=Sin(a), z=Cos(a);
-                float side=.233f+.018f*Sin(t*.64f+i*2.28f);
-                float turn=side*side/(width*width*z*z+side*side*x*x);
-                float bank=(11+18*turn+27*dart)*Sin(a+.66f);
-                float beat=Sin(t*13.4f+5*circuit+i*2.4f);
-                fish[i].SetPositionAndRotation(
-                    new(1.03f-.31f*shelter+width*x,-1.242f-.011f*dart-.005f*shelter+
-                        .009f*Sin(t*1.28f+i*2.47f),9.39f+side*z),
-                    Quaternion.Euler(bank,Atan2(side*x,width*z)*Rad2Deg+2*beat,3*z-4*dart));
-                fins[i].localRotation=Quaternion.Euler(0,(17+15*dart)*beat,0);
-            }
+            MovePoolAnimals(dt);
         }
     }
 }

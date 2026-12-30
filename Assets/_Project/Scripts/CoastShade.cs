@@ -18,6 +18,8 @@ namespace BORis
         readonly Texture original;
         readonly Material tracer;
         readonly RenderTexture penumbra;
+        readonly RenderTexture lunar;
+        static readonly int Transmission=Shader.PropertyToID("_BorisLunarTransmission");
         readonly System.Action<AsyncGPUReadbackRequest> receive;
         bool pending;
         float next;
@@ -40,7 +42,26 @@ namespace BORis
             tracer.SetVector("_Center",Centre);
             penumbra=new RenderTexture(Span,Span,0,RenderTextureFormat.R8,RenderTextureReadWrite.Linear)
                 {name="C-07 • тень облаков",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+            lunar=new RenderTexture(2,2,0,RenderTextureFormat.R8,RenderTextureReadWrite.Linear)
+                {name="C-07 • лунный свет",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
             receive=ReadStrip;
+        }
+
+        // Four samples across the lunar disc, averaged on the GPU. No extra
+        // volume traversal per water pixel and no readback delay at moonset.
+        internal void UpdateMoon(CoastSky sky,float storm)
+        {
+            if(!tracer || sky.Night<=0 || sky.Moon.y<=0 || storm>=1)
+            {
+                Shader.SetGlobalTexture(Transmission,Texture2D.whiteTexture);
+                return;
+            }
+            var previous=RenderTexture.active;
+            tracer.SetFloat("_Lunar",1);
+            Graphics.Blit(null,lunar,tracer,0);
+            tracer.SetFloat("_Lunar",0);
+            RenderTexture.active=previous;
+            Shader.SetGlobalTexture(Transmission,lunar);
         }
 
         internal Vector3 Update(Vector3 direction,float storm,float fog)
@@ -114,6 +135,7 @@ namespace BORis
             Clear();
             if(tracer) Object.Destroy(tracer);
             if(penumbra) Object.Destroy(penumbra);
+            if(lunar) Object.Destroy(lunar);
         }
     }
 }

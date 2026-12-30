@@ -27,6 +27,7 @@ namespace BORis
         BorisMount[] neighbours;
         Pose extraction;
         bool extracting, lifting, guiding;
+        MasterPresence pickupHands;
         float lowered, landingTime;
         internal bool Landing { get; private set; }
         internal bool Blocked { get; private set; }
@@ -225,6 +226,12 @@ namespace BORis
             Paint(rim, Steel);
         }
 
+        internal void BeginPickup(MasterPresence hands)
+        {
+            pickupHands = IsShoulder && hands && hands.isActiveAndEnabled ? hands : null;
+            if (!pickupHands) WorkshopAudio.Play(WorkshopSound.PartPickUp,.22f);
+        }
+
         internal void Preview(Vector3 pos, bool fits)
         {
             pick.enabled = false;
@@ -246,11 +253,20 @@ namespace BORis
             Paint(rim, fits && !Blocked ? Accent : Brass);
             carry.Draw(Installed, Blocked);
             if (!fits) guiding = false;
+            // In free space carry the link by its handle. Near the socket
+            // guide the bearing into position, just as for the final seating.
+            if (IsShoulder && !fits)
+            {
+                float gap = Vector3.ProjectOnPlane(pos-Hover.position,transform.forward).magnitude;
+                float hold = Mathf.SmoothStep(0,1,Mathf.InverseLerp(.10f,.49f,gap));
+                pos += Installed.rotation*Vector3.up*(.26f*hold);
+            }
             Follow(fits ? Hover : new Pose(pos, Installed.rotation), fits);
         }
 
         void EndCarry()
         {
+            pickupHands = null;
             carry = null;
             if (neighbours == null) return;
             foreach (var other in neighbours)
@@ -260,9 +276,17 @@ namespace BORis
 
         void Follow(Pose target, bool fitting)
         {
+            // Keep testing the socket and accepting a release during the reach.
+            // Start extraction (and its sound) only when both palms have landed.
+            if (pickupHands)
+            {
+                if (pickupHands.isActiveAndEnabled && !pickupHands.Grips(Part)) return;
+                pickupHands = null;
+                WorkshopAudio.Play(WorkshopSound.PartPickUp,.22f);
+            }
             if (extracting)
             {
-                carry.Follow(extraction, 32f, 0);
+                carry.Follow(extraction, IsShoulder ? 17f : 32f, 0);
                 extracting = Vector3.Distance(Part.position, extraction.position) > .022f;
             }
             else if (lifting)
@@ -271,7 +295,7 @@ namespace BORis
                 // towards the bearing. The arm starts on the lowest shelf.
                 var raised = extraction;
                 raised.position.y = Mathf.Max(extraction.position.y, Hover.position.y + .31f);
-                carry.Follow(raised, 23f, 0);
+                carry.Follow(raised, IsShoulder ? 12f : 23f, 0);
                 lifting = Part.position.y < raised.position.y - .06f;
             }
             else
@@ -285,7 +309,7 @@ namespace BORis
                     guiding = Vector3.Distance(Part.position, target.position) < .025f
                         && Quaternion.Angle(Part.rotation, target.rotation) < 4;
                 }
-                carry.Follow(target, 26f, .45f);
+                carry.Follow(target, IsShoulder ? 16f : 26f, .45f);
             }
         }
 
@@ -301,7 +325,7 @@ namespace BORis
                 || Quaternion.Angle(Part.rotation, Hover.rotation) > 1))
             {
                 Follow(Hover, true);
-                if (landingTime > .8f) Blocked = true;
+                if (landingTime > (IsShoulder ? 1.45f : .8f)) Blocked = true;
                 return Blocked;
             }
             lowered = Mathf.Min(1, lowered + Time.deltaTime / .115f);

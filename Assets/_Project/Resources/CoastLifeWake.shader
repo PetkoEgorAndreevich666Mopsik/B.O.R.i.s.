@@ -22,6 +22,7 @@ Shader "BORis/Crossing wake"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             TEXTURE2D(_Breaker); SAMPLER(sampler_Breaker);
             float4 _BorisSky, _BorisCoast, _BorisAir;
+            float4 _BorisOffshore;
             #include "../Art/MarineAir.hlsl"
             #include "SeaWaves.hlsl"
             CBUFFER_START(UnityPerMaterial)
@@ -105,12 +106,19 @@ Shader "BORis/Crossing wake"
                 float opacity=saturate((.94*bow+.59*lip+wash)*bubbles)*speed;
                 float distanceToEye=distance(i.p,_WorldSpaceCameraPos);
                 float mist=exp(-distanceToEye*(.0016+.0027*_BorisSky.z))
-                    *MarineTransmission(distanceToEye,i.p.y,_BorisCoast.z);
+                    *MarineTransmission(distanceToEye,i.p);
                 opacity*=mist*_RouteFade*smoothstep(16,25,i.p.z);
                 clip(opacity-.005);
                 half3 colour=AirTint(lerp(float3(.545,.416,.334),float3(.65,.723,.744),_BorisSky.x));
                 colour*=.74+.29*lace;
                 colour+=float3(.23,.29,.37)*_BorisAir.w;
+                // Only the launch's propeller wash excites the plankton.
+                // Existing wake opacity carries the decay and haze.
+                [branch] if (_BorisOffshore.w>0 && passenger<.5)
+                {
+                    float filament=smoothstep(1.93,2.07,aft)*saturate(.86*jet+.21*strand)*(.47+.53*lace);
+                    colour+=float3(.001,.082,.132)*(filament*saturate(_BorisOffshore.w));
+                }
                 return half4(colour,opacity);
             }
             ENDHLSL

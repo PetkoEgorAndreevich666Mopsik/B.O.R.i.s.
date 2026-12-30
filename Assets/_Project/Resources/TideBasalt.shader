@@ -23,8 +23,10 @@ Shader "BORis/Basalt and splash zone"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 float _WaterLevel, _WakeTime;
+                float4 _ShoalCast[6], _CrabContact;
             CBUFFER_END
             #include "TideCommon.hlsl"
+            #include "../Art/ShoreMoon.hlsl"
             float4 _BorisSquall;
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
@@ -282,8 +284,47 @@ Shader "BORis/Basalt and splash zone"
                 float lightNet=ca*cb+.49*max(ca,cb);
                 col*=1+below*(shelter+.32)*lightNet*1.73*sunlit;
                 col*=1+below*shelter*float3(.42,.31,.17);
+                // Soft contact on the actual irregular stone, before the
+                // surface bends both the animals and their shadows together.
+                [branch] if(_CrabContact.w>0 && abs(p.x-.78)<1.74 && abs(p.z-9.35)<.87)
+                {
+                    float3 foot=p-_CrabContact.xyz;
+                    float3 penumbra=foot*float3(14,29,18);
+                    col*=1-.68*exp2(-dot(penumbra,penumbra));
+                    [branch] if(p.y< -1.24 && below>.1 && night<.96)
+                    {
+                        float height=-1.224+.123*saturate((_WaterLevel+1.12)/.34)-p.y;
+                        float2 ray=p.xz+L.xz*(height*.43);
+                        float blur=.012+.061*height;
+                        float shadow=0;
+                        [unroll] for(int k=0;k<6;k++)
+                        {
+                            float4 cast=_ShoalCast[k];
+                            float2 v=ray-cast.xy;
+                            float2 uv=float2(dot(v,cast.zw),dot(v,float2(-cast.w,cast.z)));
+                            uv/=max(.35,dot(cast.zw,cast.zw))*float2(.049+blur,blur);
+                            shadow+=saturate(1-dot(uv,uv));
+                        }
+                        col*=1-.38*saturate(shadow)*sunlit*below;
+                    }
+                }
                 col*=exposure;
                 col=lerp(col,col*float3(.12,.19,.32)+float3(.002,.003,.008),night);
+                // A thin wet film on the exposed stone catches the Moon. The
+                // long, rough lobe follows the grain, the tight catch follows
+                // the water skin. Keep shaded cracks and underwater faces dark.
+                [branch] if(stone && night>0 && below<1 && wet>.001)
+                {
+                    float3 moon=_BorisMoon.xyz;
+                    float facing=smoothstep(.014,.36,dot(filmNormal,moon));
+                    float reflectedMoon=saturate(dot(reflect(-V,filmNormal),moon));
+                    float sharp=pow(reflectedMoon,lerp(23,88,wet))*(.25+.75*grain);
+                    float broadMoon=pow(saturate(dot(reflected,moon)),7)*(.34+.66*flecks);
+                    float polished=film*(1-.73*moss)*(1-snowfall);
+                    float rim=sky*ridge*retained*grain*grain;
+                    float gloss=polished*(.128*sharp+.042*broadMoon+.028*rim+.006*sky);
+                    col+=ShoreMoonlight()*gloss*facing*exposure*(1-below);
+                }
                 // A cold glint on wet facets facing the stroke. Preserve the
                 // shadowed recesses and occlusion of the submerged basalt.
                 [branch] if(_BorisAir.w>.001)
@@ -294,7 +335,7 @@ Shader "BORis/Basalt and splash zone"
                     col+=_BorisAir.w*(.009*sky+.04*flashRim+.184*catchLight)
                          *float3(.55,.71,.89)*exposure*(1-.91*below);
                 }
-                float visibility=exp(-dist*(.0014+.007*storm))*MarineTransmission(dist,p.y,_BorisCoast.z);
+                float visibility=exp(-dist*(.0014+.007*storm))*MarineTransmission(dist,p);
                 return half4(lerp(SeaHaze(-V),col,visibility),1);
             }
             ENDHLSL

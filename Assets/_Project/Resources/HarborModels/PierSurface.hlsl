@@ -295,7 +295,7 @@ float3 PierSpray(float3 body,float3 lit,float3 v,float dist,float height,float v
     float spray=pier*smoothstep(.50,.90,storm)*(1-_BorisWinter.x)*(1-smoothstep(.46,3.67,height));
     [branch] if (spray>0)
     {
-        float3 seaAir=lerp(MarineRim(-v,_BorisSun),MarineFog(),_BorisCoast.z);
+        float3 seaAir=MarineVeil(-v,MarineRim(-v,_BorisSun));
         float through=exp(-dist*(.00038+.0027*storm))*visibility;
         body=lerp(body,lerp(seaAir,lit,through),spray);
     }

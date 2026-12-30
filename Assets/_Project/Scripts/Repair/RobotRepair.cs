@@ -364,12 +364,15 @@ namespace BORis
         }
 
         public bool ToggleConnection(RepairConnector target, out string reason)
+            => ToggleConnection(target,out reason,null);
+
+        internal bool ToggleConnection(RepairConnector target, out string reason, MasterPresence hands)
         {
             if (!CanToggleConnection(target, out reason)) return false;
             InvalidateTest();
             connector.SetConnected(!connector.IsConnected);
             if (IsIntroduction && HasDrivePower) PowerObserved = true;
-            WorkshopAudio.Play(connector.IsConnected ? WorkshopSound.ConnectorOn : WorkshopSound.ConnectorOff, .3f, connector.transform.position);
+            if (!hands || !hands.BeginPlug(connector)) connector.Click();
             return true;
         }
 

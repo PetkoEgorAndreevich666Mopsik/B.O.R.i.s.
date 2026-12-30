@@ -9,6 +9,9 @@ namespace BORis
         float workDepth;
         Vector3 eyePosition, savedEye;
         bool shifted;
+        int transitCount, hiddenCount;
+        Vector3? savedLeft, savedRight;
+        Vector3 leftOffset, rightOffset;
 
         void OnEnable()
         {
@@ -88,11 +91,75 @@ namespace BORis
             return view.transform.TransformDirection(headShift.x,headShift.y,0)*(1-depth/workDepth);
         }
 
+        // A wide overhead shot can put even the nearest frame edge more
+        // than a full arm away. Move the rigid assembly towards the lens
+        // along the tip ray. This preserves the tip's pixel, both link
+        // lengths and the grip without touching a collider or the real tool.
+        void FrameArm(MasterGlove glove, WorkMotion arm, ref Vector3? saved, ref Vector3 offset)
+        {
+            if (!arm.ready || view.orthographic || view.stereoEnabled) return;
+            if (!arm.tool && !arm.reaching && arm.phase >= 1 && arm.assist.amount <= 0) return;
+            var t = view.transform;
+            var shoulder = t.InverseTransformPoint(glove.SleeveOrigin)
+                + arm.forearmAxis*MasterGlove.Forearm + arm.upperAxis*MasterGlove.UpperArm;
+            float slope = Mathf.Tan(view.fieldOfView*.5f*Mathf.Deg2Rad);
+            var rim = new Vector3(0,1,slope).normalized;
+            float beyond = Vector3.Dot(shoulder,rim)+.054f;
+            bool precision = arm.tool is TweezersTool && arm.transfer.travel > 0;
+            if (beyond <= 0 && !precision) return;
+            // During an empty reach leave the stand and its contents in
+            // place. Once lifted, carry only this arm's copy with the hand.
+            float carrying = arm.tool ? Ease(0,.30f,arm.transfer.travel) : 0;
+            Vector3 at = arm.tool ? arm.tool.Dock.position+arm.tool.Dock.rotation*GripCentre(arm.tool) : arm.tip;
+            var pivot = Vector3.Lerp(at,arm.tip,carrying);
+            var ray = t.InverseTransformPoint(pivot)-t.InverseTransformVector(BenchViewOffset(0));
+            float distance = Vector3.Dot(ray,rim);
+            float fraction = distance > .1f ? beyond/distance : 0;
+            if (precision && ray.z > view.nearClipPlane)
+            {
+                // Plan the lift from the cradle, before the shoulder would
+                // cross the rim. Keep a common projected size for hovering,
+                // pinching and pulling, with the same tip under the pointer.
+                float lift = Ease(0,.97f,arm.transfer.travel);
+                float depth = Mathf.Lerp(t.InverseTransformPoint(at).z,.70f/slope,lift);
+                fraction = Mathf.Max(fraction,1-depth/ray.z);
+            }
+            if (fraction <= 0) return;
+            fraction = Mathf.Min(fraction,.65f);
+            offset = t.TransformVector(-ray*fraction);
+            saved = glove.Root.localPosition;
+            glove.Root.position += offset;
+            if (!arm.tool || carrying <= 0) return;
+            if (arm.firstPart == arm.endPart)
+            {
+                var tool = arm.tool.transform;
+                CarryTool(arm.tool,new Pose(tool.position+offset,tool.rotation));
+            }
+            else
+                for (int i=arm.firstPart;i<arm.endPart;i++)
+                    travellingParts[i].renderer.transform.position += offset;
+        }
+
+        void UnframeArm(MasterGlove glove, WorkMotion arm, ref Vector3? saved, Vector3 offset)
+        {
+            if (!saved.HasValue) return;
+            glove.Root.localPosition = saved.Value;
+            if (arm.tool && arm.transfer.travel > 0)
+                for (int i=arm.firstPart;i<arm.endPart;i++)
+                    travellingParts[i].renderer.transform.position -= offset;
+            saved = null;
+        }
+
         // Workbench has already advanced the real eye for targeting. Only
         // the small, depth-compensated sideways lean is render-only.
         void ShiftEye(ScriptableRenderContext context, Camera camera)
         {
-            if (camera != view || shifted) return;
+            if (camera != view || shifted || savedLeft.HasValue || savedRight.HasValue
+                || !working || !working.gameObject.activeSelf) return;
+            transitCount = displayed;
+            hiddenCount = concealed.Count;
+            FrameArm(workLeft,leftMotion,ref savedLeft,ref leftOffset);
+            FrameArm(workRight,rightMotion,ref savedRight,ref rightOffset);
             var translation = BenchViewOffset(0);
             if (translation == Vector3.zero) return;
             var t = camera.transform;
@@ -109,6 +176,13 @@ namespace BORis
 
         void RestoreEye(ScriptableRenderContext context, Camera camera)
         {
+            if (camera && camera != view) return;
+            if (savedLeft.HasValue || savedRight.HasValue)
+            {
+                UnframeArm(workLeft,leftMotion,ref savedLeft,leftOffset);
+                UnframeArm(workRight,rightMotion,ref savedRight,rightOffset);
+                RestoreTool(transitCount,hiddenCount);
+            }
             if (!shifted || camera != view) return;
             shifted = false;
             if (!camera) return;

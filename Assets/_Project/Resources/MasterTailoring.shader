@@ -8,6 +8,7 @@ Shader "BORis/Master tailoring"
         _Finish("Roughness, grain, metallic, repeats per metre", Vector) = (.6,0,0,1)
         _Relief("Detail strength", Range(0,1)) = 0
         [PerRendererData] _HandleOS("Handle centre and radius", Vector) = (0,0,0,0)
+        [PerRendererData] _HandleAxisOS("Handle axis", Vector) = (1,0,0,0)
     }
     SubShader
     {
@@ -18,6 +19,7 @@ Shader "BORis/Master tailoring"
             half4 _BaseColor;
             float4 _Finish;
             float4 _HandleOS;
+            float4 _HandleAxisOS;
             half _Relief;
         CBUFFER_END
         ENDHLSL
@@ -68,7 +70,8 @@ Shader "BORis/Master tailoring"
                 if (_HandleOS.w > 0)
                 {
                     float3 d = p - _HandleOS.xyz;
-                    d.x = max(0, abs(d.x) - .062);
+                    float3 shaft = _HandleAxisOS.xyz;
+                    d -= shaft * clamp(dot(d, shaft), -.062, .062);
                     float band = 1 - smoothstep(0, .010, length(d) - _HandleOS.w);
                     o.tint.a *= 1 - .52 * band;
                 }

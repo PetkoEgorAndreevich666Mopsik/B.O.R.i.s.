@@ -108,7 +108,7 @@ Shader "BORis/Spray on basalt"
                         // Breakers curl around the fixed stone drum. Use the
                         // long swell at the station, not the sheltered inlet.
                         impact=smoothstep(.045,.414,h)*smoothstep(-.21,.61,wave.incident);
-                        impact*=MarineTransmission(distance(site,_WorldSpaceCameraPos),site.y,_BorisCoast.z);
+                        impact*=MarineTransmission(distance(site,_WorldSpaceCameraPos),site);
                     }
                     float rise=lerp(2.2,5.34,spur)*(.63+.47*seed.z)*(.64+.36*impact);
                     if(tower)rise=(3.46+2.06*spin)*(.68+.32*impact);

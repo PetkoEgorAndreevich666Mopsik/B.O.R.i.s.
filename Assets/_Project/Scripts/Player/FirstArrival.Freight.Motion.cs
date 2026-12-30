@@ -11,6 +11,13 @@ namespace BORis
         float outageTime;
         bool breakerTripped;
         Light inspectionLight;
+        const float OutageDuration = 2.7f;
+        const float faultAt = 7.65f;
+        static readonly int BeamID = Shader.PropertyToID("_Torch");
+        bool manualBeam;
+        UnityEngine.UI.RawImage cabinPrint;
+        Material printStock;
+        Color printGlow;
 
         void Instruments(Transform car)
         {
@@ -24,16 +31,16 @@ namespace BORis
             m.Panel(0,h-.014f,.704f,.913f,.038f,.054f,Bronze,.012f);
             for (int s=-1;s<=1;s+=2)
                 m.Stud(s*.424f,h-.014f,.677f,.011f,Iron,6);
-            needle.localPosition = new(0,h-.05f,.655f+RiderSetback);
+            needle.localPosition = new(0,h,.655f+RiderSetback);
             var hand = new Mould(true);
-            hand.Tube(new(0,-.04f,0),new(0,.356f,0),.017f,Cord,10,.003f);
+            hand.Tube(new(0,-.037f,0),new(0,.357f,0),.014f,Cord,10,.002f);
             hand.Stud(0,0,-.009f,.041f,Dark,24);
             hand.Stud(0,0,-.02f,.031f,Bronze,24);
             hand.Stud(0,0,-.031f,.017f,Iron,6);
             hand.Bake(this,needle);
 
             const float cy = h-.118f;
-            m.Panel(0,cy,.683f,.228f,.117f,.04f,Iron,.019f);
+            m.Panel(0,cy,.694f,.243f,.122f,.026f,Iron,.019f);
             for(int i=0;i<3;i++)
             {
                 float x=(i-1)*.058f;
@@ -49,19 +56,27 @@ namespace BORis
             }
             for(int s=-1;s<=1;s+=2)
             {
-                m.Panel(0,cy+s*.053f,.6f,.228f,.06f,.015f,Iron,.004f);
+                m.Panel(0,cy+s*.056f,.6f,.228f,.053f,.011f,Iron,.004f);
                 m.Panel(0,cy+s*.086f,.657f,.228f,.009f,.132f,Iron);
                 m.Panel(s*.1f,cy,.657f,.026f,.17f,.132f,Iron,.004f);
-                m.Panel(0,cy+s*.027f,.592f,.18f,.006f,.007f,Alloy);
+                m.Panel(0,cy+s*.031f,.594f,.18f,.004f,.004f,Bronze);
                 m.Stud(s*.102f,cy,.59f,.006f,Bronze,6);
+                m.Panel(s*.029f,cy,.600f,.0024f,.057f,.006f,Iron);
+                m.Stud(s*.114f,cy,.69f,.009f,Iron,8);
             }
 
             m.Panel(PanelX,1.445f,.758f,.294f,.927f,.076f,Iron,.018f);
             m.Panel(PanelX,1.445f,.709f,.274f,.906f,.03f,Stone,.012f);
             m.Panel(PanelX,1.447f,.689f,.257f,.865f,.012f,Iron,.013f);
+            m.Panel(PanelX,1.771f,.681f,.24f,.003f,.003f,Bronze);
+            m.Panel(PanelX,1.124f,.681f,.24f,.003f,.003f,Bronze);
             foreach (int s in new[]{-1,1})
             foreach (int z in new[]{-1,1})
-                m.Stud(PanelX+s*.115f,1.445f+z*.431f,.69f,.008f,Bronze,6);
+            {
+                m.Stud(PanelX+s*.115f,1.445f+z*.431f,.686f,.008f,Bronze,12);
+                m.Panel(PanelX+s*.115f,1.445f+z*.431f,.6768f,.011f,.0018f,.001f,Dark,
+                    0,Quaternion.Euler(0,0,s*z*32));
+            }
             m.Panel(PanelX-.087f,1.824f,.678f,.067f,.035f,.011f,TargetLegend);
             m.Panel(PanelX+.017f,1.824f,.674f,.114f,.068f,.014f,Bronze,.005f);
             for(int i=0;i<3;i++)
@@ -93,107 +108,76 @@ namespace BORis
             m.Bake(this,Group("МШ 21 • пульт и циферблат",car,Vector3.zero));
         }
 
-        void Shaft(Transform car)
-        {
-            shaft=Group("Шахта",car,Vector3.zero);
-            var m = new Mould(true);
-            m.Panel(0,1.35f,1.978f,5,5,.095f,Dark);
-            // Block oblique sight lines through the windows to the stationary hall.
-            for(int s=-1;s<=1;s+=2)
-            {
-                m.Panel(s*2.45f,1.35f,1.565f,.06f,5,.85f,Dark);
-                m.Panel(0,1.35f+s*2.44f,1.565f,4.9f,.06f,.85f,Dark);
-            }
-            for(int i=-2;i<=2;i++)
-            {
-                float x=i*.504f;
-                m.Panel(x,1.4f,1.657f,.07f,4.8f,.204f,Iron);
-                m.Panel(x,1.4f,1.543f,.127f,4.8f,.035f,StoneB);
-                m.Tube(new(x+.153f,-1.2f,1.594f), new(x+.153f,3.88f,1.594f),.019f,Rubber);
-            }
-            m.Bake(this,shaft);
-            girders=Group("Связи",shaft,Vector3.zero);
-            var beam = new Mould(true);
-            for(int i=-2;i<=1;i++)
-            {
-                float y=1.75f*i;
-                beam.Panel(0,y,1.407f,3.118f,.103f,.061f,Iron);
-                for (int s=-1;s<=1;s+=2)
-                {
-                    beam.Panel(s*.685f,y+.875f,1.456f,.082f,2.209f,.047f,StoneB,0,Quaternion.Euler(0,0,s*38));
-                    for(int j=-1;j<=1;j++)
-                        beam.Stud(s*(.234f+j*.063f),y,1.37f,.012f,Alloy,6);
-                }
-            }
-            beam.Bake(this,girders);
-            shaftLamp=Group("Свет шахты",shaft,Vector3.zero);
-            var fixture = new Mould(true);
-            fixture.Panel(0,0,0,.147f,.268f,.068f,Alloy,.062f);
-            fixture.Panel(0,0,-.047f,.101f,.217f,.057f,Bulb,.048f);
-            for(int j=-2;j<=2;j++)
-                fixture.Panel(0,j*.035f,-.079f,.123f,.008f,.011f,Iron);
-            fixture.Bake(this,shaftLamp);
-            // Moving spill on the ribs makes the descent read through both panes.
-            var pool=Group("Свет на связях",shaftLamp,new(0,0,-.10f)).gameObject.AddComponent<Light>();
-            pool.type=LightType.Spot;
-            pool.spotAngle=138f;
-            pool.innerSpotAngle=72f;
-            pool.color=new(1f,.575f,.194f);
-            pool.range=.89f;
-            pool.intensity=.36f;
-            pool.shadows=LightShadows.None;
-        }
-
         void SetFreightPosition(float level)
         {
             needle.localRotation = Quaternion.Euler(0,0,Mathf.Lerp(86.85f,-86.85f,(level-1)/119f));
             int passed = Mathf.CeilToInt(level);
+            // The gear teeth engage just before the next mark. Carry only
+            // through the wheels which actually cross zero, e.g. 100 -> 099.
+            float roll = Mathf.SmoothStep(0,1,(passed-level-.71f)/.29f);
             for(int i=2;i>=0;i--)
             {
-                drums[i].localRotation=Quaternion.Euler(-36*(passed%10),0,0);
+                int digit = passed%10;
+                drums[i].localRotation=Quaternion.Euler(-36*(digit-roll),0,0);
+                if (digit!=0) roll = 0;
                 passed/=10;
             }
-            shaft.gameObject.SetActive(level>1);
-            landingSignal.gameObject.SetActive(level>1);
+            bool travelling = level>1;
+            shaft.gameObject.SetActive(travelling);
+            landingSignal.gameObject.SetActive(travelling);
+            if (!travelling) freightSteel.SetVector(WellLampID,Vector4.zero);
         }
 
         void AdvanceFreight(float braking)
         {
             // Travel is synchronised to the existing case sequence. A short
             // cutout does not trap a player who is already carrying the case.
-            const float faultAt = 7.65f;
+            if (!breakerTripped && Riding && !InPrelude)
+                CueTrip(faultAt - RideSeconds);
             if (!breakerTripped && Riding && RideSeconds>=faultAt && !InPrelude)
             {
                 breakerTripped = true;
-                outageTime = 2.7f;
-                lift.Pause();
+                outageTime = OutageDuration;
+                StopDrive();
                 CabinSupply(false);
             }
             if (outageTime>0)
             {
                 outageTime = Riding ? Mathf.Max(0,outageTime-Time.deltaTime) : 0;
-                if (outageTime>0) return;
+                if (outageTime>0)
+                {
+                    CueRestart(outageTime);
+                    // A short unlit beat makes the stopped machinery legible.
+                    // Preserve automatic assistance for the case tutorial.
+                    if (!BlocksInput && Keyboard.current?.fKey.wasPressedThisFrame == true)
+                    {
+                        manualBeam = true;
+                        InspectionBeam(!inspectionLight.enabled);
+                    }
+                    if (!manualBeam && !inspectionLight.enabled && outageTime<=OutageDuration-.62f)
+                        InspectionBeam(true);
+                    ShadePrint();
+                    return;
+                }
                 CabinSupply(true);
-                lift.UnPause();
+                if (Riding) ResumeDrive();
             }
             RideSeconds += Time.deltaTime*(1-braking);
             if (!breakerTripped && Riding && !InPrelude) RideSeconds=Mathf.Min(faultAt,RideSeconds);
+            MixDrive(braking);
             float level = RideSeconds<faultAt ? Mathf.Lerp(108,64.5f,RideSeconds/faultAt)
                 : 2+62.5f*Mathf.Exp((faultAt-RideSeconds)*.092f);
             SetFreightPosition(Mathf.Lerp(level,1,braking));
             if (!shaft.gameObject.activeSelf) return;
-            girders.localPosition = new(0,Mathf.Repeat(RideSeconds*1.91f,1.75f),0);
-            shaftLamp.localPosition = new(.437f,Mathf.Repeat(RideSeconds*1.91f+.8f,4.91f)-.6f,1.242f);
+            TravelWell(RideSeconds);
         }
 
         void CabinSupply(bool power)
         {
             foreach (var light in carLights) light.enabled = power;
             shaftLamp.gameObject.SetActive(power);
-            freightSteel.SetColor("_EmissionColor",power ? Color.white*1.54f : Color.black);
-            freightSteel.SetColor("_BaseColor",power ? Color.white : new Color(.22f,.22f,.22f));
-            if (power && inspectionLight) inspectionLight.enabled = false;
-            if (!power)
+            freightSteel.SetFloat("_Supply",power ? 1f : 0f);
+            if (!power && !inspectionLight)
             {
                 inspectionLight = Group("Фонарик",player.View.transform,new(.11f,-.112f,.04f)).gameObject.AddComponent<Light>();
                 inspectionLight.type=LightType.Spot;
@@ -203,6 +187,33 @@ namespace BORis
                 inspectionLight.intensity=7.2f;
                 inspectionLight.color = new Color(1,.898f,.714f);
             }
+            manualBeam = false;
+            InspectionBeam(false, click: false);
+            if (power && cabinPrint)
+            {
+                cabinPrint.color=Color.white;
+                printStock.SetColor("_EmissionColor",printGlow);
+            }
+        }
+
+        // The printed picture is a world-space canvas. Keep it from glowing in
+        // the dark, but preserve its legibility when held up for inspection.
+        void ShadePrint()
+        {
+            if (!cabinPrint || !cabinPrint.isActiveAndEnabled) return;
+            var eye=player.View.transform;
+            var ray=(cabinPrint.transform.position-eye.position).normalized;
+            float beam=inspectionLight.enabled ? Mathf.InverseLerp(.91f,.985f,Vector3.Dot(eye.forward,ray)) : 0;
+            float shade=inFingers==photoHit.transform ? 1 : Mathf.Lerp(.067f,.94f,beam);
+            cabinPrint.color=new Color(shade,shade,shade);
+            printStock.SetColor("_EmissionColor",inFingers==photoHit.transform ? printGlow : Color.black);
+        }
+
+        void InspectionBeam(bool on, bool click = true)
+        {
+            if (click && inspectionLight.enabled != on) torchClick.Play();
+            inspectionLight.enabled = on;
+            freightSteel.SetFloat(BeamID,on ? 1 : 0);
         }
 
         void UpdateFreight()

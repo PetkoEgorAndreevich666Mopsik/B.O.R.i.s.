@@ -52,6 +52,7 @@ Shader "BORis/Coastal neighbours"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             float4 _BorisSky, _BorisCoast, _BorisAir, _BorisProbe;
+            float3 _BorisSun;
             #include "../Art/MarineAir.hlsl"
             struct Varyings
             {
@@ -241,10 +242,10 @@ Shader "BORis/Coastal neighbours"
                 }
                 if(_Vessel>.5) colour=packet(i,sun,sky,ambient,eye);
                 else if(_Launch>.5) colour=launch(i,sun,sky,ambient,eye);
-                half3 horizon=lerp(AirTint(lerp(half3(.179,.089,.076),half3(.12,.29,.428),day)),MarineFog(),_BorisCoast.z);
+                half3 horizon=MarineVeil(-eye,MarineRim(-eye,_BorisSun));
                 float mist=max(0,dist-7)*(.0025+.003*storm);
                 if(_Vessel>.5) mist*=lerp(.71,1,saturate(_BorisCoast.z+storm));
-                float transmission=exp(-mist)*MarineTransmission(dist,i.p.y,_BorisCoast.z);
+                float transmission=exp(-mist)*MarineTransmission(dist,i.p);
                 return half4(lerp(horizon,colour,transmission),1);
             }
             ENDHLSL

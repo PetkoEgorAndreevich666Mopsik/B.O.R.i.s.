@@ -12,6 +12,7 @@ namespace BORis
             public Pose start, work;
             public Quaternion workRotation, dockRotation;
             public Vector3 centre;
+            public TrayArc arc;
             public float fingers, pinch, radius, approach, travel, firstGrip, firstPinch;
             public float settle;
         }
@@ -31,8 +32,8 @@ namespace BORis
         static Vector3 GripCentre(RepairTool tool) => tool switch
         {
             ScrewdriverTool => new Vector3(0,.222f,0),
-            SolderingTool => new Vector3(0,.133f,0),
-            WeldingTool => new Vector3(0,.236f,0),
+            SolderingTool => new Vector3(0,.145f,0),
+            WeldingTool => new Vector3(0,.220f,0),
             TweezersTool => new Vector3(.025f,0,0),
             _ => new Vector3(0,.104f,.061f)
         };
@@ -55,12 +56,16 @@ namespace BORis
         {
             var dock = tool.Dock;
             if (tool is TweezersTool)
-                return dock.rotation * Quaternion.LookRotation(new Vector3(-side*.62f,-.58f,.80f),Vector3.up);
+                // Straddle the enamel pads from above, with the opposing
+                // fingertips on the same spring faces as in the working pose.
+                return dock.rotation * Quaternion.LookRotation(new Vector3(-.883f,-side*.469f,0),Vector3.back);
             var axis = dock.rotation * Vector3.up;
             // Keep the thumb at the same end of the handle during the lift.
             if (Vector3.Dot(workingGrip * Vector3.right,tool.transform.up)<0) axis = -axis;
             var forward = view.transform.TransformDirection(-side*.46f,.38f,1);
-            return Wrap(axis,forward);
+            if (tool is BrushTool)
+                forward = view.transform.TransformDirection(side*.42f,.45f,.82f);
+            return Wrap(axis,forward) * PalmAngle(tool,side);
         }
 
         bool TransferTool(MasterGlove glove, int side, ref WorkMotion arm, bool reaching,
@@ -77,7 +82,8 @@ namespace BORis
                 {
                     start = new Pose(glove.Root.position,glove.Root.rotation),
                     firstGrip = arm.grip, firstPinch = arm.pinch,
-                    dockRotation = AtStand(wanted,side,wrist.rotation)
+                    dockRotation = AtStand(wanted,side,wrist.rotation),
+                    arc = PlanTrayArc(wanted,side)
                 };
             }
 
@@ -94,18 +100,27 @@ namespace BORis
                 move.radius = radius;
                 move.centre = Quaternion.Inverse(t.rotation) *
                     (wrist.position + wrist.rotation * glove.GripPoint(grip,pinch) - t.position);
-                if (move.travel >= 1) return true;
+                if (move.travel >= 1)
+                {
+                    arm.tip = tool.WorkPoint;
+                    return true;
+                }
             }
             else if (wanted)
             {
                 // A second selection waits on its own support, even though the
                 // input system is already aiming it at the new workpiece.
                 CarryTool(wanted,wanted.Dock);
+                arm.firstPart = displayed;
             }
 
             // Close before lifting. On a quick cancellation simply withdraw
             // empty fingers. Interrupting the return reverses from this pose.
             float tempo = player.IsReturning ? 2.25f : !take && wanted ? 1.4f : 1;
+            // Ease the torch away from the groove before sweeping to the
+            // right. Give the head time to draw back and reveal the socket.
+            if (!take && !wanted && !player.IsReturning && tool is WeldingTool)
+                tempo *= 1 - .63f*support*Ease(.68f,.97f,move.travel);
             if (take && tool.IsActive) tempo = tool switch
             {
                 ScrewdriverTool => 1.62f,
@@ -134,7 +149,7 @@ namespace BORis
             else
             {
                 move.approach = Mathf.MoveTowards(move.approach,0,dt*tempo/.38f);
-                if (move.approach <= .60f)
+                if (move.approach <= MasterGlove.FirstCurl)
                 {
                     arm.tool = null;
                     // Force a new blend from the actual fingers even when
@@ -152,28 +167,28 @@ namespace BORis
                 }
             }
 
-            float close = Ease(.64f,.96f,move.approach);
+            float close = Ease(.59f,.985f,move.approach);
             float open = Ease(0,.56f,move.approach);
             grip = Mathf.Lerp(Mathf.Lerp(move.firstGrip,.09f,open),move.fingers,close);
             pinch = Mathf.Lerp(move.firstPinch,move.pinch,close);
             radius = move.radius * close;
-            // On the brush the spring clip surrounds the middle of the grip.
-            // Take it by the free end, then feed it into the palm on the lift.
-            bool brush = tool is BrushTool;
             float u = move.travel;
             var socket = move.centre;
-            if (brush) socket.y += .039f * (1-Ease(.24f,.65f,u));
+            // The wrist stays at a fixed distance from the seated handle as
+            // the fingers open. The heel of the precision grip clears the lip.
+            var anchor = glove.GripPoint(move.fingers,move.pinch);
+            if (tool is TweezersTool) anchor.x -= side*.006f*(1-Ease(.24f,.65f,u));
             var homePoint = dock.position + dock.rotation * socket;
             var shown = dock;
             if (move.travel == 0)
             {
                 // The wrist turns before the fingertips arrive. Approach
                 // from the operator's side and settle around the stationary shaft.
-                var aim = homePoint - move.dockRotation * glove.GripPoint(grip,pinch);
-                float path = Ease(0,.72f,move.approach);
+                var aim = homePoint - move.dockRotation * anchor;
+                float path = Ease(0,tool is TweezersTool or BrushTool ? .81f : .72f,move.approach);
                 var arc = view.transform.TransformDirection(.025f*side,.06f,-.09f);
                 wrist.position = Vector3.Lerp(move.start.position,aim,path)
-                    + arc * (4*path*(1-path));
+                    + (arc + move.arc.palm*(2*path*path)) * (4*path*(1-path));
                 wrist.rotation = Quaternion.Slerp(move.start.rotation,move.dockRotation,Ease(.03f,.69f,move.approach));
             }
             else
@@ -181,20 +196,12 @@ namespace BORis
                 // Clear the socket axially before swinging across the mat.
                 // The return follows the same clearance and settles vertically.
                 float along = Ease(.18f,1,u);
-                float steer = Ease(.21f,.94f,u);
-                float lift = Ease(0,.38f,u) * (1-Ease(.4f,1,u));
-                Vector3 clear = tool switch
-                {
-                    TweezersTool => Vector3.up*.10f,
-                    SolderingTool => dock.rotation * Vector3.up * .102f,
-                    BrushTool => dock.rotation * new Vector3(0,.07f,-.135f),
-                    _ => dock.rotation * Vector3.up*.165f
-                };
+                float steer = tool is BrushTool ? Ease(.06f,.95f,u) : Ease(.21f,.94f,u);
                 var destination = move.work.position + move.work.rotation * socket;
-                var centre = Vector3.Lerp(homePoint,destination,along) + clear*lift
+                var centre = Vector3.Lerp(homePoint,destination,along) + move.arc.Offset(u)
                     - view.transform.forward * (.105f*4*along*(1-along));
                 wrist.rotation = Quaternion.Slerp(move.dockRotation,move.workRotation,steer);
-                wrist.position = centre - wrist.rotation * glove.GripPoint(grip,pinch);
+                wrist.position = centre - wrist.rotation * anchor;
                 // Interpolate roll in the grip frame so the rotation pivots
                 // at the palm, not at the tip or the mesh origin.
                 var local = Quaternion.Slerp(Quaternion.Inverse(move.dockRotation)*dock.rotation,
@@ -202,6 +209,7 @@ namespace BORis
                 shown.rotation = wrist.rotation * local;
                 shown.position = centre - shown.rotation * socket;
             }
+            arm.tip = shown.position + shown.rotation * tool.transform.InverseTransformPoint(tool.WorkPoint);
             if (take || move.travel > 0) CarryTool(tool,shown);
             return true;
         }

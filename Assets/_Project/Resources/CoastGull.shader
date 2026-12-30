@@ -3,6 +3,11 @@ Shader "BORis/Sea silver"
     Properties
     {
         [HideInInspector] _AirCoverage("Distant glide", Range(0,1)) = 0
+        [HideInInspector] _ShoreSpecies("Flight rig", Float) = 0
+        [HideInInspector] _Remiges("Flight joints", Vector) = (0,0,0,0)
+        [HideInInspector] _ShorePelvis("Hip and thigh", Vector) = (0,0,0,0)
+        [HideInInspector] _ShoreHock("Hock and shank", Vector) = (0,0,0,0)
+        [HideInInspector] _ShoreWeb("Webbed foot", Vector) = (0,0,0,0)
     }
     SubShader
     {
@@ -11,6 +16,9 @@ Shader "BORis/Sea silver"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         CBUFFER_START(UnityPerMaterial)
             float4 _GullHead, _GullChest;
+            float4 _Remiges;
+            float4 _ShorePelvis, _ShoreHock, _ShoreWeb;
+            float _ShoreSpecies;
             float _AirCoverage;
         CBUFFER_END
         struct Varyings
@@ -21,9 +29,80 @@ Shader "BORis/Sea silver"
             centroid half4 tint : COLOR;
             float3 feather : TEXCOORD2;
         };
+        float2 FeatherTurn(float2 p,float2 sc)
+        {
+            return p*sc.y+float2(-p.y,p.x)*sc.x;
+        }
+        // Hinge the bones in local space. The same frame drives depth,
+        // normals and colour, including the smallest split primary tips.
+        void Articulate(inout float3 p,inout float3 n,float2 mask)
+        {
+            float2 sc;
+            float side=sign(p.z);
+            float span=abs(p.z);
+            bool drying=_ShoreSpecies>1.5;
+            if(drying && mask.x>1.5)
+            {
+                float2 pivot=float2(.007,.162);
+                float3 link=_ShorePelvis.xyw;
+                if(mask.x>3.5) {pivot=float2(-.021,.011); link=_ShoreWeb.xyz;}
+                else if(mask.x>2.5) {pivot=float2(-.054,.077); link=_ShoreHock.xyz;}
+                sincos(link.z,sc.x,sc.y);
+                p.xy=link.xy+FeatherTurn(p.xy-pivot,sc);
+                n.xy=FeatherTurn(n.xy,sc);
+                return;
+            }
+            if(mask.x>.5)
+            {
+                if(!drying)
+                {
+                    float wrist=-side*_Remiges.y*smoothstep(.272,.421,span);
+                    sincos(wrist,sc.x,sc.y);
+                    float2 joint=float2(.054,side*.335);
+                    p.yz=joint+FeatherTurn(p.yz-joint,sc);
+                    n.yz=FeatherTurn(n.yz,sc);
+                }
+                float lift=(_Remiges.x+side*_Remiges.w)*smoothstep(.058,.113,span);
+                sincos(-side*lift,sc.x,sc.y);
+                float2 root=float2(drying ? .344 : 0,side*.075);
+                p.yz=root+FeatherTurn(p.yz-root,sc);
+                n.yz=FeatherTurn(n.yz,sc);
+            }
+            else if(mask.y>.5 && drying)
+            {
+                // The base of the neck remains seated in the shoulders.
+                float bend=smoothstep(.415,.611,p.y);
+                float2 pivot=float2(.069,.547);
+                sincos(bend*_Remiges.z,sc.x,sc.y);
+                p.xy=pivot+FeatherTurn(p.xy-pivot,sc);
+                n.xy=FeatherTurn(n.xy,sc);
+                sincos(bend*_Remiges.y,sc.x,sc.y);
+                p.xz=float2(.068,0)+FeatherTurn(p.xz-float2(.068,0),sc);
+                n.xz=FeatherTurn(n.xz,sc);
+            }
+            else if(mask.y>.5)
+            {
+                sincos(_Remiges.z*smoothstep(.16,.22,-p.x),sc.x,sc.y);
+                float2 pivot=float2(-.15,-.01);
+                p.xy=pivot+FeatherTurn(p.xy-pivot,sc);
+                n.xy=FeatherTurn(n.xy,sc);
+            }
+            if(drying)
+            {
+                sincos(_ShorePelvis.z,sc.x,sc.y);
+                p.xy=_ShorePelvis.xy+FeatherTurn(p.xy-float2(.007,.162),sc);
+                n.xy=FeatherTurn(n.xy,sc);
+            }
+        }
         Varyings Vert(float3 p : POSITION, float3 n : NORMAL, half4 tint : COLOR, float3 uv : TEXCOORD0)
         {
             Varyings o;
+            if(_ShoreSpecies>.5)
+            {
+                float3 rest=p;
+                Articulate(p,n,uv.xy);
+                uv=float3(rest.x,rest.z+.27*rest.y,uv.x==1 ? 1 : 0);
+            }
             o.p=TransformObjectToWorld(p);
             o.clip=TransformWorldToHClip(o.p);
             o.n=TransformObjectToWorldNormal(n);
@@ -59,6 +138,7 @@ Shader "BORis/Sea silver"
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             float4 _BorisSky, _BorisCoast, _BorisAir;
+            float3 _BorisSun;
             #include "../Art/MarineAir.hlsl"
 
             // Broad occlusion under the chin and above the legs follows the pose.
@@ -145,8 +225,8 @@ Shader "BORis/Sea silver"
                 // producing a bright dashed outline under the adjacent tier.
                 half exposed=lerp(1,.08+.28*saturate(n.y),vane);
                 colour+=gold*(.1+.9*sun.shadowAttenuation)*fringe*(2.16+.76*down)*exposed;
-                half3 horizon=lerp(AirTint(lerp(half3(.179,.089,.076),half3(.12,.29,.428),day)),MarineFog(),_BorisCoast.z);
-                float path=exp(-max(dist-7,0)*(.0025+.003*storm))*MarineTransmission(dist,i.p.y,_BorisCoast.z);
+                half3 horizon=MarineVeil(-v,MarineRim(-v,_BorisSun));
+                float path=exp(-max(dist-7,0)*(.0025+.003*storm))*MarineTransmission(dist,i.p);
                 return half4(lerp(horizon,colour,path),1);
             }
             ENDHLSL

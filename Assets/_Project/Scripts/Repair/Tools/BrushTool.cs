@@ -31,6 +31,7 @@ namespace BORis
         float wrist;
         Vector3 surfaceAnchorPoint;
         Vector3 surfaceAnchorNormal;
+        Vector2 surfacePointer;
         bool hasSurfaceAnchor;
         float airDepth;
         float previewDepth, releasedAt = float.NegativeInfinity;
@@ -207,7 +208,10 @@ namespace BORis
             }
 
             if (!hasSurfaceAnchor || Target != previousTarget) brushDust.Reset();
-            Vector3 movement = hasSurfaceAnchor ? Vector3.ProjectOnPlane(hit.point - surfaceAnchorPoint, hitNormal) : Vector3.zero;
+            // Reproject the bristles while the view settles, but only the
+            // player's pointer can scrub. Keep the new anchor for the next pass.
+            bool moving = hasSurfaceAnchor && pointer != surfacePointer;
+            Vector3 movement = moving ? Vector3.ProjectOnPlane(hit.point - surfaceAnchorPoint, hitNormal) : Vector3.zero;
             var previousAxis = brushUp;
             transform.rotation = SurfaceRotation(movement, hitNormal);
             var velocity = movement / Mathf.Max(Time.deltaTime, .0001f);
@@ -215,7 +219,7 @@ namespace BORis
             bristles.Sweep(velocity, hitNormal, contactPoint);
             transform.position = contactPoint - transform.TransformVector(bristles.Contact);
             bool samePatch = Target != null && Target == previousTarget && hasSurfaceAnchor;
-            float cleaned = samePatch
+            float cleaned = moving && samePatch
                 ? Target.Sweep(surfaceAnchorPoint, hit.point, previousAxis, brushUp, turnDistance,
                     sweepWidth * .5f, sweepDepth * .5f) : 0;
             if (cleaned > 0 && Target.IsClean) WorkshopAudio.Play(WorkshopSound.CleanComplete, .16f);
@@ -223,6 +227,7 @@ namespace BORis
             UpdateDust(samePatch, cleaned, hit.point, hitNormal);
             surfaceAnchorPoint = hit.point;
             surfaceAnchorNormal = hitNormal;
+            surfacePointer = pointer;
             hasSurfaceAnchor = true;
         }
 

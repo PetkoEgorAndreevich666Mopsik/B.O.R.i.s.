@@ -100,8 +100,23 @@ namespace BORis
             occlusion.SetShaderPassEnabled("ShadowCaster",false);
             occlusion.renderQueue=2980;
             void Contact(float x,float z,float w,float d) => ContactPad(occlusion,new(x,.0024f,z),w,d);
-            Contact(.7f,-1.4f,3.76f,3.63f);
-            Contact(.7f,-1.4f,1.95f,1.95f);
+            // Round column, tight flange seam, then diffuse occlusion under the
+            // overhang. A single transparent layer avoids coplanar shadow cards.
+            var underBench = new Material(occlusion) { name = "Contact • 03" };
+            owned.Add(underBench);
+            var radial = new Texture2D(192,192,TextureFormat.RGBA32,true) {wrapMode=TextureWrapMode.Clamp};
+            owned.Add(radial);
+            for (int y=0;y<192;y++)
+                for (int x=0;x<192;x++)
+                {
+                    float r = new Vector2(x-95.5f,y-95.5f).magnitude * (2.24f/95.5f);
+                    float top = Mathf.SmoothStep(.54f,0,Mathf.InverseLerp(.72f,2.23f,r));
+                    float seal = Mathf.SmoothStep(.40f,0,Mathf.InverseLerp(.78f,.92f,r));
+                    radial.SetPixel(x,y,new Color(1,1,1,top+seal));
+                }
+            radial.Apply(true,true);
+            underBench.SetTexture("_BaseMap",radial);
+            ContactPad(underBench,new(.7f,.0024f,-1.4f),4.48f,4.48f);
             Contact(4.13f,-6.42f,2.61f,1.38f);
             Contact(-.35f,-6.36f,3.14f,1.85f);
             Contact(-4.59f,-3.78f,1.49f,3.12f);
@@ -110,7 +125,6 @@ namespace BORis
             Contact(-3.985f,1.857f,.69f,.71f);
             Contact(6.35f,.62f,1.98f,3.67f);
             Contact(6.21f,-3.69f,1.38f,4.63f);
-            Contact(-4.19f,-5.48f,1.29f,.855f);
             Flush(Node("Контакт с полом",Vector3.zero));
         }
     }

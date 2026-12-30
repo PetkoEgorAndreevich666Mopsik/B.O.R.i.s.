@@ -21,10 +21,13 @@ namespace BORis
         internal bool BorisSpeaking { get; set; }
         internal float CoastalGain { get; private set; }
         internal float Clarity { get; private set; }
+        internal float OpeningPan { get; private set; }
+        private CoastalWeather coast;
         internal float InteriorGain => (1f - outdoorMix) * speechGain * pauseGain * entranceGain;
 
         private void OnEnable()
         {
+            if (GetComponent<CoastalSurf>()) coast = FindAnyObjectByType<CoastalWeather>(FindObjectsInactive.Include);
             ventilation.ignoreListenerPause = wind.ignoreListenerPause = traffic.ignoreListenerPause = true;
             float distance = DistanceToThreshold();
             outdoorMix = GetOutdoorMix(distance);
@@ -63,20 +66,51 @@ namespace BORis
             float mix = Mathf.Lerp(outside ? 1f : 0f, outdoorMix, aperture);
             float streetGain = outside ? 1f : aperture;
             float gain = speechGain * pauseGain * entranceGain;
-            // Ref. 10.10: -19/-15/-6/0 dB. A physical aperture and the last
-            // metre across the sill are independent parts of the transition.
-            float window = Mathf.SmoothStep(0,1,Mathf.InverseLerp(-7,-.4f,distance));
-            float through = Mathf.Lerp(.112f,.178f,window);
-            float doorway = Mathf.Lerp(.19f,.5f,window);
-            float exposure = Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.02f,1.18f,distance));
-            float outsideDoor = Mathf.Lerp(.5f,1f,exposure);
-            float approach = Mathf.Lerp(through,doorway,aperture);
-            CoastalGain = gain * (outside ? Mathf.Lerp(1f,outsideDoor,aperture) : approach);
-            Clarity = outside ? Mathf.Lerp(1f,.68f+.32f*exposure,aperture)
-                              : Mathf.Lerp(.04f+.12f*window,.38f+.3f*window,aperture);
             WorkshopMix.Set(ventilation, Mathf.Lerp(.025f, .004f, mix) * gain, WorkshopMix.Channel.Ambience);
+            if (coast && balconyDoor && listener)
+            {
+                MixShore(distance,aperture,gain);
+                return;
+            }
             WorkshopMix.Set(wind, Mathf.Lerp(.012f, .22f, mix) * streetGain * gain, WorkshopMix.Channel.Ambience);
             WorkshopMix.Set(traffic, Mathf.Lerp(.025f, .14f, mix) * streetGain * gain, WorkshopMix.Channel.Ambience);
+        }
+
+        private void MixShore(float distance,float aperture,float gain)
+        {
+            // Closed glazing spans C-07. Only the uncovered part of the
+            // sliding panel admits a direct path, starting at the right jamb.
+            Vector3 ear = listener.transform.position;
+            Vector3 axis = transform.right;
+            float side = Vector3.Dot(ear-transform.position,axis);
+            float beyond = Mathf.Max(0,Mathf.Abs(side)-4.9f);
+            float depth = Mathf.Max(0,-distance);
+            float near = Mathf.SmoothStep(0,1,Mathf.InverseLerp(7.35f,.87f,
+                Mathf.Sqrt(beyond*beyond+depth*depth)));
+            Vector3 path = balconyDoor.PassageCenter+axis*(1.09f*(1-aperture))-ear;
+            path.y = 0;
+            float offset = Mathf.Max(0,Mathf.Abs(Vector3.Dot(path,axis))-1.09f*aperture);
+            float direct = aperture / Mathf.Sqrt(1+.32f*offset*offset);
+            float deck = Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.32f,1.16f,distance));
+            // Once outside the panel's swept bounds a closed door is
+            // behind the listener. Blend across the plane even mid-travel.
+            float openAir = Mathf.Lerp(Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.32f,.13f,distance)),deck,aperture);
+            // Compensate for the high-frequency loss after the low-pass.
+            // The six outside beds together should fall by 19 / 15 dB
+            // at the back / at the pane relative to the balcony.
+            float glass = Mathf.Lerp(.164f,.223f,near);
+            float gap = Mathf.Lerp(.218f,.534f,near);
+            CoastalGain = gain*Mathf.Lerp(Mathf.Lerp(glass,gap,direct),1,openAir);
+            Clarity = Mathf.Lerp(Mathf.Lerp(.054f+.105f*near,.31f+.194f*near,direct),1,openAir);
+            float pan = Vector3.Dot(listener.transform.right,path)/Mathf.Sqrt(.85f+path.sqrMagnitude);
+            OpeningPan = pan*.34f*aperture*(1-openAir)*Mathf.Lerp(.38f,1,near);
+
+            // Preserve the old sources for texture under the recordings,
+            // with much less continuous motor bass at night.
+            float field = gain*Mathf.Lerp(.48f*direct*(.37f+.63f*near),1,openAir);
+            wind.panStereo = traffic.panStereo = OpeningPan;
+            WorkshopMix.Set(wind,field*(.117f+.052f*coast.Swell-.046f*coast.Night),WorkshopMix.Channel.Ambience);
+            WorkshopMix.Set(traffic,field*(.048f-.026f*coast.Night),WorkshopMix.Channel.Ambience);
         }
     }
 }

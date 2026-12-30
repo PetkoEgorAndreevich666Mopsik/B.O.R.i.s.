@@ -7,6 +7,7 @@ namespace BORis
         Transform coast, bench, lamp, planter, wood, car;
         Material mist, railEnamel, rope;
         Texture clouds;
+        Texture3D maritime;
         internal Texture CloudVolume => clouds;
         MeshRenderer outlet;
         Material wall, rib, deck, fresh, iron, steel, zinc, ochre, black, glow, ivory, pane, oak, moss, clay;
@@ -53,14 +54,36 @@ namespace BORis
             m.SetFloat("_RepairHalfWidth",RepairHalfWidth);
             m.SetVector("_Hatch",new Vector4(HatchX,HatchY,HatchHalf,HatchRise));
             m.SetVector("_Ribs",new Vector4(JambAxis,JambHalf,RibPitch,RibHalf));
-            m.SetTexture("_CloudVolume",clouds);
+            BindSky(m);
             owned.Add(m);
             return m;
         }
+
+        // Keep the two volumes on the renderers for the lifetime of the room.
+        // A global texture alone can be unloaded during the scene transition.
+        void BindSky(Material m)
+        {
+            m.SetTexture("_CloudVolume",clouds);
+            BindMaritime(m);
+        }
+
+        internal void BindMaritime(Material m)
+        {
+            if(!maritime) return;
+            m.SetTexture("_BorisCumulus",maritime);
+            const float voxel=6; // metres per texel in CumulusImporter
+            m.SetVector("_BorisCumulusScale",new Vector4(1/(voxel*maritime.width),
+                1/(voxel*maritime.height),1/(voxel*maritime.depth),1));
+        }
+
         void Awake()
         {
             coast=transform.Find("Ocean frontage");
-            clouds=coast.Find("Dusk").GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_CloudVolume");
+            var sky=coast.Find("Dusk").GetComponent<MeshRenderer>().material;
+            owned.Add(sky);
+            clouds=sky.GetTexture("_CloudVolume");
+            maritime=Resources.Load<Texture3D>("CoastPBR/Maritime");
+            BindSky(sky);
             wall=FinishCoat("Weathered graphite concrete",GraphiteTint,0,GraphiteGloss);
             wall.SetVector("_PierLobby",new Vector4(HarborModels.PierAxis,HarborModels.Threshold,
                 LobbyHalf,LobbyDepth));

@@ -4,8 +4,6 @@ namespace BORis
 {
     internal sealed partial class MasterGlove
     {
-        public const float SleeveLength = 1.26f;
-
         Cut Arm(bool articulated = false)
         {
             const int skin = 0, twill = 1, hem = 2;
@@ -105,11 +103,11 @@ namespace BORis
             if (articulated)
             {
                 // Append after the shared pattern so the AO indices at the
-                // rolled cuff still match. Continue the upper sleeve past the
-                // lower clipping edge of the overhead lens at any working depth.
+                // rolled cuff still match. Round off the shoulder cap just
+                // beyond the joint. There is no extension behind the shoulder.
                 cut.Loft(twill,40,new Ring[] {
-                    new(-1000*SleeveLength,86,80),new(-892,93,89),new(-713,104,97),
-                    new(-646,99,92),new(-612,92,85),new(-590,82,79),
+                    new(-686,8,8),new(-679,41,39),new(-662,69,65),
+                    new(-640,85,81),new(-612,92,85),new(-590,82,79),
                     new(-568,78,75,.93f),new(-554,80,76),new(-529,79,75),
                     new(-502,76,74),new(-483,72,70,.9f),new(-468,73,71),
                     new(-457,72,70),new(-447,67,66),new(-438,62,62,.8f)

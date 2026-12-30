@@ -70,7 +70,7 @@ Shader "BORis/Coast glazing"
        float3 sunTint=float3(1,.42,.105)*path*(1-.9*_BorisCloudShadow);
        sky+=sunTint*(.22+5*exp(-111*abs(d.y-_BorisSun.y)));
        sea+=sunTint*(.22+.2*ripple)*exp(-6*abs(d.y));
-       float3 outside=lerp(lerp(sea,sky,horizon),MarineFog(),_BorisCoast.z);
+       float3 outside=MarineVeil(d,lerp(sea,sky,horizon));
        float3 col=lerp(float3(.087,.066,.052),outside,exterior);
        float tint=lerp(.014,.087,exterior)+f*.68;
        float3 reflected=0;
@@ -83,20 +83,24 @@ Shader "BORis/Coast glazing"
            float2 glass=i.world.xy-float2(-8.87,1.68);
            float border=min(.587-abs(glass.x),.522-abs(glass.y));
            float salt=(1-smoothstep(.006,.105,border))*(.29+.71*hash21(floor(glass*float2(145,68))));
-           float fade=MarineTransmission(distance(i.world,_WorldSpaceCameraPos),i.world.y,_BorisCoast.z);
+           float fade=MarineTransmission(distance(i.world,_WorldSpaceCameraPos),i.world);
            float2 lamp=glass-float2(.263,.43);
            float2 tool=i.world.xy-_BorisAssembly.xy;
            float halo=.11*exp2(-27*dot(lamp,lamp))+.027*exp2(-29*dot(tool,tool))*_BorisAssembly.w;
            tint=.024+.275*f+.044*salt;
            reflected=fade*(halo*float3(1,.53,.177)+.012*salt*float3(.85,.86,.91));
-           col=lerp(MarineFog(),col*.73,fade);
+           col=lerp(MarineVeil(-eye,rim),col*.73,fade);
        }
        if(exterior<.5 && i.world.x>-6.9)
        {
            float low=max(_BorisSky.y,.54*_BorisSky.z);
            float room=max(_BorisRoom.x,_BorisRoom.y);
            col=lerp(float3(.012,.017,.024),float3(.093,.068,.053),room);
-           tint+=.024*low*room;
+           // Only the diffuse veil recedes. Keep the reflected fittings,
+           // room lights and wet glass tied to the actual light circuits.
+           float clearNight=TwilightWeight(_BorisSun)*NightDepth(_BorisSun)*(1-_BorisCoast.z);
+           col*=1-.91*clearNight;
+           tint+=.024*low*room*(1-clearNight);
            float3 lamps=RoomLights(i.world,d);
            reflected=lamps*(.011+.057*low+.034*f);
            if(_BorisReflectionRect.z>0)

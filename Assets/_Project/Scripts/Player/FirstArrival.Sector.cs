@@ -8,14 +8,15 @@ namespace BORis
         Transform hallModel;
         readonly Collider[] cableCovers = new Collider[2];
         Transform lockedCover;
+        Vector3 seatedCover;
         float shakeLeft;
         MeshRenderer[] hallRenderers, shopRenderers;
         bool hidePost, hideShop;
         Camera clippedView;
         float savedFar;
 
-        // The closed leaves are opaque, including the black backing of the
-        // narrow vision slots. Never disable the door, lights or physics.
+        // The door itself stays visible from both sides, even when the rest
+        // of the hall lies outside the view through its two windows.
         void PrepareOcclusion(Transform hall)
         {
             var covered = new System.Collections.Generic.List<MeshRenderer>();
@@ -36,9 +37,10 @@ namespace BORis
         {
             if (!player || !swingDoor || !hallModel) return;
             if (camera!=player.View && camera.cameraType!=CameraType.SceneView) return;
-            bool closed = camera==player.View && swingDoor.OpenFraction<=0;
+            bool closed = camera==player.View && swingDoor.BlocksView(camera);
             float z=camera.transform.position.z-hallModel.position.z;
-            bool outside = closed && z<-.4f;
+            bool inShaft = camera==player.View && Riding && z < -7.15f;
+            bool outside = inShaft || (closed && z<-.4f);
             if (shopRenderers==null)
             {
                 var art=session.Opening.GetComponentInChildren<C07Workshop>(true);
@@ -48,11 +50,17 @@ namespace BORis
             Occlude(shopRenderers,outside,ref hideShop);
             Occlude(hallRenderers,closed && z>.27f,ref hidePost);
             // The coast extends much farther than the last visible light behind the gates.
-            if (outside && camera.farClipPlane>28f && !clippedView)
+            // The end wall at -43 m has to stay inside the frustum even
+            // from the opposite grille, or the sea skybox appears behind it.
+            // During the descent only the cabin and the blind shaft can be
+            // seen. Restore the whole landing before its lintel starts rising.
+            // The furthest cabin diagonal, including the guide track, is < 7 m.
+            float interiorDepth=inShaft ? 7f : 50f;
+            if (outside && camera.farClipPlane>interiorDepth && !clippedView)
             {
                 savedFar=camera.farClipPlane;
                 clippedView=camera;
-                camera.farClipPlane=28f;
+                camera.farClipPlane=interiorDepth;
             }
         }
 
@@ -82,18 +90,21 @@ namespace BORis
         void Passage(Transform hall)
         {
             // Dimensions in the local frame of the C-07 door, matching sector.py.
-            const float west = -5.6f, east = 3.6f, axis = -4.88f;
+            const float west = -6.4f, east = 3.6f, axis = -4.88f;
             void Bound(string name, Vector3 at, Vector3 size) =>
                 Group(name,hall,at).gameObject.AddComponent<BoxCollider>().size=size;
-            Bound("Площадка",new(-1,-.1f,-3.56f),new(9.44f,.2f,6.96f));
+            Bound("Площадка",new(-1.4f,-.1f,-3.56f),new(10.24f,.2f,6.96f));
             Bound("Западная решётка",new(west,1.6f,axis),new(.172f,3.2f,4.27f));
             // The first flight rises beside the belt, just beyond the folding grille.
             Bound("Восточная решётка",new(2.85f,1.6f,axis),new(.172f,3.2f,4.27f));
-            Bound("Опора моста",new(east-.02f,1.69f,-1.56f),new(.23f,3.38f,2.87f));
-            Bound("Стояк",new(3.207f,1.7f,-2.398f),new(.352f,3.4f,.385f));
-            Bound("Пост • бетон",new(-4.08f,1.67f,-.16f),new(3.08f,3.35f,.14f));
-            Bound("Левая щека",new(-3.72f,1.58f,-7.04f),new(3.96f,3.16f,.236f));
-            Bound("Правая щека",new(2.72f,1.58f,-7.04f),new(1.96f,3.16f,.236f));
+            Bound("Опора моста",new(east-.02f,1.69f,-1.607f),new(.23f,3.38f,2.776f));
+            var riser = Group("Стояк",hall,new(2.637f,1.72f,-2.43f)).gameObject.AddComponent<CapsuleCollider>();
+            riser.height=3.44f;
+            riser.radius=.209f;
+            Bound("Правый угол",new(3.341f,1.7f,-.297f),new(.242f,3.4f,.153f));
+            Bound("Пост • бетон",new(-4.48f,1.67f,-.145f),new(3.88f,3.35f,.148f));
+            Bound("Левая щека",new(-4.08f,1.58f,-7.04f),new(4.48f,3.16f,.236f));
+            Bound("Правая щека",new(2.38f,1.58f,-7.04f),new(1.10f,3.16f,.236f));
             Bound("Свод лифта",new(0,3.08f,-7.04f),new(3.62f,.78f,.236f));
             const string path = "SectorC/";
             var surface = new Material(Resources.Load<Shader>(path+"ServiceHall"));
@@ -113,21 +124,33 @@ namespace BORis
                 part.shadowCastingMode=ShadowCastingMode.Off;
             }
             var hatch=hallModel.Find("TrunkCover");
+            // Duplicate the artwork before adding any colliders to the original.
+            var second=Instantiate(hatch,hallModel,false);
             for (int i=0;i<2;i++)
             {
-                var panel=i==0?hatch:Instantiate(hatch,hallModel,false);
-                panel.localPosition=new(3.363f,1.462f,-.736f-i*1.004f);
+                var panel=i==0?hatch:second;
+                panel.localPosition=new(3.363f,1.462f,-.940f-i*1.025f);
                 var hit=panel.gameObject.AddComponent<BoxCollider>();
                 hit.center=Vector3.zero;
                 hit.size=new(.066f,1.406f,.79f);
                 cableCovers[i]=hit;
             }
-            WarmPool(hall, new(-4.06f,2.65f,-1.44f),1.46f,3.6f);
+            WarmPool(hall, new(-4.36f,2.65f,-1.44f),1.72f,3.86f);
             WarmPool(hall, new(0,2.45f,-.52f),.67f,1.97f);
-            var ceiling=Group("Дежурный свет",hall,new(-1.25f,3.08f,axis)).gameObject.AddComponent<Light>();
-            ceiling.color=new(.81f,.868f,1);
-            ceiling.range=5.7f;
-            ceiling.intensity=1.23f;
+            // Match the three caged lights carried by the central cable tray.
+            // Only the actor, carried case and separate props need realtime lights.
+            for (int i=-1;i<=1;i++)
+            {
+                var ceiling=Group("Дежурный свет",hall,new(i*2.2f,3.006f,axis)).gameObject.AddComponent<Light>();
+                ceiling.color=new(.9f,.922f,1);
+                ceiling.range=4.64f;
+                ceiling.intensity=i==0?.82f:.63f;
+                ceiling.type=LightType.Spot;
+                ceiling.spotAngle=119;
+                ceiling.innerSpotAngle=58;
+                ceiling.transform.localRotation=Quaternion.Euler(90,0,0);
+            }
+            PrepareHallAudio();
             DispatchPost(hall);
         }
 
@@ -151,22 +174,34 @@ namespace BORis
             doorLever=hallModel.Find("Lever09");
             doorLever.SetParent(face,false);
             doorLever.SetLocalPositionAndRotation(new(-.179f,1.173f,0),Quaternion.identity);
-            Mark(hall,"C-07",new(0,2.798f,-.311f),.78f,true);
+            if (!InstallEntry(face,fixedLeaf,stop))
+                Mark(hall,"C-07",new(0,2.798f,-.311f),.78f,true);
             PrepareOcclusion(hall);
         }
 
         string HallPrompt(Collider target)
         {
+            if (target && target == wingHandle && state.unlocked)
+                return state.serviceWingOpen ? "Закрыть малую створку" : "Снять запор и открыть створку";
             if(target==cableCovers[0] || target==cableCovers[1]) return "Проверить крышку";
             return PostPrompt(target);
         }
 
         bool UseHall(Collider target)
         {
+            if (target && target == wingHandle && state.unlocked)
+            {
+                state.serviceWingOpen = !state.serviceWingOpen;
+                blockedWing = false;
+                WorkshopAudio.Play(WorkshopSound.LeverPress,.27f,wingHandle.bounds.center);
+                Save();
+                return true;
+            }
             if (target==cableCovers[0] || target==cableCovers[1])
             {
-                if(lockedCover) lockedCover.localRotation=Quaternion.identity;
+                if(lockedCover) lockedCover.SetLocalPositionAndRotation(seatedCover,Quaternion.identity);
                 lockedCover=target.transform;
+                seatedCover=lockedCover.localPosition;
                 shakeLeft=.34f;
                 WorkshopAudio.Play(WorkshopSound.LatchSnap,.36f,lockedCover.position);
                 Notify("Заперто");
@@ -179,10 +214,17 @@ namespace BORis
 
         void TickHall()
         {
+            TickServiceWing();
             TickPost();
+            TickHallAudio();
             if(shakeLeft<=0 || !lockedCover)return;
             shakeLeft=Mathf.Max(0,shakeLeft-Time.deltaTime);
-            lockedCover.localRotation=Quaternion.Euler(0,Mathf.Sin(shakeLeft*61f)*shakeLeft*2.7f,0);
+            // The hinge pins sit behind the right folded edge. The key end
+            // has a few millimetres of play before it meets the keeper.
+            var pin=new Vector3(-.04f,0,.39f);
+            float play=Mathf.Sin((.34f-shakeLeft)*61f)*shakeLeft*1.75f;
+            var swing=Quaternion.Euler(0,play,0);
+            lockedCover.SetLocalPositionAndRotation(seatedCover+(pin-swing*pin),swing);
         }
 
         // A zero bit mask preserves supply on profiles made before the switchboard.

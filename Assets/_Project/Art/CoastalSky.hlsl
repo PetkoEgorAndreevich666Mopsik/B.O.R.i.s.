@@ -36,6 +36,8 @@ float clouds(float2 p)
 }
 #define sun lerp(float3(-.413,.083,.907),_BorisSun,_BorisSky.w)
 #include "MarineAir.hlsl"
+#include "MaritimeClouds.hlsl"
+#include "CoastalNight.hlsl"
 float3 weather(float3 col) { return AirTint(col); }
 float3 seaHorizon(float3 d) { return MarineRim(d,sun); }
 // Rounded J2000 sky directions in degrees. Bright stars have true
@@ -45,23 +47,18 @@ float pointSource(float3 eq, float ra, float dec, float power)
     float3 axis=float3(cos(radians(ra))*cos(radians(dec)),
         sin(radians(ra))*cos(radians(dec)),sin(radians(dec)));
     float3 delta=eq-axis;
-    float mask=saturate(1-dot(delta,delta)*168000);
-    return power*mask*mask;
+    return StarImage(dot(delta,delta),power);
 }
 
 float3 nightLights(float3 d,float cloud,float h)
 {
-    float3 pole=float3(.6022,.7880,.1280);
+    float3 pole=NorthPole;
     float3 east=float3(.20791,0,-.97815);
     float3 meridian=normalize(cross(pole,east));
     float u=dot(d,meridian),v=dot(d,east);
     float sn,cs;
     sincos(_BorisAir.z,sn,cs);
     float3 eq=normalize(float3(cs*u-sn*v,sn*u+cs*v,dot(d,pole)));
-    float2 coords=float2(atan2(eq.y,eq.x),asin(clamp(eq.z,-.99999,.99999)));
-    float2 field=coords*144;
-    float seed=hash(floor(field));
-    float faint=step(.985,seed)*(1-smoothstep(.012,.186,length(frac(field)-.5)));
     // Orion, including the three belt stars, and winter neighbours.
     float cool=pointSource(eq,83.000,-.30,.67)+pointSource(eq,84.05,-1.20,.78)
         +pointSource(eq,85.19,-1.94,.75)+pointSource(eq,78.64,-8.20,1.16)
@@ -74,14 +71,24 @@ float3 nightLights(float3 d,float cloud,float h)
     float gold=pointSource(eq,88.79,7.407,1.1)+pointSource(eq,68.98,16.51,.97)
         +pointSource(eq,116.33,28.03,.91)+pointSource(eq,79.17,46,1.17)
         +pointSource(eq,213.92,19.18,1.13)+pointSource(eq,247.35,-26.43,1);
-    float galactic=dot(eq,float3(-.867666,-.198076,.455984));
-    float band=exp(-abs(galactic)*8)*(.14+.86*clouds(eq.xy*15+eq.z*7));
     float moon=saturate(_BorisMoon.y*6)*_BorisMoon.w;
     float inside=1-smoothstep(2.5,3.55,_WorldSpaceCameraPos.z);
-    float tremor=1+.19*sin(_Time.y*4+seed*89)*(1-smoothstep(.04,.44,h));
     float3 stars=float3(.79,.87,1)*cool+float3(1,.78,.581)*gold;
-    stars+=float3(.64,.716,.98)*(faint*(.26+.26*seed)+.039*band)*(1-.76*inside);
-    return stars*smoothstep(.02,.23,h)*tremor*cloud*(1-.67*moon)*(1-.37*inside);
+    float3 faint=0;
+    [branch] if(NIGHT>.48)
+    {
+        float2 band=GalacticLight(eq);
+        float clear=smoothstep(.69,1,NIGHT)*(1-.95*moon)*smoothstep(.083,.33,h);
+        clear*=(1-smoothstep(.04,.45,STORM))*(1-smoothstep(.02,.46,_BorisCoast.z));
+        float group=band.y*(.26+.74*clear);
+        faint=StarField(eq,89,.835-.19*group,h)+.38*StarField(eq,131,.85-.43*group,h);
+        float3 silver=lerp(float3(.0036,.0063,.0127),float3(.009,.011,.016),band.y);
+        faint+=silver*band.x*clear*(1-.37*inside);
+    }
+    float glare=exp2(-12*length(d-_BorisMoon.xyz))*moon;
+    float dim=smoothstep(.48,.978,NIGHT)*(1-.40*moon)*(1-.12*inside);
+    stars=stars*smoothstep(.11,.86,NIGHT)+faint*dim;
+    return stars*smoothstep(.027,.16,h)*cloud*(1-.24*moon)*(1-.95*glare);
 }
 
 // A faster, lower bank in front of the rain. Take an oblique slice of
@@ -171,6 +178,10 @@ float3 stormFront(float3 d,float3 background,float trans,float high,float gale,f
     // Once the rain has passed, keep a retreating shelf above the right
     // channel. The dry gap starts low over the water and follows the sun.
     float bank=h-.134+.156*clamp(azimuth,-1,1)+.157*(turbulence-.5)+.04*(high-.5);
+    // A moving edge, ragged underneath. First the light gets under the
+    // shelf, then it reaches the tower while shafts remain over the strait.
+    float clearing=_BorisFront.w*smoothstep(-.1,.54,d.z);
+    bank+=clearing*(.20*clamp(azimuth,-1,1)-.036+.094*(detail-.5));
     float boundary=smoothstep(-.055,.062,bank);
     float fringe=exp(-abs(bank)*22);
     float clearSun=smoothstep(-.09,.065,sun.y)*(1-smoothstep(.08,.4,sun.y));
@@ -179,8 +190,17 @@ float3 stormFront(float3 d,float3 background,float trans,float high,float gale,f
     front=lerp(front,float3(.046,.048,.066)+.34*cloud,.46*sunset);
     front+=float3(.24,.087,.038)*sunset*rimLight;
     front=lerp(front,scattered*(.73+.17*detail),.51*sunset*curtain*shaft);
+    float right=ChannelRain(d);
+    front=lerp(front,front*float3(.54,.65,.82),right);
     float receding=lerp(boundary,.93,curtain*shaft*smoothstep(.18,.6,azimuth));
+    receding=lerp(receding,1,right*curtain*(.49+.51*shaft));
     float weight=lerp(receding,1,landfall)*(1-smoothstep(.39,.76,h));
+    // The first shower fits behind the lighthouse before spreading across
+    // the bay. No cut to an overcast sky when the front reaches the glass.
+    float leading=_BorisFront.z*(1-smoothstep(.37,.62,STORM));
+    float range=abs(azimuth-.39+.18*(turbulence-.5));
+    float distant=1-smoothstep(.13,.57,range+.38*h);
+    weight*=lerp(1,.12+.88*distant,leading);
     return lerp(background,front,weight);
 }
 
@@ -234,9 +254,14 @@ float cloudBank(float3 origin,float3 d,float morning,float glow,float3 overcast,
     high=clouds(wisps+1.86*clouds(wisps*.62));
     // Directional coverage prevents the 64³ field from forming rows on the horizon.
     belt=noise(wisps*.54+high*.32);
+    // In the centre of a fair-weather view only trace the maritime bank.
+    // Light-space queries use d == sun, so never skip the overhead field.
+    [branch] if(StraitWeight(d,length(d-sun))>=1) return 1;
     float footprint=smoothstep(.058,.26,h);
     float3 uvWind=wind*.0017;
-    float3 solarProbe=sun*float3(.044,.086,.064);
+    float evening=TwilightWeight(sun);
+    float lunar=evening*NightDepth(sun)*_BorisMoon.w*smoothstep(0,.16,_BorisMoon.y);
+    float3 solarProbe=lerp(sun,_BorisMoon.xyz,lunar)*float3(.044,.086,.064);
     [loop] for(int stepIndex=0;stepIndex<22;stepIndex++)
     {
         float alt=(pos.y-bottom)/thickness;
@@ -247,6 +272,7 @@ float cloudBank(float3 origin,float3 d,float morning,float glow,float3 overcast,
         float detail=SAMPLE_TEXTURE3D_LOD(_CloudVolume,sampler_CloudVolume,uv*3.37+uvWind,0).r;
         float finer=SAMPLE_TEXTURE3D_LOD(_CloudVolume,sampler_CloudVolume,uv*12.43+detail*.15,0).r;
         float threshold=.516+.054*morning-.092*facing-.183*STORM+.155*(1-profile)+.132*(belt-.5);
+        threshold+=evening*.071*(1-facing);
         float structure=base+.31*(detail-.5)+(.064+.134*footprint)*(finer-.5);
         float density=saturate((structure-threshold)*7.5)*profile;
         if(density>.002)
@@ -266,10 +292,61 @@ float cloudBank(float3 origin,float3 d,float morning,float glow,float3 overcast,
     return trans;
 }
 
+// Two bearings on the outer rim of the archipelago. Leave the western
+// channel and the silhouette of the light clear. At this range the wooded
+// skyline only breaks the edge of the basalt, with no individual props.
+float2 IslandCoverage(float3 ray)
+{
+    float h=ray.y;
+    [branch] if(h>.069 || ray.z<.035 || abs(ray.x)<.31) return 0;
+    float east=step(0,ray.x);
+    float bearing=atan2(abs(ray.x),ray.z);
+    float a=bearing-east*.34;
+    float2 q=float2(a,2.4+east*8.32);
+    float slope=noise(q*14.7)-.5;
+    float crags=noise(q*62.3)-.5;
+    float trees=noise(q*397)-.5;
+    // A long ridge recedes beyond a lower, broken headland. Distances
+    // are greater than the shipping lane, so land goes first in a squall.
+    float rear=smoothstep(.322,.468,a)*(1-smoothstep(.573,.694,a));
+    float plateau=smoothstep(.439,.56,a)*(1-smoothstep(.746,.934,a));
+    float spur=smoothstep(1.035,1.171,bearing)*(1-smoothstep(1.208,1.427,bearing));
+    float farH=rear*(.022+.013*slope+.003*crags);
+    float nearH=plateau*(.023+.013*slope+.004*crags-.011*smoothstep(.645,.816,a))
+               +spur*(.043+.022*slope+.01*crags);
+    nearH+=smoothstep(.003,.019,nearH)*(.0024*trees+.002*noise(q*138));
+    float2 height=float2(farH,nearH);
+    float2 edge=float2(.0012,.00081);
+    return (1-smoothstep(height-edge,height+edge,h))*smoothstep(0,.002,height);
+}
+
+float3 OuterIsles(float3 ray,float3 air,float2 coverage,float flurry)
+{
+    [branch] if(max(coverage.x,coverage.y)<=0) return air;
+    float shore=smoothstep(0,.004,ray.y);
+    float damp=_BorisCoast.z*(.64+.36*_BorisCoast.z);
+    float clarity=(1-.84*flurry)*(1-.77*STORM*STORM);
+    float2 contrast=exp(-float2(41,20)*damp)*clarity;
+    float spur=smoothstep(.84,.92,abs(ray.x));
+    float3 rock=weather(lerp(float3(.065,.048,.064),float3(.042,.088,.123),DAY));
+    float3 headland=rock*(.86+.32*smoothstep(.002,.017,ray.y));
+    float3 farLand=lerp(air,rock,.25*shore*contrast.x);
+    float3 nearLand=lerp(air,headland,(.49+.11*spur)*shore*contrast.y);
+    return lerp(lerp(air,farLand,coverage.x),nearLand,coverage.y);
+}
+
+#include "RareLight.hlsl"
+#include "StraitRays.hlsl"
+
 float3 sky(float3 d)
 {
-    if(d.y<0) return lerp(seaHorizon(d),MarineFog(),_BorisCoast.z);
+    if(d.y<0) return MarineVeil(d,seaHorizon(d));
     float h = max(0,d.y);
+    // Low contrast does not make land transparent. Mask the celestial
+    // sources before losing the ridges in the intervening atmosphere.
+    float2 islands=IslandCoverage(d);
+    float opening=(1-islands.x)*(1-islands.y);
+    opening*=exp(-8*_BorisCoast.z*(1-smoothstep(.02,.155,h)));
     float r = length(d-sun);
     float glow = exp(-3.6*r);
     float dusk=1-smoothstep(-.095,.021,sun.y);
@@ -297,11 +374,22 @@ float3 sky(float3 d)
     float haze=exp(-14*r);
     col+=float3(1,.262,.047)*(1-STORM)*(1-dusk)*(glow*.21+haze*.77);
     col=lerp(col,scatter+trans*col,cloudCover);
+    float strait=StraitWeight(d,r);
+    float iceTransmission=lerp(1,trans,cloudCover);
+    [branch] if(strait>0)
+    {
+        float through;
+        float3 bankLight=MaritimeDay(_WorldSpaceCameraPos,d,glow,high,edgeLight,through);
+        col=lerp(col,bankLight,strait);
+        // Reuse the actual low bank integration. cloudBank skips these
+        // rays entirely on fair days, so trans alone would always be 1.
+        iceTransmission=lerp(iceTransmission,through,strait);
+    }
     // Keep the whole disc behind the passing cloud. The nearby rays
     // around its rim can hit gaps in the bank before the centre does.
     float occluded=smoothstep(.10,.78,_BorisCloudShadow);
     col*=1-.25*occluded*exp(-8*r);
-    float sunDisc=1-smoothstep(.012,.014,r);
+    float sunDisc=(1-smoothstep(.012,.014,r))*opening;
     col+=(1-STORM)*(1-dusk)*(1-.99*occluded)*lerp(1,trans,cloudCover)*
          (float3(6,2.14,.34)*sunDisc + float3(.56,.16,.01)*exp(-53*r));
     // Equatorial directions stay fixed while the local sky rotates.
@@ -309,29 +397,19 @@ float3 sky(float3 d)
     col*=lerp(1,float3(.74,.53,.43),saturate((1-blue)*(1-dusk)*.94));
     col*=1-.71*bank*STORM*STORM;
     float3 skyColor=weather(col);
+    float twilight=TwilightWeight(sun);
+    float dawn=DawnWeight(sun);
+    float weight=max(twilight,dawn);
+    [branch] if(weight>0)
+        skyColor=lerp(skyColor,TwilightClouds(d,trans,high,scatter,overcast,edgeLight,dawn),weight);
     // A drifting grey veil between broken cloud and the dark rain shelf.
     float veil=smoothstep(.16,.36,STORM)*(1-smoothstep(.49,.85,STORM))*blue;
     float grey=dot(skyColor,float3(.21,.72,.07));
     skyColor=lerp(skyColor,float3(.77,.859,.975)*(.075+.465*grey),veil*.84);
-    if(NIGHT>.04) skyColor+=nightLights(d,trans,h)*NIGHT*(1-STORM);
-    float3 rel=(d-_BorisMoon.xyz)/.013;
-    float rm=length(rel);
-    float3 moonNormal=rel-sqrt(saturate(1-rm*rm))*_BorisMoon.xyz;
-    float lit=smoothstep(-.05,.074,dot(moonNormal,sun));
-    float disk=(1-smoothstep(.89,1.08,rm))*(.014+lit*1.32);
-    float halo=exp(-rm*.153)*.086*_BorisMoon.w;
-    skyColor+=float3(.78,.871,1)*(disk+halo)*trans*(1-STORM)*(.26+.74*NIGHT);
-    float angle=acos(clamp(dot(-sun,d),-.9999,.9999));
-    float3 bow=saturate(1-abs((angle-float3(.737,.720,.703))*52));
-    float rainBand=saturate(1-abs(STORM-.51)*8)*saturate(sun.y*13)*(1-DAY);
-    float3 second=saturate(1-abs((angle-float3(.872,.892,.912))*38));
-    skyColor+=(bow*.112+second*.042*smoothstep(.58,.83,high))*rainBand*(1-_BorisWinter.x);
-    // Ice-halo rings follow the luminary and fade into thick cloud.
-    float cirrus=smoothstep(.49,.72,high)*smoothstep(.68,.93,trans)*(1-STORM);
-    float solarRing=1-smoothstep(.004,.026,abs(r-.382));
-    float lunarRing=1-smoothstep(.007,.031,abs(length(d-_BorisMoon.xyz)-.382));
-    skyColor+=float3(.146,.111,.08)*solarRing*cirrus*DAY;
-    skyColor+=float3(.061,.078,.12)*lunarRing*cirrus*NIGHT*_BorisMoon.w;
+    float transmission=NightTransmission(h,trans,high)*opening;
+    [branch] if(NIGHT>.11 && STORM<1)
+        skyColor+=nightLights(d,transmission,h)*(1-STORM);
+    skyColor=LunarLight(skyColor,d,transmission);
     // Tie the high wall to the same bank of cloud around its crown.
     float ceiling=smoothstep(.76,.985,h)*smoothstep(-.125,.018,-d.z);
     float3 bankTint=lerp(float3(.17,.111,.16),float3(.194,.29,.42),DAY);
@@ -339,18 +417,25 @@ float3 sky(float3 d)
     skyColor=lerp(skyColor,bankTint,ceiling*(.76+.24*high));
     float gale=_BorisRain.y;
     float rainStrength=max(_BorisRain.x,_BorisSquall.z);
-    float arrival=smoothstep(.035,.51,rainStrength);
-    float remnants=.94*smoothstep(.04,.84,_BorisRain.w);
+    float lead=_BorisFront.z*smoothstep(.246,.412,STORM);
+    float arrival=max(.82*lead,smoothstep(.035,.51,rainStrength));
+    float remnants=.97*smoothstep(.04,.71,_BorisFront.y)*(1-_BorisWinter.x)*(1-_BorisCoast.z);
     float shelfCover=max(arrival,remnants);
     [branch] if(shelfCover>.001 && h<.76)
     {
-        float landfall=smoothstep(.11,.7,rainStrength);
+        float landfall=max(.82*lead,smoothstep(.11,.7,rainStrength))*(1-_BorisFront.w);
         float3 squall=stormFront(d,skyColor,trans,high,gale,landfall);
         skyColor=lerp(skyColor,squall,shelfCover);
     }
     skyColor+=float3(.008,.015,.029)*NIGHT*gale*(.43+.57*high)*smoothstep(0,.11,h);
     [branch] if(_BorisAir.w>.002 && d.z>0)
         skyColor+=_BorisAir.w*float3(.59,.79,1.14)*flashOverWater(d,trans);
+    [branch] if(abs(_BorisOptics.z)>.001)
+        skyColor=IceVeil(skyColor,d,iceTransmission,high,occluded);
+    [branch] if(_BorisOptics.w>.001)
+        skyColor=StraitRays(d,skyColor,trans,high,_BorisOptics.w);
+    [branch] if(_BorisOffshore.y>.001)
+        skyColor=PassingShower(skyColor,d,trans,high);
     // A winter veil behind the falling flakes. Carry existing cloud motion
     // into the underside of the bank and lose chroma towards the waterline.
     float flurry=smoothstep(0,.94,_BorisWinter.x);
@@ -363,26 +448,11 @@ float3 sky(float3 d)
         float3 winterSky=grey*.84+min(grey*1.8,lightness)*.16;
         skyColor=lerp(skyColor,winterSky,flurry);
     }
-    float3 fog=MarineFog();
-    // Two rock outcrops down the coast leave the main channel clear.
-    float shelf=smoothstep(.48,.91,abs(d.x))*smoothstep(-.11,.28,d.z);
-    float ridges=clouds(float2(24*d.z,9.72+sign(d.x)));
-    float broad=clouds(float2(8*d.z,3.55+sign(d.x)));
-    // Two long basalt shoulders and a saddle. A broken tree line
-    // against the light is visible only on the landward bearings.
-    float coast=d.z+.038*sign(d.x);
-    float saddle=1-smoothstep(.035,.155,abs(coast-.35));
-    float spine=1-smoothstep(.076,.181,abs(coast-.68));
-    float woods=noise(float2(463*d.z,5))*smoothstep(.22,.53,broad);
-    float relief=shelf*(.011+.047*broad+.019*ridges+.006*woods)*
-                 (saddle+.78*spine);
-    float3 farRock=weather(lerp(float3(.072,.052,.074),float3(.081,.163,.217),DAY));
     float wetAir=.024+.048*STORM+.117*flurry;
     skyColor=lerp(skyColor,seaHorizon(d),.39*arrival*(1-smoothstep(.003,.084,h)));
     if(gale>0) wetAir+=gale*(-.003+.057*(noise(d.xz*5.71+_Time.y*.027)-.5));
     skyColor=lerp(seaHorizon(d),skyColor,smoothstep(0,wetAir,h));
-    skyColor=lerp(skyColor,farRock,(1-smoothstep(relief-.001,relief+.001,h))*smoothstep(.001,.006,relief)*(.84-.27*spine)*(1-.83*flurry));
-    return lerp(skyColor,fog,
-        _BorisCoast.z*(1-smoothstep(.02,.45,h)*.48));
+    skyColor=OuterIsles(d,skyColor,islands,flurry);
+    return MarineVeil(d,skyColor);
 }
 #endif

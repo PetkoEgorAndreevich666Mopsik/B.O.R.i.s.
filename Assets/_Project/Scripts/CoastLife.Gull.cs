@@ -12,7 +12,6 @@ namespace BORis
         static readonly int ChestCentre=Shader.PropertyToID("_GullChest");
         static readonly int AirCoverage=Shader.PropertyToID("_AirCoverage");
         const float ApproachLead=5, DepartureTail=14;
-        Transform flight;
         WorkshopDoor slider;
         Transform eye;
         float previousDoor,alert,attentionToDoor,previousRange=100;
@@ -40,26 +39,12 @@ namespace BORis
             coating=common;
             BuildToeShadow();
 
-            flight=Group(habitat,"Crosswind");
-            for(int i=0;i<2;i++)
-            {
-                Shaft(new(-.24f,0,0),new(.19f,0,0),.065f,Pearl,10,.022f);
-                for(int s=-1;s<=1;s+=2)
-                {
-                    Shaft(new(0,0,0),new(.073f,.12f,s*.31f),.069f,Pearl,6,.044f);
-                    Shaft(new(.073f,.12f,s*.31f),new(-.092f,.046f,s*.67f),.044f,Slate,6,.007f);
-                }
-                Finish(flight,"Gliding gull").localPosition=new(i*2.9f,i*1.56f,-i*1.71f);
-            }
+            BuildShoreBirds();
         }
 
         void Birds(float time)
         {
-            float pass=Repeat(time+session.Day*37,171);
-            Show(flight,pass<25 && weather.Night<.73f && weather.Storm<.78f);
-            if(flight.gameObject.activeSelf)
-                flight.SetPositionAndRotation(new(-78+pass*6,8+2*Sin(.49f*pass),47-1.15f*pass),
-                    Quaternion.Euler(5+10*Sin(pass*.39f),11,8*Cos(pass*.49f)));
+            ShoreBirds(weather.MachineryClock);
 
             int slot=RoundToInt((time-18.75f*115)/319);
             int current=slot+session.Day*32;

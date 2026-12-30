@@ -16,15 +16,16 @@ namespace BORis
         {
             float cabinZ = hall.InverseTransformPoint(session.Opening.CorridorStart.position).z+RiderSetback;
             var car = Group("Lift cabin", hall, new(0, 0, cabinZ));
-            freightSteel = Paint(0xffffff, 1.54f);
+            freightSteel = new Material(Resources.Load<Shader>("C07Freight/FreightInterior"));
+            palette.Add(freightSteel);
+            freightSteel.SetVector("_Origin",car.position);
+            freightSteel.SetTexture("_Steel", Resources.Load<Texture>("SectorC/metal_plate_02_diff_1k"));
+            freightSteel.SetTexture("_Concrete", Resources.Load<Texture>("SectorC/concrete_wall_009_diff_1k"));
             freightSteel.name = "МШ 21 • патинированная сталь";
             freightSteel.SetTexture("_BaseMap", Resources.Load<Texture2D>("C07Freight/Foundry"));
             freightSteel.SetTexture("_BumpMap", Resources.Load<Texture2D>("C07Freight/Stamping"));
             freightSteel.SetTexture("_MetallicGlossMap", Resources.Load<Texture2D>("C07Freight/Finish"));
             freightSteel.SetTexture("_EmissionMap", Resources.Load<Texture2D>("C07Freight/Pilot"));
-            freightSteel.SetFloat("_Smoothness", .94f);
-            freightSteel.EnableKeyword("_METALLICSPECGLOSSMAP");
-            freightSteel.EnableKeyword("_NORMALMAP");
             wireGlass = Paint(0x886b4f);
             wireGlass.color = new Color(.31f,.285f,.251f,.16f);
             wireGlass.SetFloat("_Surface",1);
@@ -52,13 +53,23 @@ namespace BORis
             for (int x = 0; x < 6; x++)
             for (int z = 0; z < 6; z++)
                 m.Panel((x - 2.5f) * .69f, .012f, (z - 2.5f) * .648f - 1.269f, .69f, .648f, .009f, Grip, 0, floor);
-            m.Panel(0, .011f, .738f, 3.095f, .017f, .132f, Alloy);
+            m.Panel(0, .011f, .738f, 3.095f, .017f, .132f, Iron);
             for (int i = 0; i < 5; i++)
-                m.Panel(0, .011f, .832f + i * .058f, 3.08f, .022f, .05f, Alloy);
+            {
+                float z=.832f+i*.058f;
+                m.Panel(0, .011f, z, 3.08f, .022f, .05f, i==2 ? Iron : Alloy);
+                if(i==2)continue;
+                m.Panel(0,.022f,z-.018f,3.06f,.0015f,.004f,Iron);
+            }
+            for(int i=-4;i<=4;i++)
+            {
+                float x=.332f*i;
+                m.Tube(new(x,.019f,.735f),new(x,.021f,.735f),.014f,Alloy,12);
+                m.Tube(new(x,.021f,.735f),new(x,.022f,.735f),.006f,Dark,6);
+            }
             for (int side = -1; side <= 1; side += 2)
             {
                 GatePocket(m, side);
-                Lamp(m, side, ceiling);
                 m.Stud(side*1.487f, 2.19f, .707f, .022f, Alloy, 6);
                 m.Panel(.904f*side, 2.79f, -1.19f, .062f, .068f, 3.98f, Iron);
                 for (int k=0;k<4;k++)
@@ -68,21 +79,10 @@ namespace BORis
                     m.Tube(new(.809f*side,2.723f,z+.346f),new(.809f*side,2.749f,z+.346f),.013f,Alloy,6);
                 }
             }
-            for (int k=0; k<5; k++)
-            {
-                float z=.648f-k*.91f;
-                m.Panel(0,2.773f,z,4.118f,.074f,.068f,Iron);
-                for (int side=-1;side<=1;side+=2)
-                    m.Tube(new(.904f*side,2.719f,z),new(.904f*side,2.751f,z),.016f,Alloy,6);
-            }
-            m.Panel(0,2.738f,.174f,.93f,.66f,.065f,Iron,.031f,ceiling);
-            m.Panel(0,2.70f,.174f,.834f,.571f,.023f,Dark,.014f,ceiling);
-            for (int k=0;k<5;k++)
-                m.Panel(0,2.678f,.022f+k*.076f,.69f,.008f,.041f,Jade,0,Quaternion.Euler(-16,0,0));
-            foreach(int i in new[]{-1,1})
-            foreach(int j in new[]{-1,1})
-                m.Tube(new(.44f*i,2.704f,.174f+.289f*j),new(.44f*i,2.692f,.174f+.289f*j),.012f,Alloy,6);
             m.Bake(this, car);
+            var canopy=Instantiate(Resources.Load<GameObject>("C07Freight/Canopy"),car,false);
+            canopy.transform.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
+            canopy.GetComponentInChildren<MeshRenderer>().sharedMaterial = freightSteel;
 
             CarWall(car, -1);
             CarWall(car, 1);
@@ -98,6 +98,9 @@ namespace BORis
             foreach (var light in carLights) light.color=new Color(1,.883f,.782f);
             Instruments(car);
             Shaft(car);
+            var blind = new MaterialPropertyBlock();
+            blind.SetFloat("_Well",1);
+            foreach(var part in shaft.GetComponentsInChildren<MeshRenderer>()) part.SetPropertyBlock(blind);
             LandingCall(car);
         }
 
@@ -321,40 +324,18 @@ namespace BORis
             {
                 const float cx=-1.286f;
                 m.Panel(cx,1.493f,-.044f,.458f,.619f,.042f,Iron,.018f);
-                m.Panel(cx,1.493f,-.066f,.42f,.582f,.018f,Jade,.012f);
+                m.Panel(cx,1.493f,-.067f,.43f,.595f,.011f,Dark,.012f);
+                m.Panel(cx,1.493f,-.079f,.42f,.582f,.018f,Jade,.012f);
                 foreach (int x in new[]{-1,1})
                 foreach (int y in new[]{-1,1})
-                    m.Stud(cx+x*.164f,1.493f+y*.249f,-.078f,.014f,Alloy,6);
-            }
-            m.Bake(this, wall);
-        }
-
-        static void Lamp(Mould m, int side, Quaternion ceiling)
-        {
-            float x = side*1.389f;
-            const float z=.059f;
-            m.Panel(x,2.777f,z,.972f,.43f,.087f,Iron,.194f,ceiling);
-            m.Panel(x,2.729f,z,.925f,.392f,.042f,Bronze,.186f,ceiling);
-            m.Panel(x,2.705f,z,.87f,.332f,.067f,Bulb,.161f,ceiling);
-            for (int k=-3; k<=3; k++)
-            {
-                float rail=x+k*.112f;
-                float reach=Mathf.Abs(k)==3 ? .135f : .175f;
-                m.Tube(new(rail,2.641f,z-reach+.039f),new(rail,2.641f,z+reach-.039f),.008f,Iron);
-                foreach (int s in new[]{-1,1})
                 {
-                    var bend = new Vector3(rail,2.674f,z+s*reach);
-                    m.Tube(new(rail,2.641f,z+s*(reach-.039f)),bend,.008f,Iron);
-                    m.Tube(bend,new(rail,2.732f,z+s*reach),.008f,Iron);
+                    m.Stud(cx+x*.164f,1.493f+y*.249f,-.083f,.019f,Iron,16);
+                    m.Stud(cx+x*.164f,1.493f+y*.249f,-.088f,.014f,Alloy,12);
+                    m.Panel(cx+x*.164f,1.493f+y*.249f,-.097f,.019f,.003f,.001f,Dark,0,
+                        Quaternion.Euler(0,0,x*y*35));
                 }
             }
-            for(int i=-1;i<=1;i++)
-            {
-                float reach=i==0?.433f:.405f;
-                m.Tube(new(x-reach,2.644f,z+i*.092f),new(x+reach,2.644f,z+i*.092f),.007f,Iron);
-                foreach(int s in new[]{-1,1})
-                    m.Tube(new(x+s*reach,2.644f,z+i*.092f),new(x+s*(reach+.018f),2.738f,z+i*.092f),.007f,Iron);
-            }
+            m.Bake(this, wall);
         }
 
         static void GatePocket(Mould m, int side)
@@ -407,8 +388,11 @@ namespace BORis
                     m.Panel(-side*.049f,j*1.035f-.08f,z,1.328f,.014f,.009f,Iron);
                     for(int k=-1;k<=1;k+=2)
                     {
-                        m.Stud(x+j*(radius+.005f),k*.604f+cy,z*1.17f,.006f,Iron,6);
-                        m.Stud(-side*.049f+j*.598f,-1.019f+k*.069f,z*1.38f,.012f,Iron,8);
+                        float frame=x+j*(radius+.005f);
+                        m.Stud(frame,k*.604f+cy,z*1.065f,.006f,Iron,8);
+                        float bolt=-side*.049f+j*.598f;
+                        m.Stud(bolt,-1.019f+k*.069f,z*1.31f,.014f,Iron,12);
+                        m.Stud(bolt,-1.019f+k*.069f,z*1.37f,.009f,Bronze,6);
                     }
                 }
             }

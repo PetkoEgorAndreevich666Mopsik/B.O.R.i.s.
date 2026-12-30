@@ -31,6 +31,10 @@ void Train(inout WaveField field, float2 p, float t, float4 kx, float4 kz,
 WaveField Ocean(float2 p,float t,float wakeTime)
 {
     float storm=_BorisSky.z;
+    // The standalone maximum-height probe supplies its own fixed storm.
+    #if defined(BORIS_TIDE_INCLUDED)
+    storm=saturate(storm+_BorisFront.x);
+    #endif
     float gale=smoothstep(.32,1,storm);
     float wind=storm*(.68+.32*storm);
     float2 apron=abs(p-float2(1.1,3.1));

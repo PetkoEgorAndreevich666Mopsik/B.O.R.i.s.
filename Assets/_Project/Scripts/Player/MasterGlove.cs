@@ -12,13 +12,24 @@ namespace BORis
         readonly bool right;
         readonly Transform forearm;
         readonly Mesh handMesh, sleeveMesh;
+        readonly Vector3[] panelPads;
         readonly bool ownsPattern;
         readonly SkinnedMeshRenderer leather;
         readonly Transform sleeveEnd;
         readonly MaterialPropertyBlock contact = new();
         static readonly int HandleOS = Shader.PropertyToID("_HandleOS");
+        static readonly int HandleAxisOS = Shader.PropertyToID("_HandleAxisOS");
+        public const float GuideAngle = 25f;
+        public const float FirstCurl = .43f;
+        bool diagonalHandle;
         float handleRadius;
-        float lastGrip, lastPinch, lastBrace;
+        float lastGrip, lastPinch, lastBrace, lastEdge;
+        bool toolPose, lastPanel;
+        // Keep the original indices of all the tool grips on both hands.
+        enum Shape { Guide, Drive, Hook, Sweep, Regrip, Iron, Aim, Spring, Press, BrushHold }
+        int Slot(Shape shape) => (right ? 3 : 4) + (int)shape;
+        int Brace => right ? Slot(Shape.BrushHold)+1 : 3;
+        const int Edge = 14, Panel = 15;
 
         public MasterGlove(Transform parent, bool right, MasterWardrobe materials,
             bool widePinch = false, MasterGlove pattern = null)
@@ -43,6 +54,7 @@ namespace BORis
                 // Same fingers and cloth pattern, separate elbow weights for
                 // the bent work sleeve. Never change the walking rig's mesh.
                 handMesh = pattern.handMesh;
+                panelPads = pattern.panelPads;
                 leather = Cut.Bind(handMesh, Root, null, pattern.leather.sharedMaterials);
                 sleeveMesh = Arm(true).Attach(forearm, sleeveEnd,
                     pattern.forearm.GetComponent<SkinnedMeshRenderer>().sharedMaterials);
@@ -61,6 +73,57 @@ namespace BORis
             if (!right) cut.AddPose(handMesh,"Brace",Hand(0,false,brace:true));
             sleeveMesh = Arm().Attach(forearm, sleeveEnd, materials.Skin, materials.Cloth,
                 materials.Hem, materials.Stitch, materials.Brass);
+            if (widePinch) return; // The standalone handoff only ever grips a card.
+            void Add(Shape shape, Cut pose) => cut.AddPose(handMesh,shape.ToString(),pose);
+            Add(Shape.Guide,Hand(1,false,guide:23.5f));
+            Add(Shape.Drive,Hand(1,false,guide:27.5f));
+            Add(Shape.Hook,Hand(.5f,false,detail:Detail.Hook));
+            Add(Shape.Sweep,Hand(1,false,guide:20,detail:Detail.Sweep));
+            Add(Shape.Regrip,Hand(1,false,guide:27.5f,detail:Detail.Regrip));
+            Add(Shape.Iron,Hand(1,false,guide:21));
+            Add(Shape.Aim,Hand(0,true,detail:Detail.Aim));
+            Add(Shape.Spring,Hand(0,true,detail:Detail.Spring));
+            Add(Shape.Press,Hand(0,true,detail:Detail.Press));
+            Add(Shape.BrushHold,Hand(1,false,guide:20,detail:Detail.BrushHold));
+            if (right) cut.AddPose(handMesh,"Brace",Hand(0,false,brace:true));
+            cut.AddPose(handMesh,"Edge",Hand(0,false,detail:Detail.Edge));
+            var panel = Hand(0,false,detail:Detail.Panel);
+            if (right)
+            {
+                // Both sides use the same mirrored pattern. Only the leather
+                // inside the side wall can catch on the rolling lip.
+                var pads = new List<Vector3>();
+                foreach (var vertex in panel.positions)
+                {
+                    var local = PanelRotation * vertex + PanelWrist;
+                    if (local.x < 0) pads.Add(local);
+                }
+                panelPads = pads.ToArray();
+            }
+            // AddPose converts the absolute vertices to blend shape deltas.
+            cut.AddPose(handMesh,"Panel",panel);
+        }
+
+        internal static readonly Quaternion PanelRotation =
+            Quaternion.AngleAxis(30,Vector3.right) * Quaternion.AngleAxis(-90,Vector3.forward);
+        internal static readonly Vector3 PanelWrist = new(.026f,.032f,0);
+
+        // Close along the bisector of the face and the edge. For each pad
+        // the first separating plane wins. The deepest pad sets the stop for
+        // both hands, including the instant when the panel is edge-on.
+        internal float PanelStop(float face, float slope, float halfDepth)
+        {
+            if (Mathf.Abs(slope) < .0001f) return 0;
+            float stop = 0;
+            float dir = Mathf.Sign(face);
+            float inv = 1/Mathf.Max(.0001f,Mathf.Abs(face));
+            foreach (var p in panelPads)
+            {
+                float depth = slope*(p.z-.108f) - face*p.y;
+                float lift = (halfDepth + dir*depth)*inv - halfDepth;
+                stop = Mathf.Max(stop,Mathf.Min(-p.x,lift));
+            }
+            return stop+.0001f;
         }
 
         public void Dispose()
@@ -75,45 +138,117 @@ namespace BORis
             new Vector3(0, -.034f, Mathf.Lerp(.098f,.085f,grip)),
             new Vector3(right ? -.033f : .033f, -.050f,.130f), pinch);
 
-        public void Handle(float radius)
+        public void Handle(float radius, bool diagonal = false)
         {
-            if (radius == handleRadius) return;
+            if (radius == handleRadius && diagonalHandle == diagonal) return;
             handleRadius = radius;
+            diagonalHandle = diagonal;
             if (radius <= 0) { leather.SetPropertyBlock(null); return; }
             contact.SetVector(HandleOS, new Vector4(0,-.034f,.086f,radius));
+            contact.SetVector(HandleAxisOS, diagonal
+                ? Quaternion.Euler(0,right ? GuideAngle : -GuideAngle,0) * Vector3.right : Vector3.right);
             leather.SetPropertyBlock(contact);
         }
 
         public void Pose(float grip, float pinch) => PoseSupported(grip,pinch,0);
 
-        public void PoseSupported(float grip, float pinch, float brace)
+        // Drive both directions from the physical trip. A reversed pickup
+        // retraces the half-closed hand without starting another animation.
+        public void PoseTool(RepairTool tool, float approach, float travel, float grip, float pinch, float load)
+        {
+            lastGrip = grip;
+            lastPinch = pinch;
+            toolPose = true;
+            float hook = Mathf.SmoothStep(0,1,Mathf.InverseLerp(FirstCurl,.81f,approach));
+            float held = Mathf.SmoothStep(0,1,Mathf.InverseLerp(.665f,.985f,approach));
+            float working = Mathf.SmoothStep(0,1,Mathf.InverseLerp(.65f,1,travel));
+            bool precise = tool is TweezersTool;
+            // The relaxed grip still has three points of contact. Press
+            // into the ferrule when the bristles take the load.
+            float ease = tool switch
+            {
+                ScrewdriverTool => Mathf.InverseLerp(.965f,.88f,grip),
+                SolderingTool => .13f*(1-load),
+                WeldingTool => .105f*(1-load),
+                _ => 0
+            };
+            float give = held*working*ease;
+            float closed = held-give;
+            float catchWeight = hook*(1-held);
+            float walk = tool is ScrewdriverTool ? give : 0;
+            float squeeze = tool is TweezersTool tweezers ? tweezers.Compression : 0;
+            void Weight(Shape shape, float amount) => leather.SetBlendShapeWeight(Slot(shape),100*amount);
+            leather.SetBlendShapeWeight(0,Mathf.Min(.5f,grip)*200*(1-hook)*(1-held));
+            leather.SetBlendShapeWeight(1,0);
+            leather.SetBlendShapeWeight(2,0);
+            leather.SetBlendShapeWeight(Brace,0);
+            leather.SetBlendShapeWeight(Edge,0);
+            leather.SetBlendShapeWeight(Panel,0);
+            Weight(Shape.Hook,precise ? 0 : catchWeight+give-walk);
+            Weight(Shape.Guide,tool is WeldingTool ? closed : 0);
+            Weight(Shape.Iron,tool is SolderingTool ? closed : 0);
+            float sweep = tool is BrushTool ? working*(.72f+.28f*load) : 0;
+            Weight(Shape.Sweep,sweep*held);
+            Weight(Shape.BrushHold,tool is BrushTool ? (1-sweep)*held : 0);
+            Weight(Shape.Drive,tool is ScrewdriverTool ? closed : 0);
+            Weight(Shape.Regrip,walk);
+            Weight(Shape.Aim,precise ? catchWeight : 0);
+            Weight(Shape.Spring,precise ? held*(1-squeeze) : 0);
+            Weight(Shape.Press,precise ? held*squeeze : 0);
+        }
+
+        public void PoseSupported(float grip, float pinch, float brace, float edge = 0, bool panel = false)
         {
             grip = Mathf.Clamp01(grip);
             pinch = Mathf.Clamp01(pinch);
-            if (Mathf.Abs(grip-lastGrip) < .001f && Mathf.Abs(pinch-lastPinch) < .001f && brace == lastBrace) return;
+            if (toolPose)
+            {
+                for (int i=Slot(Shape.Guide);i<=Slot(Shape.BrushHold);i++)
+                    leather.SetBlendShapeWeight(i,0);
+                toolPose = false;
+            }
+            else if (Mathf.Abs(grip-lastGrip) < .001f && Mathf.Abs(pinch-lastPinch) < .001f
+                && brace == lastBrace && edge == lastEdge && panel == lastPanel) return;
             lastGrip = grip;
             lastPinch = pinch;
             lastBrace = brace;
+            lastEdge = edge;
+            lastPanel = panel;
             // A separate intermediate bend keeps the fingertips from cutting
             // straight through a handle when going from an open hand to a fist.
             float curl = grip*2;
-            float remaining = (1-pinch)*(1-brace)*100;
+            float remaining = (1-pinch)*(1-brace-edge)*100;
             leather.SetBlendShapeWeight(0,(1-Mathf.Abs(curl-1))*remaining);
-            leather.SetBlendShapeWeight(1,Mathf.Max(0,curl-1)*remaining);
-            leather.SetBlendShapeWeight(2,100*pinch*(1-brace));
-            if (!right) leather.SetBlendShapeWeight(3,100*brace);
+            float closed = Mathf.Max(0,curl-1)*remaining;
+            leather.SetBlendShapeWeight(1,closed);
+            leather.SetBlendShapeWeight(2,100*pinch*(1-brace-edge));
+            if (handMesh.blendShapeCount > Panel)
+            {
+                leather.SetBlendShapeWeight(Brace,100*brace);
+                leather.SetBlendShapeWeight(Edge,panel ? 0 : 100*edge);
+                leather.SetBlendShapeWeight(Panel,panel ? 100*edge : 0);
+            }
         }
 
         // The two panels pivot about the stitched elbow. Neither the cuff
         // nor the folds are scaled as the shoulder advances over the bench.
         public const float Forearm = .285f;
+        public const float UpperArm = .345f;
         public Vector3 SleeveOrigin => forearm.position;
+        float pronation;
         public void Bend(Vector3 towardElbow, Vector3 towardShoulder)
         {
             forearm.localRotation = Quaternion.FromToRotation(Vector3.back,Root.InverseTransformDirection(towardElbow));
             var joint = Vector3.back * Forearm;
             Vector3 upper = forearm.InverseTransformDirection(towardShoulder);
+            // Let the radius turn with the hand. At the elbow the jacket
+            // follows the hinge instead of winding up with the screwdriver.
+            // Use the continuous lateral component, not an Euler roll at ±180.
+            Vector3 plane = Vector3.ProjectOnPlane(upper,Vector3.forward);
+            float twist = (right ? 1 : -1)*plane.normalized.y*38f;
+            pronation = Mathf.MoveTowards(pronation,twist,165*Time.deltaTime);
             Quaternion bend = Quaternion.FromToRotation(Vector3.back,upper);
+            bend *= Quaternion.AngleAxis(pronation,Vector3.forward);
             sleeveEnd.SetLocalPositionAndRotation(joint - bend*joint,bend);
         }
 
@@ -207,7 +342,11 @@ namespace BORis
                         color.a = visibility[i];
                         colours[i] = color;
                     }
-                    float w = articulated ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(Forearm-.065f,Forearm+.065f,-p.z))
+                    // Spread the turn over the cloth on both sides of the
+                    // elbow. A shorter blend inverts the inner folds when
+                    // the arm closes. The cuff and bare wrist stay rigid.
+                    const float fold = .11f;
+                    float w = articulated ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(Forearm-fold,Forearm+fold,-p.z))
                         : extension ? Mathf.InverseLerp(.145f,.465f,-p.z) : 0;
                     weights[i] = new BoneWeight {boneIndex0=0,weight0=1-w,boneIndex1=extension?1:0,weight1=w};
                 }

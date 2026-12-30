@@ -323,11 +323,23 @@ namespace BORis
                 ParkOnTray();
                 destination = transform.position;
             }
-            for (float t = 0f; t < 1f; t += Time.deltaTime / .28f)
+            bool lid = kind == RepairPartKind.Cover && keepSupported;
+            bool guided = lid && installationAnchor && GetComponentInParent<RobotRepair>()?.IsIntroduction == true
+                && Vector3.Dot(installationAnchor.position-destination,installationAnchor.right) > .85f;
+            // Only the trip to the tray locks the part. The hands can still
+            // be unloading its weight when the player picks it up again.
+            float duration = guided ? .40f : lid ? .36f : .28f;
+            for (float t = 0f; t < 1f; t += Time.deltaTime / duration)
             {
-                float eased = 1f - Mathf.Pow(1f - t, 3f);
-                transform.SetPositionAndRotation(Vector3.Lerp(start, destination, eased)
-                    + Vector3.up * (Mathf.Sin(t * Mathf.PI) * .12f), Quaternion.Slerp(rotation, trayAnchor.rotation, eased));
+                // Accelerate the heavy panel out of the guides, then slow
+                // down before the hands let go.
+                float eased = kind == RepairPartKind.Cover ? Mathf.SmoothStep(0,1,t) : 1f - Mathf.Pow(1f - t, 3f);
+                if (guided)
+                    CarryOverRim(start,rotation,destination,t);
+                else
+                    transform.SetPositionAndRotation(Vector3.Lerp(start, destination, eased)
+                        + Vector3.up * (Mathf.Sin((kind == RepairPartKind.Cover ? eased : t) * Mathf.PI) * .12f),
+                        Quaternion.Slerp(rotation, trayAnchor.rotation, eased));
                 SynchronizePhysicsPose();
                 yield return null;
             }
@@ -349,6 +361,25 @@ namespace BORis
             AudioClip sound = releaseSound;
             if (sound == null) sound = GetComponentInParent<RobotRepair>()?.Cover?.releaseSound;
             if (sound != null) audioSource.PlayOneShot(sound, .4f);
+        }
+
+        void CarryOverRim(Vector3 start, Quaternion rotation, Vector3 end, float t)
+        {
+            // Boris's inner face must finish upwards. A straight slerp
+            // sweeps the bottom edge back through the motor and the rail.
+            // Pass the rim with the operator's right hand high, then roll
+            // the panel over the empty tray before the final descent.
+            static float Ease(float a, float b, float time) =>
+                Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,time));
+            var normal = -installationAnchor.forward;
+            var delta = end-start;
+            float pass = Ease(.05f,.66f,t);
+            float land = Ease(.57f,1,t);
+            var pos = start + Vector3.ProjectOnPlane(delta,normal)*pass
+                + normal*(.066f*Ease(0,.24f,t)*(1-land)+Vector3.Dot(delta,normal)*land);
+            float bank = 36*Ease(.33f,.62f,t)*(1-Ease(.62f,.94f,t));
+            var turn = Quaternion.Slerp(rotation,trayAnchor.rotation,Ease(.45f,.98f,t));
+            transform.SetPositionAndRotation(pos,turn*Quaternion.AngleAxis(bank,Vector3.up));
         }
 
         void OnDisable()

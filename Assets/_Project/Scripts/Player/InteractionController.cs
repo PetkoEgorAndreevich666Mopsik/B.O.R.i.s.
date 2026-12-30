@@ -60,6 +60,7 @@ namespace BORis
         RepairTool selectedTool;
         RobotRepair robot;
         bool placementArmed, placementDragging, placementReturnOnClick;
+        float coverInspectAfter;
         Vector2 placementPointer;
         Pose placementRestPose;
         Plane placementPlane;
@@ -310,10 +311,12 @@ namespace BORis
                 {
                     var tool = HeldTool;
                     bool working = tool && tool.IsActive;
-                    Vector3? target = working ? tool.WorkPoint : GripPosition;
+                    var weldTarget = working && tool is WeldingTool torch ? torch.Target : null;
+                    // Aim at the groove, not at the nozzle floating above it.
+                    Vector3? target = weldTarget ? weldTarget.Point(.5f) : working ? tool.WorkPoint : GripPosition;
                     float travel = working && master && master.isActiveAndEnabled ? master.Travel(tool) : 1f;
                     activeWorkbench.FollowReach(IsViewMoving || ReadingJournal ? null : target,
-                        point.ReadValue<Vector2>(), travel);
+                        point.ReadValue<Vector2>(), travel, weldTarget && weldTarget.IsShoulder);
                 }
             }
             else
@@ -904,7 +907,7 @@ namespace BORis
                     HeldLimb = PointedMount;
                     PointedMount = null;
                     LimbFeedback = "";
-                    WorkshopAudio.Play(WorkshopSound.PartPickUp, .22f);
+                    HeldLimb.BeginPickup(master);
                     DragLimb(pointer, false, true);
                 }
                 else if (PointedMount.Seated && !PointedMount.Welded)
@@ -978,7 +981,7 @@ namespace BORis
             {
                 if (PointedConnector != null)
                 {
-                    if (robot.ToggleConnection(PointedConnector, out string reason))
+                    if (robot.ToggleConnection(PointedConnector, out string reason, master))
                         Say(PointedConnector.IsConnected ? "Разъём подключён" : "Разъём отключён");
                     else Say(reason);
                 }
@@ -1215,6 +1218,10 @@ namespace BORis
         void ArmPlacement(Vector2 pointer, Vector3 contact, bool returnOnClick)
         {
             placementArmed = true;
+            // Allow a direct two-click drag to start at the lip of the tray.
+            // Only automatic inspection waits for the hands to close.
+            coverInspectAfter = IsBorisLid && HeldPart.IsSupported && SettingsMenu.ToggleHoldEnabled
+                ? Time.time + MasterPresence.PanelGripTime : 0;
             placementReturnOnClick = returnOnClick;
             placementPointer = pointer;
             localGrip = HeldPart.transform.InverseTransformPoint(contact);
@@ -1359,8 +1366,10 @@ namespace BORis
                 MoveSelectedPart(ray, primary.WasPressedThisFrame());
                 return;
             }
-            IsViewMoving = activeWorkbench.UpdateView(rotating ? orbitDelta.ReadValue<Vector2>() : Vector2.zero,
-                !overUI ? scroll.ReadValue<Vector2>().y : 0f) || rotating;
+            float zoom = !overUI ? scroll.ReadValue<Vector2>().y : 0f;
+            if (rotating || zoom != 0) coverInspectAfter = 0;
+            IsViewMoving = Time.time >= coverInspectAfter && activeWorkbench.UpdateView(
+                rotating ? orbitDelta.ReadValue<Vector2>() : Vector2.zero, zoom) || rotating;
             if (twoClicks)
             {
                 if (rotating) placementPointer = pointer;

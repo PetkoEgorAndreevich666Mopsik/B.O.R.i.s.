@@ -14,6 +14,9 @@ namespace BORis
         readonly List<Vector2> finish = new(118000);
         readonly List<Vector2> relief = new(118000);
         readonly List<int> faces = new(620000);
+        // Preserve just the little intertidal ledge at the west side of the
+        // basin. The 62.5 mm shelf texels are too coarse for walking legs.
+        internal readonly List<(Vector3 a,Vector3 b,Vector3 c)> ledge=new(80);
         readonly System.Random random = new(711);
         readonly float[] cut = new float[16];
         readonly Vector2[] profile = new Vector2[16];
@@ -208,9 +211,17 @@ namespace BORis
             for (int t = 0; t < faces.Count; t += 3)
             {
                 if (finish[faces[t]].x >= Kelp) continue;
-                var a = Texel(points[faces[t]]);
-                var b = Texel(points[faces[t + 1]]);
-                var c = Texel(points[faces[t + 2]]);
+                Vector3 pa=points[faces[t]],pb=points[faces[t+1]],pc=points[faces[t+2]];
+                if(pa.x<-.56f || pb.x<-.56f || pc.x<-.56f)
+                {
+                    var lo=Vector3.Min(pa,Vector3.Min(pb,pc));
+                    var hi=Vector3.Max(pa,Vector3.Max(pb,pc));
+                    if(hi.x>=-1 && lo.z<=9.8f && hi.z>=9.38f && hi.y>=-1.02f && lo.y<=-.91f)
+                        ledge.Add((pa,pb-pa,pc-pa));
+                }
+                var a = Texel(pa);
+                var b = Texel(pb);
+                var c = Texel(pc);
                 int left = Mathf.Max(0, Mathf.CeilToInt(Mathf.Min(a.x, Mathf.Min(b.x, c.x))));
                 int right = Mathf.Min(width-1, Mathf.FloorToInt(Mathf.Max(a.x, Mathf.Max(b.x, c.x))));
                 if (left > right) continue;

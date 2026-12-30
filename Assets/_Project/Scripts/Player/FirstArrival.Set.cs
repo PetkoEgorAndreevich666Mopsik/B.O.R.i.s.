@@ -33,6 +33,8 @@ namespace BORis
             Material amber = Paint(0xeca73c, .54f);
             signal = Paint(0xce812f, .38f);
             Material ivory = Paint(0xffe6b3, .15f);
+            printStock = Paint(0xffe6b3, .15f);
+            printGlow = printStock.GetColor("_EmissionColor");
             var cabin = session.Opening.CorridorStart;
             needle = Group("Needle", cabin, new(0, 2.226f, .69f));
             leftDoor = Group("Lift gate", cabin, GatePosition(-1, 0));
@@ -126,9 +128,10 @@ namespace BORis
             Box(key, new(.129f, 0, -.007f), new(.012f, .007f, .015f), brass);
             var photo = Group("Harbour print", lid, new(-.135f, .062f, -.194f));
             photo.localRotation = Quaternion.Euler(0, 8, 0);
-            Box(photo, Vector3.zero, new(.212f, .005f, .181f), ivory);
+            Box(photo, Vector3.zero, new(.212f, .005f, .181f), printStock);
             var printCanvas = new GameObject("Harbour", typeof(Canvas), typeof(UnityEngine.UI.RawImage));
             var picture = printCanvas.GetComponent<UnityEngine.UI.RawImage>();
+            cabinPrint = picture;
             printCanvas.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
             picture.transform.SetParent(photo, false);
             picture.transform.localPosition = new(0, .003f, .019f);

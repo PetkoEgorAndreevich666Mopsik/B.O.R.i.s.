@@ -10,15 +10,6 @@ namespace BORis
         Transform stand;
         BoxCollider placement, photoHit, leaseHit, keyHit;
         Text standLabel;
-        void PlayLift()
-        {
-            lift = gameObject.AddComponent<AudioSource>();
-            lift.clip = Resources.Load<AudioClip>("WorkshopSounds/FreightLift");
-            lift.playOnAwake = false;
-            lift.loop = true;
-            WorkshopMix.Set(lift, .15f);
-            lift.Play();
-        }
         bool handling;
         float RideSeconds, DoorSlide, stopTime, buzzAt, buzzStart = -1;
         AudioSource buzzer;
@@ -98,6 +89,7 @@ namespace BORis
             if (state.casePlaced) PutOnStand();
             else if (state.caseCarried) HoldByHandle();
             else if (!InPrelude) player.FaceObject(lid.position - trolley.forward * .2f);
+            ParkStand();
             if (state.casePlaced && state.caseOpen) RestorePhoto();
             foreach (var panel in new[] { leftDoor, rightDoor })
                 panel.gameObject.AddComponent<BoxCollider>().size = new(2*LeafHalf+.01f, 2.39f, .092f);
@@ -137,8 +129,6 @@ namespace BORis
                 if (!Riding)
                 {
                     SetGates(Mathf.SmoothStep(0, 1, (stopTime - 1.45f) / 1.47f));
-                    WorkshopMix.Set(lift, .15f * (1 - slow));
-                    if (slow >= 1 && lift.isPlaying) lift.Stop();
                 }
             }
             if (buzzer == null || state.tabletTaken) return;
@@ -213,7 +203,7 @@ namespace BORis
             WorkshopAudio.Play(WorkshopSound.ToolPickUp, .21f, Suitcase.position);
             Save();
             var pose = CarriedCase();
-            WorkshopAudio.Play(WorkshopSound.LiftBrake, .24f, session.Opening.CorridorStart.position);
+            BrakeAtLanding();
             yield return MoveProp(Suitcase, pose.position, pose.rotation, .56f, .17f);
             handling = false;
         }

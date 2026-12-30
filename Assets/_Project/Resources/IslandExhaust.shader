@@ -58,7 +58,7 @@ Shader "BORis/Island exhaust"
                 float d=distance(_WorldSpaceCameraPos,p);
                 float mist=max(0,d-7)*(.0025+.003*_BorisSky.z);
                 mist*=lerp(1,.71+.29*saturate(_BorisCoast.z+_BorisSky.z),ferry);
-                float transmission=_SmokeTime.z*exp(-mist)*MarineTransmission(d,p.y,_BorisCoast.z);
+                float transmission=_SmokeTime.z*exp(-mist)*MarineTransmission(d,p);
                 float density=lerp(.29,.238,ferry)*load*(1-smoothstep(.04,1,life));
                 // Fast sections are farther apart. A slow exhaust column at
                 // idle is denser geometrically, and must not turn into a blob.

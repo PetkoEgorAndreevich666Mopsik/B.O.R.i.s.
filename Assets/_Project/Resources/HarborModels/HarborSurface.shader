@@ -124,7 +124,7 @@ Shader "BORis/Harbour metalwork"
                 float3 p = TransformWorldToObject(i.world);
                 float pier = 1-step(40,unity_ObjectToWorld._m23);
                 int kind = int(i.finish + .5);
-                float visibility = MarineTransmission(distanceToEye,i.world.y,_BorisCoast.z);
+                float visibility = MarineTransmission(distanceToEye,i.world);
                 // Finish 3 also denotes masonry on the lighthouse. Only the
                 // pier caisson belongs to the concrete skin of the plant.
                 [branch] if (pier > .5 && kind == 3)
@@ -249,6 +249,12 @@ Shader "BORis/Harbour metalwork"
                 float wrap = saturate(dot(n,_BorisSun)+.37);
                 float3 sky = ambient*(.93-.19*sunset)+float3(.72,.265,.099)*wrap*sunset;
                 float3 key = min(.64,sun*.87)+.57*(1-exp(-max(0,sun*.87-.64)*1.7));
+                // A slit below the departing bank. Keep the lee side in
+                // cool skylight until the cloud has passed the headland.
+                float gap=_BorisFront.w*sunset*smoothstep(-.02,.064,_BorisSun.y);
+                float edge=smoothstep(-.25,.21,dot(n,_BorisSun));
+                sky*=lerp(1,float3(.46,.58,.79),gap*(1-edge));
+                sky+=float3(.39,.16,.046)*gap*edge;
                 if(kind==3) key=min(key,.26+.34*base);
                 float3 tower = (key + (brdf.diffuse+.25*brdf.specular)*sky*occlusion)*
                                (1-saturate(shade))*(1-foot*.38);
@@ -270,7 +276,7 @@ Shader "BORis/Harbour metalwork"
                 clarity = lerp(clarity,exp2(-distanceToEye*.00168),_BorisWinter.x);
                 air+=float3(.079,.105,.139)*_BorisAir.w;
                 lit+=float3(.043,.065,.101)*_BorisAir.w*saturate(.42+.5*n.y-.31*n.x);
-                float3 mist = lerp(MarineFog(),SnowHaze(),_BorisWinter.x);
+                float3 mist = lerp(MarineVeil(-v,MarineRim(-v,_BorisSun)),SnowHaze(),_BorisWinter.x);
                 float3 body = lerp(mist,lerp(air,lit,clarity),visibility);
                 body=PierSpray(body,lit,v,distanceToEye,i.world.y,visibility,pier);
                 return half4(body + emission*sqrt(saturate(clarity*visibility)), 1);

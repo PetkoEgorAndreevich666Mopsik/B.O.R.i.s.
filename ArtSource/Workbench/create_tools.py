@@ -233,11 +233,20 @@ for z in (-.081, -.019):
 box("Screwdriver dock rear", (-.15, .103, -.01), (.106, .14, .034), "teal", .006)
 for x in (-.187, -.113):
     box("Open shaft guide", (x, .145, -.065), (.018, .035, .063), "dark", .003)
-box("Brush clip upright", (.11, .153, .102), (.070, .24, .032), "teal", .005)
-box("Brush clip back pad", (.11, .245, .099), (.100, .050, .022), "dark", .004)
-for x in (.065, .155):
-    box("Brush clip jaw", (x, .245, .055), (.020, .05, .06), "dark", .003)
-    cylinder("Clip fixing screw", (x, .245, .021), .005, .004, "steel", "Z", 8)
+# Parked BrushBody stock spans x=62..158, y=149..173, z=22..56 mm.
+# Seat the binding on the two outer shoulders, clear of the 80 mm tuft bed.
+# Keep the back and handle open above the jaws for the hand to lift away.
+box("Brush clip upright", (.110, .096, .098), (.070, .142, .035), "teal", .005)
+box("Brush clip back pad", (.110, .157, .073), (.126, .024, .032), "dark", .004)
+box("Brush rear cushion", (.110, .154, .0575), (.036, .010, .003), "dark", .001)
+for side in (-1, 1):
+    x = .110 + side * .056
+    box("Brush clip jaw", (x, .157, .042), (.014, .022, .042), "dark", .0025)
+    box("Brush support lip", (.110 + side * .047, .147, .039),
+        (.012, .004, .018), "dark", .001)
+    box("Brush side cushion", (.110 + side * .0495, .154, .039),
+        (.003, .010, .014), "dark", .001)
+    cylinder("Clip fixing screw", (x, .157, .020), .005, .004, "steel", "Z", 8)
 for x in (-.23, .23):
     cylinder("Rack mounting screw", (x, .035, -.09), .008, .003, "steel", vertices=8)
 rack = join_asset("ToolRackModel")

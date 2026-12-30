@@ -79,15 +79,20 @@ Shader "BORis/Coast snow"
                 // Compensate for subpixel coverage and soften nearby defocus.
                 float size = (.0072+.011*weight)*(1+.13*roll);
                 float cluster = smoothstep(7,60,dist);
-                float footprint = 2*dist/max(1,_ScreenParams.y*abs(UNITY_MATRIX_P._m11));
-                float radius = max(size+.00084*dist,footprint*1.07);
+                // Evaluate the same flake at display and raster resolution.
+                // At reduced render scale the larger footprint should soften
+                // the flake without increasing the total light in the bank.
+                float2 heights = float2(_ScreenParams.y,GetScaledScreenParams().y);
+                float2 footprint = 2*dist/max(1,heights*abs(UNITY_MATRIX_P._m11));
+                float2 radius = max(size+.00084*dist,footprint*1.07);
                 float blur = 1-smoothstep(1.7,4.5,dist);
-                float width = min(radius*(1+.58*blur),dist*.0064);
-                float span = min(width*(1.15+.36*cluster)+.012*transverse,dist*.013);
-                o.clip = TransformWorldToHClip(p+side*(q.x*width)+axis*(q.y*span));
+                float2 width = min(radius*(1+.58*blur),dist*.0064);
+                float2 span = min(width*(1.15+.36*cluster)+.012*transverse,dist*.013);
+                o.clip = TransformWorldToHClip(p+side*(q.x*width.y)+axis*(q.y*span.y));
 
                 float depth = smoothstep(5,59,dist);
                 float alpha = presence*fade*(.51+.26*weight+.087*roll);
+                alpha *= saturate((width.x*span.x)/max(1e-6,width.y*span.y));
                 alpha *= (1-.48*blur)*(1-.73*depth)*(1-.68*saturate(_BorisCoast.z)*depth);
                 float night = saturate(_BorisSky.y);
                 float3 light = lerp(float3(.86,.924,.997),float3(.074,.104,.164),night);

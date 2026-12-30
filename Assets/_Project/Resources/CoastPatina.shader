@@ -7,6 +7,8 @@ Shader "BORis/Coast patina"
         _BumpMap("Relief", 2D)="bump" {}
         _Rough("Roughness", 2D)="gray" {}
         [HideInInspector] _CloudVolume("Cloud density",3D)="white" {}
+        [HideInInspector] _BorisCumulus ("Maritime bank", 3D) = "black" {}
+        [HideInInspector] _BorisCumulusScale ("Bank scale", Vector) = (0,0,0,0)
         _Kind("Surface",Float)=0
         _Gloss("Gloss",Float)=.3
         [HideInInspector] _ServiceOffset("Service axis", Float)=8.44
@@ -36,6 +38,7 @@ Shader "BORis/Coast patina"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             CBUFFER_START(UnityPerMaterial)
             float4 _BaseColor;
+            float4 _BorisCumulusScale;
             float _Kind, _Gloss, _ServiceOffset;
             float4 _Fittings,_Ribs,_Hatch,_PierLobby;
             float4 _Walk,_RepairSockets;
@@ -50,6 +53,7 @@ Shader "BORis/Coast patina"
             float3 _BorisSun;
             TEXTURE3D(_CloudVolume); SAMPLER(sampler_CloudVolume);
             #include "../Art/CoastalSky.hlsl"
+            #include "../Art/ShoreMoon.hlsl"
             #undef sun
             #undef DAY
             #undef NIGHT
@@ -476,6 +480,22 @@ Shader "BORis/Coast patina"
                 }
                 if(metal>.5)
                 {
+                    // The top of the enamel tube forms a thin silver line.
+                    // Worn paint scatters it, exposed strands catch pinpoints.
+                    // Stop before the glazed assembly bay and recessed doors.
+                    [branch] if(night>0 && p.z>3.46 && !insidePier && dist<30)
+                    {
+                        float3 L=_BorisMoon.xyz;
+                        float lit=smoothstep(.006,.41,dot(n,L));
+                        float mirror=saturate(dot(reflect(-v,n),L));
+                        float lobe=pow(mirror,lerp(18,65,gloss));
+                        float ridge=pow(mirror,5)*smoothstep(.08,.74,n.y);
+                        float finish=saturate(gloss+.24*polish);
+                        float glimmer=(.024+.142*finish+.086*wet)*lobe+.026*ridge;
+                        float edge=.009*saturate(n.y)*(.28+.72*finish);
+                        float falloff=1-smoothstep(12,30,dist);
+                        col+=ShoreMoonlight()*(glimmer+edge)*lit*falloff*(1-cap);
+                    }
                     if(_Kind==5)
                     {
                         // A narrow sky catch along the curved crown. Wet enamel

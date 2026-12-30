@@ -15,6 +15,7 @@ namespace BORis
         float wet, pulse;
         CoastRain rainfall;
         CoastSnow snowfall;
+        bool gpuPrecipitation;
         internal float Wetness => wet;
         internal void RestoreWetness(float value)
         {
@@ -33,6 +34,16 @@ namespace BORis
             var front=transform.Find("Ocean frontage");
             rainfall=new CoastRain(front);
             snowfall=new CoastSnow(front);
+            gpuPrecipitation=rainfall.Supported && snowfall.Supported;
+            if(gpuPrecipitation)
+            {
+                // The CPU emitter is a fallback. Leave it dormant instead of
+                // rebuilding its modules for every sample of wind and rain.
+                var fallback=front.Find("Rain").GetComponent<ParticleSystem>();
+                var emission=fallback.emission;
+                emission.rateOverTime=0;
+                fallback.Stop(false,ParticleSystemStopBehavior.StopEmittingAndClear);
+            }
             previousFog=RenderSettings.fog;
             previousColor=RenderSettings.fogColor;
             previousMode=RenderSettings.fogMode;
@@ -194,12 +205,8 @@ namespace BORis
             }
         }
 
-        internal void Apply(CoastSky sky,float storm,float fog,float snow,float snowpack,float thaw,float beam,ParticleSystem rain,float aperture)
+        void ApplyFallback(ParticleSystem rain,float storm,float shower,float snow)
         {
-            float shower=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.405f,.92f,storm));
-            float water=Mathf.Max(shower*(1-.68f*snow),Mathf.Max(thaw*.75f,.18f*snow));
-            wet=Mathf.MoveTowards(wet,water,Time.deltaTime*(water>wet ? .11f : .011f));
-            snowfall.Apply(snow);
             float gale=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.844f,.997f,storm));
             var emission=rain.emission;
             // Use the legacy emitter only if a GPU pass is unavailable.
@@ -216,7 +223,16 @@ namespace BORis
             velocity.y=Mathf.Lerp(-10.25f,-2.12f,snow);
             var renderer=rain.GetComponent<ParticleSystemRenderer>();
             renderer.velocityScale=Mathf.Lerp(.012f+.0025f*gale,.0005f,snow);
-            pulse=rainfall.Apply(storm,snow,wet);
+        }
+
+        internal void Apply(CoastSky sky,float storm,float fog,float snow,float snowpack,float thaw,float beam,ParticleSystem rain,float aperture,float dt)
+        {
+            float shower=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.405f,.92f,storm));
+            float water=Mathf.Max(shower*(1-.68f*snow),Mathf.Max(thaw*.75f,.18f*snow));
+            wet=Mathf.MoveTowards(wet,water,dt*(water>wet ? .11f : .011f));
+            snowfall.Apply(snow);
+            if(!gpuPrecipitation) ApplyFallback(rain,storm,shower,snow);
+            pulse=rainfall.Apply(storm,snow,wet,fog,dt);
             Shader.SetGlobalVector("_BorisAir",new Vector4(wet,snowpack,sky.Sidereal,pulse));
             // Coastal shaders already integrate marine haze in world space.
             // Keep URP's fallback mist off the walls inside the 12 x 9.6 m shop.
@@ -249,6 +265,7 @@ namespace BORis
         {
             snowfall?.Apply(0);
             rainfall?.Hide();
+            if(sweep)sweep.enabled=false;
             if(glints)glints.enabled=false;
             if(western)western.enabled=false;
             if(sill)sill.enabled=false;

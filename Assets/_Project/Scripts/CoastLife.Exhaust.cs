@@ -51,6 +51,7 @@ namespace BORis
             paint=new Material(Resources.Load<Shader>("IslandExhaust")){name=node.name};
             paint.SetTexture("_Eddies",Resources.Load<Texture2D>("TideBreaker"));
             surface.sharedMaterial=paint;
+            weather.RegisterExterior(node);
             return node;
         }
 

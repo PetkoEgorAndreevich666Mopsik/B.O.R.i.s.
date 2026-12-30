@@ -116,6 +116,25 @@ void TerraceEnamel(float3 p,float3 n,float wet,inout float3 albedo,inout float2 
 {
     float hand=smoothstep(.972,1.005,p.y);
     float2 local=float2(p.x+p.z,p.y+.69*min(6.57-p.z,4.92-abs(p.x-1.1)));
+    // BuildTerraceRails: unwrap the 72 mm grip in metres. Projecting
+    // height onto its curved face stretched paint chips into long stripes.
+    // Leave the square posts, saddles and terminal collars in world space.
+    const float elbow=.078, grip=.036;
+    const float halfRun=4.92-elbow, frontZ=6.57-elbow, endZ=3.49+elbow;
+    if(p.y>.988 || (p.y>.975 && n.y<-.4) || (p.z<endZ && p.y>.939))
+    {
+        // Follow the centreline from the middle of the seaward span,
+        // around either corner and down into the return by the window.
+        float x=p.x-1.1;
+        float2 corner=max(0,float2(abs(x)-halfRun,p.z-frontZ));
+        float2 endArc=float2(max(0,endZ-p.z),p.y-(1.014-elbow));
+        float run=min(abs(x),halfRun)+clamp(frontZ-p.z,0,frontZ-endZ);
+        run+=elbow*(atan2(corner.x,max(.000001,corner.y))+atan2(endArc.x,endArc.y));
+        float outward=length(corner)-elbow, up=length(endArc)-elbow;
+        // Place the unwrap seam underneath, facing away from the player.
+        float angle=atan2(outward+up,up-outward)-.78539816;
+        local=float2(1.1+6.57+sign(x)*run,1.014+grip*(1+angle));
+    }
     local.y+=.035*noise2(local*.89);
     float detail=1-smoothstep(.002,.009,max(fwidth(local.x),fwidth(local.y)));
     float scatter=noise2(local*float2(6,16));

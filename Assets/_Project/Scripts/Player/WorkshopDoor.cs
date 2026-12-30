@@ -22,6 +22,24 @@ namespace BORis
         readonly Collider[] obstacles = new Collider[16];
 
         public float OpenFraction => Mathf.SmoothStep(0f, 1f, travel);
+        internal bool HasVisionSlots { get; set; }
+        internal bool ServiceWingUnlatched { get; set; }
+
+        // Both visibility systems need the same answer. Keep the far room
+        // when the glazed area reaches the edge of even a very wide view.
+        internal bool BlocksView(Camera camera)
+        {
+            if (travel > 0 || ServiceWingUnlatched) return false;
+            if (!HasVisionSlots) return true;
+            Vector3 delta = transform.TransformPoint(0,1.675f,1.018f) - camera.transform.position;
+            var eye = camera.transform;
+            float depth = Vector3.Dot(delta,eye.forward);
+            const float radius = .5f;
+            if (depth < -radius) return true;
+            float halfHeight = (Mathf.Max(0,depth)+radius)*Mathf.Tan(.5f*camera.fieldOfView*Mathf.Deg2Rad);
+            return Mathf.Abs(Vector3.Dot(delta,eye.right)) > halfHeight*camera.aspect+radius ||
+                   Mathf.Abs(Vector3.Dot(delta,eye.up)) > halfHeight+radius;
+        }
         internal Vector3 PassageCenter { get; private set; }
         internal bool BorisCrossing { get; set; }
         // Resume at the intended stop. A swinging door can open to either side.
@@ -138,6 +156,11 @@ namespace BORis
             Vector3 scale = transform.lossyScale;
             Vector3 center = position + rotation * Vector3.Scale(panel.center, scale);
             Vector3 half = Vector3.Scale(panel.size, new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z))) * .5f;
+            return OccupiedByPlayer(center,half,rotation);
+        }
+
+        internal bool OccupiedByPlayer(Vector3 center, Vector3 half, Quaternion rotation)
+        {
             int count = Physics.OverlapBoxNonAlloc(center, half, obstacles, rotation, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
                 if (obstacles[i] is CharacterController) return true;

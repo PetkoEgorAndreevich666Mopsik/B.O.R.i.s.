@@ -1511,12 +1511,72 @@ public sealed partial class MainMenuFlowTests
         Assert.That(view.transform.InverseTransformPoint(chest.position).x, Is.LessThan(-.24f));
         var sleeve = right.Find("Rolled sleeve");
         var elbow = sleeve.Find("Elbow");
-        Assert.That(Vector3.Distance(sleeve.position,elbow.TransformPoint(0,0,-.285f)),
+        var hinge = elbow.TransformPoint(0,0,-.285f);
+        var shoulder = elbow.TransformPoint(0,0,-.630f);
+        Assert.That(Vector3.Distance(sleeve.position,hinge),
             Is.EqualTo(.285f).Within(.001f), "Reaching must not stretch the forearm.");
+        Assert.That(Vector3.Distance(hinge,shoulder),Is.EqualTo(.345f).Within(.001f),
+            "Reaching must not stretch the upper arm.");
+        if (GameplaySettings.BenchMotion >= 65 && view.aspect >= 4f/3f)
+        {
+            var lower = view.WorldToViewportPoint(shoulder);
+            var upper = view.WorldToViewportPoint(hinge);
+            Assert.That(lower.y, Is.LessThan(0f),"Cloth beyond the shoulder should stay below the frame.");
+            if (upper.y < 0)
+            {
+                lower = upper;
+                upper = view.WorldToViewportPoint(sleeve.position);
+            }
+            float entry = Mathf.Lerp(lower.x,upper.x,Mathf.InverseLerp(lower.y,upper.y,0));
+            Assert.That(entry,Is.GreaterThan(.54f),"Right sleeve entered from the sternum.");
+        }
         Assert.That(Vector3.Angle(right.forward,sleeve.forward), Is.LessThan(24f),
             "The wrist should not be at the limit of its bend on the far seam.");
-        Assert.That(Vector3.Angle(sleeve.forward,elbow.forward), Is.GreaterThan(18f),
-            "The torch arm locked straight across the bench.");
+        Assert.That(Vector3.Angle(sleeve.forward,elbow.forward), Is.InRange(18f,32f),
+            "The torch elbow should extend without locking.");
+    }
+
+    static void AssertTorchInFrame(Camera view, SkinnedMeshRenderer glove)
+    {
+        // Include fingertips, cuff and the render-only parallax. The wrist
+        // pivot alone was still visible when half the glove was cut off.
+        var presence = glove.GetComponentInParent<MasterPresence>();
+        var mesh = new Mesh();
+        try
+        {
+            glove.BakeMesh(mesh);
+            float margin = 1;
+            foreach (var vertex in mesh.vertices)
+            {
+                var world = glove.transform.TransformPoint(vertex);
+                float depth = Vector3.Dot(world-view.transform.position,view.transform.forward);
+                var uv = view.WorldToViewportPoint(world-presence.BenchViewOffset(depth));
+                margin = Mathf.Min(margin,Mathf.Min(Mathf.Min(uv.x,1-uv.x),Mathf.Min(uv.y,1-uv.y)));
+            }
+            Assert.That(margin,Is.GreaterThan(.015f),"Glove clipped on the fast move to Boris's head.");
+        }
+        finally { Object.Destroy(mesh); }
+    }
+
+    static void AssertTorchClear(SkinnedMeshRenderer hand, Transform cover)
+    {
+        var mesh = new Mesh();
+        try
+        {
+            hand.BakeMesh(mesh);
+            var local = cover.worldToLocalMatrix * hand.localToWorldMatrix;
+            float gap = 1;
+            foreach (var v in mesh.vertices)
+            {
+                var p = local.MultiplyPoint3x4(v);
+                float edge = Mathf.Max(Mathf.Abs(p.x)-.4f,Mathf.Abs(p.y)-.31f);
+                float screw = ((Vector2)p-new Vector2(-.275f,.23f)).magnitude-.0394f;
+                gap = Mathf.Min(gap,Mathf.Max(edge,-.0433f-p.z));
+                gap = Mathf.Min(gap,Mathf.Max(screw,-.0715f-p.z));
+            }
+            Assert.Greater(gap,.002f,"Glove fouled the cover or upper screw at the shoulder weld");
+        }
+        finally { Object.Destroy(mesh); }
     }
 
     IEnumerator FinishBoris(bool coastal, bool block = false, bool resumeBetweenWelds = false)
@@ -1628,7 +1688,7 @@ public sealed partial class MainMenuFlowTests
             var hands = player.transform.Find("Master · workbench");
             var right = hands.Find("Glove.R").GetComponent<SkinnedMeshRenderer>();
             var left = hands.Find("Glove.L");
-            Vector3 Handle() => welder.transform.TransformPoint(0,.236f,0);
+            Vector3 Handle() => welder.transform.TransformPoint(0,.220f,0);
             // Pressure moves the glove's grip centre by less than a millimetre.
             float Gap(Transform glove, Vector3 handle) =>
                 Vector3.Distance(glove.TransformPoint(0,-.034f,.086f),handle);
@@ -1694,8 +1754,10 @@ public sealed partial class MainMenuFlowTests
                 var contactGrip = Handle();
                 yield return null;
                 Assert.That(right.enabled && right.gameObject.activeInHierarchy, Is.True);
-                Assert.That(right.GetBlendShapeWeight(right.sharedMesh.GetBlendShapeIndex("Wrap")),
+                Assert.That(right.GetBlendShapeWeight(right.sharedMesh.GetBlendShapeIndex("Guide")),
                     Is.GreaterThan(50f), "The fingers must stay closed around the torch.");
+                Assert.That(Vector3.Angle(right.transform.forward,welder.transform.up),Is.InRange(112f,118f),
+                    "The torch should lie diagonally across the palm with the index at the front.");
                 Assert.That(Gap(right.transform,contactGrip), Is.LessThan(.005f), $"Lost right grip at {mount.Label}.");
                 Assert.That(Gap(left,contactGrip), Is.GreaterThan(.045f), $"Both hands gripping {mount.Label}.");
             }
@@ -1711,12 +1773,16 @@ public sealed partial class MainMenuFlowTests
                 Is.LessThan(.001f),"A cancelled pickup must not move the eye.");
             yield return Approach(.83f, .01f);
             var workingEye = view.transform.position;
+            var workingRotation = view.transform.rotation;
             if (checkReach)
             {
-                Assert.That(Width()/width, Is.InRange(1.18f,1.33f),"Expected about two wheel steps.");
+                Assert.That(Width()/width, Is.InRange(1.55f,1.83f),"Far mount should fill more of the frame.");
                 Assert.That(Vector2.Scale(Tip()-start,new Vector2(1920,1080)).magnitude,
                     Is.LessThan(.5f),"Approach displaced the point under the cursor.");
-                Assert.That(Quaternion.Angle(view.transform.rotation,overview.rotation),Is.LessThan(.05f));
+                var turn = (Quaternion.Inverse(overview.rotation)*workingRotation).eulerAngles;
+                Assert.That(Mathf.DeltaAngle(0,turn.y),Is.InRange(-5f,-1.5f),"Turn towards the left socket.");
+                Assert.That(Mathf.DeltaAngle(0,turn.x),Is.InRange(-2f,0f));
+                Assert.That(Mathf.Abs(Mathf.DeltaAngle(0,turn.z)),Is.LessThan(.05f),"No roll.");
                 Assert.That(bench.CameraOffset,Is.LessThan(.002f),"Leaning increased tool reach.");
             }
             var planted = left.position;
@@ -1732,18 +1798,62 @@ public sealed partial class MainMenuFlowTests
             {
                 yield return new WaitForSecondsRealtime(.18f);
                 AssertShoulderSupport(bench,view,left,right.transform);
+                AssertTorchClear(right,robot.Cover.transform);
                 if (block) AssertBenchCamera(view,-1,mount.Point(.01f),mount.Point(.99f));
                 Capture("08-welding");
             }
             float partial = mount.Progress;
+            if (checkReach)
+            {
+                // Hold the lifted nozzle at the far eye long enough for
+                // the arm to settle, then reverse in a single mouse sample.
+                var sleeve = right.transform.Find("Rolled sleeve");
+                var previousAxis = sleeve.forward;
+                float step = Time.captureDeltaTime;
+                try
+                {
+                    Time.captureDeltaTime = 1f/30;
+                    for (int frame=0;frame<39;frame++)
+                    {
+                        if (frame == 0) PlayInput.Move(mouse,view.WorldToScreenPoint(robot.TalkAnchor.position));
+                        if (frame == 12) PlayInput.Move(mouse,view.WorldToScreenPoint(view.transform.TransformPoint(.48f,.5f,1)));
+                        if (frame == 24) PlayInput.Move(mouse,view.WorldToScreenPoint(mount.Point(.43f)));
+                        yield return null;
+                        float turn = Vector3.Angle(previousAxis,sleeve.forward);
+                        Assert.That(turn,Is.LessThan(18f),$"Forearm snapped on frame {frame}");
+                        previousAxis = sleeve.forward;
+                        if (frame is 11 or 23) AssertTorchInFrame(view,right);
+                        if (frame < 25) AssertCold(partial);
+                        // The pointer returns on frame 24. Allow the tip to
+                        // cross the gap, but seat it within three 30 Hz steps.
+                        if (frame == 26) Assert.That(welder.Contact && hiss.isPlaying,Is.True,
+                            "The torch lagged behind the pointer on return to the seam.");
+                    }
+                    Assert.That(welder.Contact,Is.True);
+                    Assert.That(mount.Progress,Is.EqualTo(partial));
+                }
+                finally { Time.captureDeltaTime = step; }
+            }
             yield return Move(robot.TalkAnchor.position, !toggle);
+            if (checkReach)
+            {
+                AssertTorchInFrame(view,right);
+                AssertCold(partial);
+                // The far edge of the face, above and beyond the right eye.
+                yield return Move(view.transform.TransformPoint(.48f,.5f,1), !toggle);
+                AssertTorchInFrame(view,right);
+                AssertCold(partial);
+            }
             if (checkReach) Assert.That(Vector3.Distance(workingEye,view.transform.position),
                 Is.LessThan(.001f),"The camera followed a stray motion off the seam.");
+            if (checkReach) Assert.That(Quaternion.Angle(workingRotation,view.transform.rotation),
+                Is.LessThan(.05f),"Lifting the torch must not turn the head.");
             Assert.That(input.Welder.Contact, Is.False);
             Assert.That(hiss.isPlaying, Is.False, "Breaking contact must silence the torch");
             Assert.That(sparks.Any(s => s.gameObject.activeInHierarchy), Is.False);
             yield return Move(mount.Point(.99f), !toggle);
             Assert.That(welder.Contact, Is.True, "The tip should re-engage at the far end.");
+            if (checkReach) AssertTorchClear(right,robot.Cover.transform);
             if (i == 0) Assert.That(Vector3.Distance(planted,left.position), Is.LessThan(.001f),
                 "The supporting hand slid as the torch crossed the gap.");
             Assert.That(mount.Progress, Is.EqualTo(partial));
@@ -1762,8 +1872,21 @@ public sealed partial class MainMenuFlowTests
             AssertCold(1f);
             if (checkReach)
             {
-                yield return new WaitForSeconds(.5f);
+                float step = Time.captureDeltaTime;
+                try
+                {
+                    Time.captureDeltaTime = 1f/30;
+                    var torchReturn = new ArmReturnProbe(view,right.transform);
+                    for (int n=0; n<24; ++n)
+                    {
+                        yield return null;
+                        torchReturn.Sample(15f);
+                    }
+                    Assert.That(torchReturn.DeepestBend,Is.GreaterThan(60f),"Elbow stayed locked on return");
+                }
+                finally { Time.captureDeltaTime = step; }
                 Assert.That(Vector3.Distance(overview.position,view.transform.position),Is.LessThan(.001f));
+                Assert.That(Quaternion.Angle(overview.rotation,view.transform.rotation),Is.LessThan(.05f));
                 Assert.That(Width()/width,Is.EqualTo(1f).Within(.002f));
             }
             Assert.That(robot.WeldedLimbs, Is.EqualTo((1 << (i + 1)) - 1));

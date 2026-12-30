@@ -37,7 +37,8 @@ namespace BORis
         Vector3 partVelocity;
         Vector3 overviewPosition, inspectionPivot, cameraVelocity;
         Vector3 approach, returnFrom;
-        float approachDepth, approachTime, returnTime;
+        Vector2 glance, returnGlance, turnPerMetre;
+        float approachDepth, focusDepth, approachTime, returnTime;
         bool reaching;
         Transform inspectionRoot;
         RepairPart framingPart, liftedPart;
@@ -420,18 +421,19 @@ namespace BORis
         internal float InspectionZoom(float distance, float wheel, float min, float max) =>
             Mathf.Clamp(distance * Mathf.Exp(-Mathf.Sign(wheel) * zoomStep), min, max);
 
-        float ApproachLimit => Mathf.Clamp(inspectionDistance-minimumDistance,0,.4f);
+        float ApproachLimit => Mathf.Max(0,inspectionDistance-minimumDistance);
         Vector3 InspectionEye => overviewPosition + approach;
+        Quaternion InspectionRotation => overviewRotation * Quaternion.Euler(glance.x,glance.y,0);
         bool EnteringView => Vector3.Distance(view.position,InspectionEye) > .001f
-            || Quaternion.Angle(view.rotation,overviewRotation) > .1f;
+            || Quaternion.Angle(view.rotation,InspectionRotation) > .1f;
 
         // Always derive the same world pose, including the first frame after
         // pausing a tool. Accumulating deltas on a parented eye loses precision.
-        void PlaceEye() => view.SetPositionAndRotation(InspectionEye,overviewRotation);
+        void PlaceEye() => view.SetPositionAndRotation(InspectionEye,InspectionRotation);
 
         // The inspection distance belongs to the wheel. Lean the eye into the
         // reach instead, so every ray and the visible tool use the same view.
-        internal void FollowReach(Vector3? point, Vector2 pointer, float travel)
+        internal void FollowReach(Vector3? point, Vector2 pointer, float travel, bool acrossBody)
         {
             if (!view || Time.deltaTime <= 0) return;
             var previous = approach;
@@ -442,29 +444,42 @@ namespace BORis
                     if (EnteringView) return;
                     // Measure once from the unshifted eye. Following the live
                     // tip would make the view pump at every gap in a seam.
-                    var p = view.InverseTransformDirection(point.Value - overviewPosition);
+                    var p = Quaternion.Inverse(overviewRotation) * (point.Value - overviewPosition);
+                    if (p.z <= inspectionCamera.nearClipPlane) return;
+                    focusDepth = p.z;
                     // The bench is tilted. The far edge and a reach across
                     // the body take more weight than work near the apron.
                     float reach = p.z + .65f*p.y + .25f*Mathf.Abs(p.x);
                     float far = Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.24f,1.77f,reach));
-                    float steps = 3f * GameplaySettings.BenchMotion * .01f;
-                    float fraction = Mathf.Min(.26f,1f-Mathf.Exp(-steps*zoomStep));
-                    approachDepth = Mathf.Clamp(p.z*far*fraction,0,ApproachLimit);
+                    float steps = (acrossBody ? 7.25f : 3.6f) * GameplaySettings.BenchMotion * .01f;
+                    float fraction = Mathf.Min(acrossBody ? .47f : .28f,1f-Mathf.Exp(-steps*zoomStep));
+                    float limit = Mathf.Min(ApproachLimit,acrossBody ? .72f : .39f);
+                    approachDepth = Mathf.Clamp(p.z*far*fraction,0,limit);
+                    // Turn only partway towards the work, with no roll. Lock
+                    // the direction for the entire stroke, even over gaps.
+                    var slope = new Vector2(-p.y,p.x)/focusDepth;
+                    turnPerMetre = Vector2.ClampMagnitude(slope,.46f)*(22f/focusDepth);
                     approachTime = 0;
                     reaching = true;
                 }
                 // Start after the tool clears its socket. A tool already in
                 // hand still needs a short ease-in. Never zoom a second time
                 // when a stroke is resumed during the initial hold.
-                approachTime = Mathf.Min(approachTime+Time.deltaTime/.25f,Mathf.Clamp01(travel/.9f));
+                float lift = acrossBody ? Mathf.InverseLerp(.12f,.94f,travel) : Mathf.Clamp01(travel/.9f);
+                approachTime = Mathf.Min(approachTime+Time.deltaTime/.25f,lift);
                 float depth = approachDepth*Mathf.SmoothStep(0,1,approachTime);
-                float step = depth-Vector3.Dot(approach,view.forward);
+                var normal = overviewRotation * Vector3.forward;
+                float current = Vector3.Dot(approach,normal);
+                float step = depth-current;
                 if (step > .000001f)
                 {
-                    // Add only this frame's travel along the pointer ray.
-                    // The user's own sideways stroke remains independent.
-                    var direction = inspectionCamera.ScreenPointToRay(pointer).direction;
-                    approach += direction * (step / Vector3.Dot(direction,view.forward));
+                    // Keep this pixel's intersection with the work plane
+                    // through the turn. The next mouse delta is still manual.
+                    var ray = inspectionCamera.ScreenPointToRay(pointer).direction;
+                    glance += turnPerMetre*step;
+                    var turned = InspectionRotation * view.InverseTransformDirection(ray);
+                    approach += ray * ((focusDepth-current)/Vector3.Dot(ray,normal))
+                        - turned * ((focusDepth-depth)/Vector3.Dot(turned,normal));
                 }
             }
             else if (reaching || approach != Vector3.zero)
@@ -473,10 +488,13 @@ namespace BORis
                 {
                     reaching = false;
                     returnFrom = approach;
+                    returnGlance = glance;
                     returnTime = -.14f;
                 }
                 returnTime += Time.deltaTime;
-                approach = returnFrom * (1-Mathf.SmoothStep(0,1,returnTime/.32f));
+                float left = 1-Mathf.SmoothStep(0,1,returnTime/.32f);
+                approach = returnFrom * left;
+                glance = returnGlance * left;
             }
             if (!previous.Equals(approach)) PlaceEye();
         }
@@ -536,12 +554,14 @@ namespace BORis
                     // A wheel step can consume the remaining clearance while
                     // the hand is withdrawing. Trim both ends of the return
                     // so the eye cannot rebound on the following frame.
-                    float depth = Vector3.Dot(approach,view.forward);
+                    float depth = Vector3.Dot(approach,overviewRotation * Vector3.forward);
                     if (depth > ApproachLimit)
                     {
                         float scale = ApproachLimit/depth;
                         approach *= scale;
                         returnFrom *= scale;
+                        glance *= scale;
+                        returnGlance *= scale;
                         PlaceEye();
                     }
                     changed = true;
@@ -564,7 +584,7 @@ namespace BORis
             {
                 view.position = Vector3.SmoothDamp(view.position, InspectionEye, ref cameraVelocity, .2f,
                     Mathf.Infinity, Time.unscaledDeltaTime);
-                view.rotation = Quaternion.Slerp(view.rotation, overviewRotation, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
+                view.rotation = Quaternion.Slerp(view.rotation, InspectionRotation, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
             }
             else PlaceEye();
             inspectionCamera.fieldOfView = Mathf.Lerp(inspectionCamera.fieldOfView, FramingFieldOfView,
@@ -723,6 +743,7 @@ namespace BORis
         {
             reaching = false;
             approach = Vector3.zero;
+            glance = Vector2.zero;
             if (DriveStand != null) DriveStand.Cancel();
             if (robot != null) robot.CancelTest();
             ReturnToOverview(true);

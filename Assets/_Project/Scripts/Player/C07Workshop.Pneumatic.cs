@@ -146,10 +146,15 @@ namespace BORis
 
         void PostShelf()
         {
+            // The return column starts at world X 6.570. Leave a 12 mm
+            // reveal and support all 728 mm of the open carrier.
+            const float centre = -5.389f;
+            var top = new Vector3(-4.979f,.95f,centre);
+            var size = new Vector3(.598f,.047f,.838f);
             var wood=Resources.Load<Material>("C07Surfaces/Oak");
-            Fillet(wood,new(-4.979f,.95f,-5.454f),new(.598f,.047f,.971f),.009f);
-            Block("Полка пневмопочты",new(-4.979f,.95f,-5.454f),new(.598f,.047f,.971f));
-            Fillet(shadow,new(-4.946f,.979f,-5.454f),new(.433f,.013f,.827f),.005f);
+            Fillet(wood,top,size,.009f);
+            Block("Полка пневмопочты",top,size);
+            Fillet(shadow,new(-4.946f,.979f,centre),new(.433f,.013f,.782f),.005f);
             // Leave the middle of the rubber mat at the height of the two
             // carrier seals. Outer ribs catch loose parts beside the drawer.
             for(int s=-1;s<=1;s+=2)
@@ -157,11 +162,11 @@ namespace BORis
                 for(int j=0;j<4;j++)
                 {
                     float x=-4.946f+s*(.154f+.014f*j);
-                    Fillet(shadow,new(x,.986f,-5.454f),new(.008f,.004f,.798f),.002f);
+                    Fillet(shadow,new(x,.986f,centre),new(.008f,.004f,.760f),.002f);
                 }
-                float edge = -5.454f+s*.405f;
+                float edge = centre+s*.339f;
                 Fillet(graphite,new(-4.986f,.914f,edge),new(.587f,.031f,.041f),.004f);
-                Fillet(iron,new(-5.246f,.751f,edge),new(.052f,.345f,.044f),.004f);
+                Fillet(iron,new(-5.26f,.751f,edge),new(.080f,.345f,.044f),.004f);
                 Fillet(iron,new(-5.043f,.765f,edge),new(.516f,.026f,.031f),.005f,Quaternion.Euler(0,0,35));
                 PostRivet(new(-5.22f,.614f,edge),Vector3.right,.012f);
                 Fillet(iron,new(-4.68f,.95f,edge),new(.012f,.046f,.066f),.005f);

@@ -107,7 +107,8 @@ float3 FacadeAir(float3 p,float dist,float3 col,out float bank)
     // the shaded grating or erasing the paint on the handrail.
     float3 flash=_BorisAir.w*float3(.34,.52,.79)*(.039+.37*max(0,col));
     float3 wall=lerp(col+flash,fogCol,max(haze,height));
-    wall=lerp(MarineFog(),wall,MarineTransmission(dist,p.y,_BorisCoast.z));
+    float3 ray=(p-_WorldSpaceCameraPos)/max(dist,.001);
+    wall=lerp(MarineVeil(ray,fogCol),wall,MarineTransmission(dist,p));
     return wall;
 }
 #endif

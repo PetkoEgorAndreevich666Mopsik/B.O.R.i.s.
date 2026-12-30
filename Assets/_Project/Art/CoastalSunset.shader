@@ -6,6 +6,8 @@ Shader "BORis/Coastal sunset"
         _Tint ("Tint", Color) = (1,1,1,1)
         _Shore ("Waterline Z", Float) = 8.4
         _CloudVolume ("Cloud density", 3D) = "white" {}
+        [HideInInspector] _BorisCumulus ("Maritime bank", 3D) = "black" {}
+        [HideInInspector] _BorisCumulusScale ("Bank scale", Vector) = (0,0,0,0)
     }
     SubShader
     {
@@ -20,6 +22,7 @@ Shader "BORis/Coastal sunset"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Tint;
+                float4 _BorisCumulusScale;
                 float _Surface, _Shore;
             CBUFFER_END
             TEXTURE3D(_CloudVolume);

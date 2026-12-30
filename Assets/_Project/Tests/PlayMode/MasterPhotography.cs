@@ -118,7 +118,8 @@ public sealed class MasterPhotography : MonoBehaviour
             // Match the wrist and finger command too, independently of the
             // animated grip direction used by each revision of the game.
             var z = Vector3.ProjectOnPlane(new Vector3(.91f,.42f,.12f),driver.up);
-            var orientation = Quaternion.LookRotation(z,Vector3.Cross(z,driver.up));
+            var orientation = Quaternion.LookRotation(z,Vector3.Cross(z,driver.up))
+                * Quaternion.Euler(0,90-Vector3.Angle(hand.forward,driver.up),0);
             hand.SetPositionAndRotation(driver.TransformPoint(0,.222f,0) -
                 orientation * new Vector3(0,-.034f,.0876f),orientation);
             sleeve.localRotation = Quaternion.Euler(-16,0,0);

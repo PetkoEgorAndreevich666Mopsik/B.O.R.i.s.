@@ -7,6 +7,7 @@ namespace BORis
     public sealed class WeldingTool : RepairTool
     {
         BorisMount target;
+        Transform shoulderCover;
         Camera view;
         AudioSource hiss;
         Transform[] sparks;
@@ -16,6 +17,9 @@ namespace BORis
         int mask;
         Vector2 previous;
         float previousT;
+        Vector3 liftVelocity;
+        float liftedAt = -1, descent;
+        bool oriented;
 
         public override bool IsActive => target != null;
         public bool Contact { get; private set; }
@@ -106,6 +110,7 @@ namespace BORis
         {
             if (joint == null || !joint.Seated || joint.Welded || camera == null) return;
             target = joint;
+            shoulderCover = joint.IsShoulder ? joint.GetComponentInParent<RobotRepair>()?.Cover?.transform : null;
             view = camera;
             mask = ~(1 << camera.transform.root.gameObject.layer);
             if (!Hit(pointer,out _)) { End(); return; }
@@ -124,22 +129,66 @@ namespace BORis
             Contact = false;
             Vector3 side = view.transform.right;
             Vector3 up = view.transform.up;
-            // The nozzle stays at Point(t). Lift the grip towards the operator
-            // so a gloved hand has clearance over the mounting bracket.
-            // Cant the barrel over the cover so the right wrist approaches
-            // from below and the palm does not hide the arc on the left seam.
-            transform.rotation = Quaternion.LookRotation(-view.transform.forward, (side + up * .22f).normalized)
-                * Quaternion.AngleAxis(24f, Vector3.right);
-            if (!Hit(pointer, out var hit))
+            Ray ray = view.ScreenPointToRay(pointer);
+            bool onSeam = Hit(pointer,out var hit);
+            float t = onSeam ? target.Fraction(hit.point) : 0;
+            var destination = onSeam ? target.Point(t) - target.Seam.forward * .014f
+                : ray.GetPoint(Mathf.Max(.08f,Vector3.Distance(ray.origin,target.Seam.position)-.18f));
+
+            // Only the unlit lift has inertia. Stop the arc on the actual
+            // hit test, even while the nozzle is still leaving the groove.
+            // A brief lift only needs a short return. A full excursion
+            // towards the face needs room to turn back. Measure in seconds
+            // so a high frame rate doesn't collapse the return into a snap.
+            if (!onSeam && oriented && !IsApproaching)
             {
-                Ray ray = view.ScreenPointToRay(pointer);
-                transform.position = ray.GetPoint(Mathf.Max(.08f, Vector3.Distance(ray.origin, target.Seam.position) - .18f));
+                if (liftedAt < 0) liftedAt = Time.time;
+                descent = 0;
+                transform.position = Vector3.SmoothDamp(transform.position,destination,ref liftVelocity,.078f);
+            }
+            else
+            {
+                if (liftedAt >= 0)
+                {
+                    float gap = Vector3.Distance(transform.position,destination);
+                    float flight = Mathf.Min(.090f,.40f*(Time.time-liftedAt));
+                    descent = Mathf.Min(flight,Mathf.Max(0,gap-.045f)/3.1f);
+                    liftedAt = -1;
+                }
+                liftVelocity = Vector3.zero;
+                transform.position = descent > Time.deltaTime
+                    ? Vector3.Lerp(transform.position,destination,Time.deltaTime/descent) : destination;
+                descent = Mathf.Max(0,descent-Time.deltaTime);
+            }
+
+            // Steer the heel around the moving nozzle. Limit the barrel
+            // before fitting the glove so the wrist never has to break its
+            // bend limit to keep up with a sudden change of aim.
+            var aim = onSeam && descent == 0 ? view.transform.InverseTransformDirection(ray.direction)
+                : view.transform.InverseTransformPoint(transform.position);
+            float elevation = aim.y/aim.z;
+            float rise = Mathf.SmoothStep(0,1,Mathf.InverseLerp(.14f,.36f,elevation));
+            // At the outer eye the barrel also needs to lie flatter, or
+            // perspective carries the cuff past the right edge of the frame.
+            float outside = rise*Mathf.SmoothStep(0,1,Mathf.InverseLerp(.28f,.52f,aim.x/aim.z));
+            float slope = Mathf.Lerp(.42f,-.39f,rise) - .65f*outside
+                - Mathf.SmoothStep(0,.28f,Mathf.InverseLerp(.36f,.55f,elevation));
+            var attitude = Quaternion.LookRotation(-view.transform.forward, side + up * slope)
+                * Quaternion.AngleAxis(Mathf.Lerp(19f,3f,outside), Vector3.right);
+            float lag = Mathf.Lerp(90,10,rise)*(1-outside);
+            float step = Mathf.Max(620*Time.deltaTime,Quaternion.Angle(transform.rotation,attitude)-lag);
+            var rotation = oriented && !IsApproaching
+                ? Quaternion.RotateTowards(transform.rotation,attitude,step) : attitude;
+            // The last part of a fast descent can arrive before the barrel
+            // has finished turning. Constrain the pose actually rendered.
+            transform.rotation = shoulderCover ? ClearPanel(rotation) : rotation;
+            oriented = true;
+            if (!onSeam || descent > 0)
+            {
                 StopEffects();
                 return;
             }
 
-            float t = target.Fraction(hit.point);
-            transform.position = target.Point(t) - target.Seam.forward * .014f;
             if (IsApproaching) return;
             Contact = true;
             if (connected)
@@ -169,6 +218,22 @@ namespace BORis
             }
         }
 
+        Quaternion ClearPanel(Quaternion attitude)
+        {
+            // Pivot at the nozzle. The grip sits 220 mm up the barrel.
+            // Keep its 55 mm leather envelope above the 72 mm screw heads.
+            // As the tip lifts off the seam, give the angle back to the eye.
+            var normal = -shoulderCover.forward;
+            float height = Vector3.Dot(transform.position-shoulderCover.position,normal);
+            var shaft = attitude*Vector3.up;
+            float rise = Vector3.Dot(shaft,normal);
+            float required = Mathf.Min(.72f,(.141f-height)/.220f);
+            if (rise >= required) return attitude;
+            var tangent = Vector3.ProjectOnPlane(shaft,normal).normalized;
+            var clear = tangent*Mathf.Sqrt(1-required*required) + normal*required;
+            return Quaternion.FromToRotation(shaft,clear)*attitude;
+        }
+
         void StopEffects()
         {
             if (hiss != null) hiss.Stop();
@@ -178,7 +243,12 @@ namespace BORis
 
         public override void End()
         {
+            oriented = false;
+            liftedAt = -1;
+            descent = 0;
+            liftVelocity = Vector3.zero;
             target = null;
+            shoulderCover = null;
             view = null;
             Contact = false;
             StopEffects();

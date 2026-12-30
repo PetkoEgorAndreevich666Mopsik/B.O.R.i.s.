@@ -483,7 +483,7 @@ public sealed class SolderingFlowTests
         PrepareSeam();
         yield return WaitForOpenSeam();
         var hand = interaction.transform.Find("Master · workbench/Glove.L");
-        var dock = tool.transform.TransformPoint(0,.133f,0);
+        var dock = tool.transform.TransformPoint(0,.145f,0);
         var at = interaction.View.WorldToViewportPoint(dock);
         Assert.That(at.x,Is.InRange(.1f,.5f),"Iron must be on the operator's left");
         Assert.That(at.y,Is.InRange(.04f,.45f),"Use the near edge of the bench");
@@ -502,16 +502,24 @@ public sealed class SolderingFlowTests
             }
             Assert.That(tool.HasContact,Is.True);
             Assert.That(pickup,Is.LessThan(.006f),"Left hand missed the parked grip");
+            var free = interaction.transform.Find("Master · workbench/Glove.R").GetComponent<SkinnedMeshRenderer>();
+            float Support() => free.GetBlendShapeWeight(free.sharedMesh.GetBlendShapeIndex("Brace"));
+            Assert.That(Support(),Is.GreaterThan(95),"No right palm on the cool rim");
+            Assert.That(Vector3.Angle(hand.forward,tool.transform.up),Is.InRange(112f,118f),
+                "The leading finger should be on the ribbed end of the iron.");
             yield return Pointer(ScreenPosition(.14f));
+            var ironReturn = new ArmReturnProbe(interaction.View,hand);
             float seat = float.PositiveInfinity;
             for (int i=0; i<30; ++i)
             {
                 seat = Mathf.Min(seat,Gap());
                 Assert.That(tool.HasContact,Is.False);
                 yield return null;
+                ironReturn.Sample();
             }
             Assert.That(seat,Is.LessThan(.006f),"Hand released before seating the iron");
-            Assert.That(Vector3.Distance(tool.transform.TransformPoint(0,.133f,0),dock),Is.LessThan(.001f));
+            Assert.That(Support(),Is.Zero,"Palm did not release after soldering");
+            Assert.That(Vector3.Distance(tool.transform.TransformPoint(0,.145f,0),dock),Is.LessThan(.001f));
             Assert.That(joint.Progress,Is.Zero);
         }
         finally { Time.captureDeltaTime = step; }

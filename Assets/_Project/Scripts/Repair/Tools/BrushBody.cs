@@ -76,8 +76,8 @@ namespace BORis
 
             if (grip)
             {
-                // Raised heel, shallow thumb hollow and a dipped end. At the
-                // rack clip (y=110) the back of the grip sits at z=77.
+                // Raised heel, shallow thumb hollow and a dipped end. The
+                // rack now supports the stock, leaving this swell exposed.
                 Loft(Vector3.zero, Quaternion.identity, .77f,
                     (35, 49, 19, 13, paint), (40, 49, 20, 14, paint), (42, 49, 20, 14, metal),
                     (44, 49, 19, 13, metal), (47, 49, 18, 12, timber), (56, 50, 16, 11, timber),

@@ -125,6 +125,34 @@ public sealed class BrushFlowTests
     }
 
     [UnityTest]
+    public IEnumerator ASettlingViewCannotSweepUnderAStationaryPointer()
+    {
+        yield return Press(Key.Digit1);
+        var pointer = ScreenUV(patch,new Vector2(.4f,.5f));
+        brush.Begin(robot,player.View,pointer);
+        Assert.That(brush.Target,Is.SameAs(patch));
+        var eye = player.View.transform;
+        var position = eye.position;
+        float before = patch.Cleanliness;
+        try
+        {
+            // The eye can settle by a few millimetres without a mouse event.
+            // Keep following the surface and start the next pass right here.
+            eye.position += eye.right*.008f;
+            brush.Drag(pointer);
+            Assert.That(brush.HasContact,Is.True);
+            Assert.That(patch.Cleanliness,Is.EqualTo(before),"A shift of the eye counted as a stroke");
+            brush.Drag(ScreenUV(patch,new Vector2(.6f,.5f)));
+            Assert.That(patch.Cleanliness,Is.GreaterThan(before));
+        }
+        finally
+        {
+            eye.position = position;
+            brush.End();
+        }
+    }
+
+    [UnityTest]
     public IEnumerator RealMouseSelectsBrushAndLocallyCleans_StationaryHoldDoesNothing()
     {
         Assert.That(robot.GetComponentsInChildren<DirtPatch>().Length, Is.EqualTo(3));

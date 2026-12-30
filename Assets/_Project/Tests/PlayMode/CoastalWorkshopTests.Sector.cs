@@ -92,7 +92,7 @@ public sealed partial class CoastalWorkshopTests
         Walk(entryX,-5.11f);
         foreach (int sign in new[] { 1, -1 })
         {
-            Walk(entryX + (sign > 0 ? 2.14f : -4.97f), -5.11f);
+            Walk(entryX + (sign > 0 ? 2.14f : -5.77f), -5.11f);
             Physics.SyncTransforms();
             Assert.IsTrue(Physics.Raycast(body.transform.position + Vector3.up, Vector3.right*sign,
                 out var stop, .85f, ~(1<<body.gameObject.layer), QueryTriggerInteraction.Ignore));
@@ -100,7 +100,7 @@ public sealed partial class CoastalWorkshopTests
         }
         // Both locked covers must still be reachable on the new east wall.
         Walk(entryX+1.94f,-4.88f);
-        foreach (float z in new[] { -1.74f, -.736f })
+        foreach (float z in new[] { -1.965f, -.940f })
         {
             Walk(entryX+1.94f,z);
             // Give the case and the camera a frame to follow the controller after
@@ -238,6 +238,29 @@ public sealed partial class CoastalWorkshopTests
         Assert.IsFalse(Surface(1.65f,.92f));
         Assert.IsTrue(Surface(0,1.55f));
         Assert.IsTrue(Surface(0,0));
+        var island = GameObject.Find("Верстак 03 • круглый дуб").transform;
+        Assert.That(Vector3.Distance(bench.position,island.position),Is.LessThan(.001f));
+        Bounds Finish(string part,string texture)
+        {
+            var renderer = island.Find("Island_"+part).GetComponent<MeshRenderer>();
+            Assert.IsTrue(renderer.enabled);
+            if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                var material = renderer.sharedMaterial;
+                Assert.IsTrue(material.shader.isSupported,part);
+                Assert.AreEqual(texture,material.GetTexture("_BaseMap").name);
+            }
+            return renderer.bounds;
+        }
+        var oak = Finish("dark","BenchOak");
+        var rubber = Finish("workmat","BenchMat");
+        var column = Finish("steelbody","BenchSteel");
+        Assert.AreEqual(3.51f,oak.size.x,.002f);
+        Assert.AreEqual(1.101f,oak.max.y-bench.position.y,.002f);
+        Assert.AreEqual(.002f,rubber.max.y-oak.max.y,.001f);
+        Assert.AreEqual(bench.position.x,column.center.x,.002f);
+        Assert.AreEqual(bench.position.z,column.center.z,.002f);
+        Assert.IsFalse(bench.Find("Joinery/A-02").gameObject.activeInHierarchy);
     }
 }
 #endif

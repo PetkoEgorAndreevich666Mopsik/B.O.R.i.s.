@@ -11,6 +11,58 @@ using UnityEngine.SceneManagement;
 
 public sealed partial class CoastalWorkshopTests
 {
+    [UnityTest]
+    public IEnumerator ExteriorTracksTheVisibleOpeningWithoutStoppingWeather()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=14,storm=1,front=4,wet=1});
+        yield return null;
+        var rain=GameObject.Find("C-07 • rain and runoff").GetComponent<MeshRenderer>();
+        var sea=GameObject.Find("Tidal shelf").GetComponent<MeshRenderer>();
+        var spray=GameObject.Find("Wind over the crests").GetComponent<MeshRenderer>();
+        var target=RenderTexture.GetTemporary(384,216,24);
+        void Check(float z,float yaw,bool hidden)
+        {
+            var previous=view.targetTexture;
+            var active=RenderTexture.active;
+            var tr=view.transform;
+            var pose=new Pose(tr.position,tr.rotation);
+            try
+            {
+                tr.SetPositionAndRotation(new(1.1f,1.65f,z),Quaternion.Euler(0,yaw,0));
+                view.targetTexture=target;
+                view.Render();
+                foreach(var r in new[]{rain,sea,spray})
+                {
+                    Assert.That(r.enabled,Is.True,r.name);
+                    Assert.That(r.forceRenderingOff,Is.EqualTo(hidden),r.name);
+                }
+                Assert.That(Shader.GetGlobalVector("_BorisRain").x,Is.GreaterThan(.8f));
+            }
+            finally
+            {
+                view.targetTexture=previous;
+                RenderTexture.active=active;
+                tr.SetPositionAndRotation(pose.position,pose.rotation);
+            }
+        }
+        try
+        {
+            Assert.That(session.Opening.CurtainProgress,Is.Zero);
+            Check(-3,0,true);
+            Check(5.8f,0,false);
+            Toggle("Curtain pull",new(5.2f,1.65f,1.82f));
+            yield return new WaitForSeconds(1.2f);
+            Check(-3,0,false);
+            Check(-3,180,true);
+            Check(-3,72,false);
+            Check(-3,0,false);
+        }
+        finally { RenderTexture.ReleaseTemporary(target); }
+    }
+
     [Test]
     public void StormCrestsLeaveTerraceDry()
     {
@@ -184,6 +236,173 @@ public sealed partial class CoastalWorkshopTests
     }
 
     [UnityTest]
+    public IEnumerator PoolAnimalsFollowWaterAndHoldOnPause()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        yield return new WaitForSeconds(.4f);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var tide=weather.GetComponent<TideCoast>();
+        var fish=GameObject.Find("Tidal pool shoal").transform;
+        var crab=GameObject.Find("Shore crab").transform;
+        Assert.AreEqual(6,fish.childCount);
+        var shared=fish.GetChild(0).GetComponent<MeshFilter>().sharedMesh;
+        Assert.That(shared.bounds.size.x,Is.InRange(.14f,.19f));
+        var shell=crab.GetComponent<MeshFilter>().sharedMesh;
+        Assert.That(shell.subMeshCount,Is.EqualTo(1));
+        foreach(var animal in new[]{fish.GetChild(0),crab})
+        {
+            var shader=animal.GetComponent<MeshRenderer>().sharedMaterial.shader;
+            Assert.That(shader.isSupported && !UnityEditor.ShaderUtil.ShaderHasError(shader),Is.True);
+        }
+        var day=typeof(WorkshopSession).GetProperty("Day");
+        float step=Time.captureDeltaTime,scale=Time.timeScale;
+        try
+        {
+            Time.captureDeltaTime=.1f;
+            void Set(int date,float hour,int front,float storm)
+            {
+                day.SetValue(session,date);
+                weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=hour,front=front,storm=storm});
+            }
+            Set(80,12,0,0);
+            Vector3 home=crab.position;
+            float path=0,low=0,high=0;
+            float closest=float.PositiveInfinity,widest=0;
+            for(int i=0;i<340;i++)
+            {
+                if(i==220) Set(14,14,0,0);
+                if(i==294) Set(8,13,4,1);
+                var last=crab.position;
+                yield return null;
+                path=Mathf.Max(path,Vector3.Distance(home,crab.position));
+                Assert.That(Vector3.Distance(last,crab.position),Is.LessThan(.013f),"lateral step");
+                Assert.That(crab.position.y,Is.InRange(-.985f,-.945f));
+                float mean=0;
+                for(int k=0;k<fish.childCount;k++)
+                {
+                    var swimmer=fish.GetChild(k);
+                    var p=swimmer.position;
+                    mean+=p.y/fish.childCount;
+                    Assert.That(swimmer.GetComponent<MeshFilter>().sharedMesh,Is.SameAs(shared));
+                    Assert.That(p.y,Is.InRange(-1.29f,Mathf.Max(-1.125f,tide.SeaLevel-.032f)-.06f));
+                    Assert.That(p.z,Is.InRange(9f,9.79f));
+                    Assert.That(p.x,Is.InRange(-.08f,1.89f));
+                    for(int j=0;j<k;j++)
+                        Assert.That(Vector3.Distance(p,fish.GetChild(j).position),Is.GreaterThan(.134f));
+                }
+                if(i<200)
+                {
+                    float span=Vector3.Distance(fish.GetChild(0).position,fish.GetChild(4).position);
+                    closest=Mathf.Min(closest,span);
+                    widest=Mathf.Max(widest,span);
+                }
+                if(i==205) low=mean;
+                if(i==286) high=mean;
+            }
+            Assert.That(widest-closest,Is.GreaterThan(.12f),"vary spacing through turns");
+            Assert.That(path,Is.GreaterThan(.15f),"foraging at low tide");
+            Assert.That(high-low,Is.GreaterThan(.09f),"leave the deep pocket at high tide");
+            var held=fish.GetChild(2).position;
+            var ledge=crab.position;
+            Time.timeScale=0;
+            yield return null;
+            yield return null;
+            Assert.AreEqual(held,fish.GetChild(2).position);
+            Assert.AreEqual(ledge,crab.position);
+        }
+        finally { Time.captureDeltaTime=step; Time.timeScale=scale; }
+    }
+
+    [UnityTest]
+    public IEnumerator SeaFogBeadsOnTheGripWithoutStartingRain()
+    {
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var field=GameObject.Find("C-07 • rain and runoff").GetComponent<MeshRenderer>();
+        var state=weather.Current;
+        state.started=true;
+        state.hour=9;
+        state.front=6;
+        state.storm=.31f;
+        state.snow=state.wet=0;
+        foreach(float f in new[] { 0f,.6f,1f,.46f,0f })
+        {
+            state.fog=f;
+            weather.SendMessage("Restore",state);
+            Assert.AreEqual(f>0,field.enabled,"dew on a dry handrail");
+            Assert.That(Shader.GetGlobalVector("_BorisCoast").z,Is.EqualTo(f).Within(.001f));
+            Assert.That(Shader.GetGlobalVector("_BorisRain").x,Is.Zero,"no rainfall on the terrace");
+            Assert.That(Shader.GetGlobalVector("_BorisRain").w,Is.Zero,"no runoff");
+            Assert.That(Shader.GetGlobalVector("_BorisSquall").z,Is.Zero,"no offshore rain, including the dry endpoints");
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator FrontSeparatesRainSwellAndDryingAcrossSave()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        yield return new WaitForSeconds(1.2f);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        Vector4 Rain()=>Shader.GetGlobalVector("_BorisRain");
+        Vector4 Front()=>Shader.GetGlobalVector("_BorisFront");
+        float step=Time.captureDeltaTime, scale=Time.timeScale;
+        try
+        {
+            Time.captureDeltaTime=.2f;
+            weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=14,storm=.2f,front=2});
+            Assert.That(weather.Swell,Is.EqualTo(.2f),"legacy save");
+            bool offshore=false;
+            for(int i=0;i<110;i++)
+            {
+                float old=weather.Swell;
+                yield return null;
+                Assert.That(weather.Swell,Is.InRange(old,old+.011f),"continuous build-up");
+                Assert.That(Front().x+weather.Storm,Is.EqualTo(weather.Swell).Within(.0001f));
+                if(Shader.GetGlobalVector("_BorisSquall").z>.05f && Rain().x==0 && Front().z>.5f)
+                {
+                    Assert.That(weather.Current.wet,Is.Zero);
+                    offshore=true;
+                }
+            }
+            Assert.IsTrue(offshore,"rain beyond the tower while the window is dry");
+            Assert.That(Rain().x,Is.GreaterThan(.9f));
+            var state=weather.Current;
+            state.front=5;
+            state.elapsed=0;
+            weather.SendMessage("Restore",state);
+            for(int i=0;i<92;i++) yield return null;
+            Assert.That(Rain().x,Is.Zero);
+            Assert.That(Rain().w,Is.GreaterThan(.6f));
+            Assert.That(weather.Swell-weather.Storm,Is.GreaterThan(.1f));
+            Assert.That(Front().w,Is.GreaterThan(.45f),"a gap under the receding shelf");
+
+            var saved=JsonUtility.ToJson(weather.Current);
+            var tail=Front();
+            Time.timeScale=0;
+            yield return null;
+            Assert.AreEqual(saved,JsonUtility.ToJson(weather.Current));
+            Time.timeScale=scale;
+            weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=13});
+            weather.SendMessage("Restore",JsonUtility.FromJson<CoastalWeather.State>(saved));
+            Assert.That(Vector4.Distance(tail,Front()),Is.LessThan(.0001f));
+            for(int i=0;i<160;i++) yield return null;
+            Assert.That(Front().y+Front().w,Is.Zero,"low cloud clears before the deck dries");
+            Assert.That(Rain().w,Is.Positive);
+            Assert.That(weather.Swell,Is.EqualTo(.2f).Within(.015f));
+
+            weather.SendMessage("Restore",new CoastalWeather.State{
+                started=true,hour=12,storm=.58f,front=5,snow=1,snowpack=.75f});
+            for(int i=0;i<96;i++) yield return null;
+            Assert.That(weather.Snow,Is.Zero);
+            Assert.That(weather.Current.wet,Is.GreaterThan(.4f));
+            Assert.That(Front().y+Front().w,Is.Zero,"meltwater cannot create a rain cloud");
+        }
+        finally { Time.captureDeltaTime=step; Time.timeScale=scale; }
+    }
+
+    [UnityTest]
     public IEnumerator RainCrossesBayBeforeReachingGlassAndLeavesRunoff()
     {
         Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
@@ -322,6 +541,13 @@ public sealed partial class CoastalWorkshopTests
         var traffic=weather.GetComponent<CoastLife>();
         var surface=GameObject.Find("Tidal shelf").GetComponent<MeshRenderer>().sharedMaterial;
         Assert.IsNotNull(surface.GetTexture("_Breaker"));
+        var sky=weather.transform.Find("Ocean frontage/Dusk").GetComponent<MeshRenderer>().sharedMaterial;
+        Assert.IsTrue(surface.shader.isSupported);
+        Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(surface.shader));
+        Assert.IsInstanceOf<Texture3D>(surface.GetTexture("_BorisCumulus"));
+        Assert.AreSame(sky.GetTexture("_BorisCumulus"),surface.GetTexture("_BorisCumulus"),
+            "Reflections and moving shadows must sample the bank visible through the window");
+        Assert.AreEqual(sky.GetVector("_BorisCumulusScale"),surface.GetVector("_BorisCumulusScale"));
         void SetSea(float hour,bool storm)
         {
             var state=weather.Current;
@@ -422,6 +648,65 @@ public sealed partial class CoastalWorkshopTests
             Assert.That(Read(time,-.77f).x,Is.Zero,"submerged sill");
         }
         finally { Object.Destroy(probe); }
+    }
+
+    [UnityTest]
+    public IEnumerator ShoreSoundFollowsTheGapAndStaysOutsideWhenDoorShuts()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        yield return new WaitForSeconds(.6f);
+        var door=GameObject.Find("Sliding balcony door").GetComponent<WorkshopDoor>();
+        AudioSource Voice(string name)=>GameObject.Find("C-07 • "+name).GetComponent<AudioSource>();
+        var surf=Voice("Surf");
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var sound=(Behaviour)weather.GetComponent("CoastSound");
+        Assert.IsNotNull(sound);
+        foreach(string name in new[]{"Gale","Passing","Grille","Strain","Rain","Valve"})
+        {
+            var source=Voice(name);
+            Assert.That(source.clip,Is.Not.Null,name);
+            Assert.That(source.clip.channels,Is.EqualTo(source.loop ? 2 : 1),name);
+            Assert.That(source.ignoreListenerPause,Is.EqualTo(source.loop),name);
+        }
+        Assert.That(Voice("Notch").spatialBlend,Is.GreaterThan(.8f));
+        IEnumerator Listen(float x,float z,float yaw=0)
+        {
+            body.enabled=false;
+            body.transform.SetPositionAndRotation(new(x,.04f,z),Quaternion.Euler(0,yaw,0));
+            body.enabled=true;
+            Physics.SyncTransforms();
+            yield return new WaitForSeconds(.54f);
+        }
+        yield return Listen(-2.88f,1.94f);
+        float left=surf.volume;
+        yield return Listen(4.13f,1.94f);
+        Assert.That(surf.volume,Is.EqualTo(left).Within(.004f),"uniform closed glass");
+        Assert.That(door.TryToggle(body));
+        yield return new WaitForSeconds(1.1f);
+        float gap=surf.volume;
+        Assert.That(gap,Is.GreaterThan(2*left));
+        yield return Listen(-2.88f,1.94f);
+        Assert.That(surf.volume,Is.InRange(left*1.05f,gap*.84f));
+        Assert.That(surf.panStereo,Is.GreaterThan(.16f),"gap on the right");
+        yield return Listen(-2.88f,1.94f,180);
+        Assert.That(surf.panStereo,Is.LessThan(-.16f),"turning away swaps ears");
+        yield return Listen(4.13f,5.7f);
+        float open=surf.volume;
+        Assert.That(door.TryToggle(body));
+        yield return new WaitForSeconds(1.1f);
+        Assert.That(door.OpenFraction,Is.Zero);
+        Assert.That(surf.volume,Is.EqualTo(open).Within(.008f));
+        Assert.That(surf.panStereo,Is.EqualTo(0).Within(.001f));
+        weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=22,front=4,storm=1});
+        yield return new WaitForSeconds(.67f);
+        Assert.That(Voice("Gale").volume,Is.Positive);
+        sound.enabled=false;
+        Assert.That(surf.volume+Voice("Gale").volume,Is.Zero);
+        sound.enabled=true;
+        yield return new WaitForSeconds(.54f);
+        Assert.That(surf.volume,Is.Positive);
+        Assert.That(Voice("Gale").volume,Is.Positive);
     }
 
     [UnityTest]
@@ -840,6 +1125,18 @@ public sealed partial class CoastalWorkshopTests
         var sky=coast.Find("Dusk").GetComponent<MeshRenderer>().sharedMaterial;
         var field=sky.GetTexture("_CloudVolume");
         Assert.IsInstanceOf<Texture3D>(field);
+        var bank=sky.GetTexture("_BorisCumulus") as Texture3D;
+        Assert.IsNotNull(bank,"Daylight cumulus field");
+        Assert.AreSame(Resources.Load<Texture3D>("CoastPBR/Maritime"),bank);
+        Assert.AreEqual(TextureWrapMode.Repeat,bank.wrapModeU);
+        Assert.AreEqual(TextureWrapMode.Repeat,bank.wrapModeW);
+        Assert.AreEqual(TextureWrapMode.Clamp,bank.wrapModeV);
+        var scale=sky.GetVector("_BorisCumulusScale");
+        Assert.AreEqual(1f,scale.w);
+        Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(sky.shader));
+        Assert.That(scale.x*bank.width*6,Is.EqualTo(1).Within(.0001f));
+        Assert.That(scale.y*bank.height*6,Is.EqualTo(1).Within(.0001f));
+        Assert.That(scale.z*bank.depth*6,Is.EqualTo(1).Within(.0001f));
         var concrete=coast.Find("Монолит • плиты и рёбра");
         Assert.IsNotNull(concrete);
         int structuralSurfaces=0;
@@ -849,6 +1146,8 @@ public sealed partial class CoastalWorkshopTests
             if(!material.HasProperty("_Kind") || material.GetFloat("_Kind")>0)continue;
             Assert.IsTrue(material.shader.isSupported);
             Assert.AreSame(field,material.GetTexture("_CloudVolume"),"sky and upper wall must share clouds");
+            Assert.AreSame(bank,material.GetTexture("_BorisCumulus"),"same maritime cloud bank at the crown");
+            Assert.AreEqual(scale,material.GetVector("_BorisCumulusScale"));
             Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(material.shader));
             Assert.That(part.bounds.max.y,Is.GreaterThan(150),"facade must continue into high cloud");
             structuralSurfaces++;
@@ -1002,6 +1301,42 @@ public sealed partial class CoastalWorkshopTests
             RenderTexture.ReleaseTemporary(frame);
             Object.Destroy(sample);
         }
+    }
+
+    [UnityTest]
+    public IEnumerator MoonPathSamplesTheBankOnlyWhileTheMoonIsUpAtNight()
+    {
+        yield return OpenLineDay(237);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        const string path="_BorisLunarTransmission";
+        IEnumerator At(float hour)
+        {
+            var state=weather.Current;
+            state.hour=hour;
+            weather.SendMessage("Restore",state);
+            yield return null;
+            yield return null;
+        }
+        yield return At(6.5f);
+        var moon=Shader.GetGlobalVector("_BorisMoon");
+        Assert.Greater(moon.w,.99f);
+        Assert.That(moon.y,Is.InRange(.12f,.17f));
+        Assert.Greater(Shader.GetGlobalVector("_BorisSky").y,.98f);
+        var mask=Shader.GetGlobalTexture(path) as RenderTexture;
+        if(SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.R8))
+        {
+            Assert.IsNotNull(mask);
+            Assert.IsTrue(mask.IsCreated());
+            Assert.AreEqual(FilterMode.Bilinear,mask.filterMode);
+        }
+        yield return At(12);
+        Assert.Less(Shader.GetGlobalVector("_BorisMoon").y,0);
+        Assert.AreEqual(Texture2D.whiteTexture,Shader.GetGlobalTexture(path));
+        yield return At(6.75f);
+        if(mask) Assert.AreSame(mask,Shader.GetGlobalTexture(path));
+        weather.enabled=false;
+        Assert.IsNull(Shader.GetGlobalTexture(path));
+        weather.enabled=true;
     }
 
     [UnityTest]
@@ -1289,6 +1624,74 @@ public sealed partial class CoastalWorkshopTests
             }
         }
         Assert.That(lines[0].localScale.y,Is.LessThan(.4f));
+    }
+
+    [UnityTest]
+    public IEnumerator OffshoreLightFollowsWeatherClockAndLeavesWorkshopDry()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        yield return new WaitForSeconds(.4f);
+        var weather=Object.FindAnyObjectByType<CoastalWeather>();
+        var day=typeof(WorkshopSession).GetProperty("Day");
+        Vector4 Light() => Shader.GetGlobalVector("_BorisOptics");
+        Vector4 Sea() => Shader.GetGlobalVector("_BorisOffshore");
+        void Set(int date,float hour,float storm,int front,float bank=0)
+        {
+            day.SetValue(session,date);
+            weather.SendMessage("Restore",new CoastalWeather.State{started=true,hour=hour,storm=storm,
+                front=front,fog=front==6?1:0,snow=front==7?1:0,rainBank=bank});
+        }
+
+        Set(16,8,.35f,1);
+        Assert.That(Light().x,Is.GreaterThan(.7f));
+        Assert.That(Light().y,Is.InRange(.5f,Light().x));
+        Assert.That(Sea().y,Is.GreaterThan(.7f));
+        Assert.That(Shader.GetGlobalVector("_BorisRain").x,Is.Zero);
+        var saved=weather.Current;
+        var optics=Light();
+        var water=Sea();
+        Set(16,17,.35f,1,.24f);
+        Assert.That(Light().x+Light().y,Is.Zero,"sun in front of the window");
+        weather.SendMessage("Restore",saved);
+        Assert.That(Light(),Is.EqualTo(optics));
+        Assert.That(Sea(),Is.EqualTo(water));
+        Set(60,8,.35f,1);
+        Assert.That(Light().x,Is.GreaterThan(.3f));
+        Assert.That(Light().y,Is.Zero);
+        Set(22,16.55f,.2f,5);
+        Assert.That(Light().z,Is.GreaterThan(.5f),"sun halo");
+        Set(1,5,.2f,5);
+        Assert.That(Light().z,Is.LessThan(-.5f),"moon halo");
+        Set(5,17.6f,.2f,5,.12f);
+        Assert.That(Light().w,Is.GreaterThan(.5f));
+        Set(18,22.2697f,.35f,1);
+        Assert.That(Sea().z,Is.GreaterThan(.6f));
+        Assert.That(Shader.GetGlobalVector("_BorisAir").w,Is.Zero,"distant flash stays offshore");
+        var flash=Sea();
+        float speed=Time.timeScale;
+        try
+        {
+            Time.timeScale=0;
+            yield return null;
+            Assert.That(Sea(),Is.EqualTo(flash));
+        }
+        finally { Time.timeScale=speed; }
+        Set(331,23.98f,.35f,1);
+        Assert.That(Sea().z,Is.Zero,"no luminous cloud frozen at end of shift");
+        Set(98,23.98f,.35f,1);
+        yield return new WaitForSeconds(3);
+        Assert.That(Sea().z,Is.Zero,"no flash after the clock stops");
+        Set(71,23.61f,.35f,1);
+        Assert.That(Sea().w,Is.GreaterThan(.5f));
+        Set(71,13,.35f,1);
+        Assert.That(Sea().w,Is.Zero);
+        foreach(int front in new[]{0,6,7,4})
+        {
+            Set(16,8,front==0?0:front==4?1:.35f,front);
+            Assert.That(Light(),Is.EqualTo(Vector4.zero));
+            Assert.That(Sea().y+Sea().z+Sea().w,Is.Zero);
+        }
     }
 
     [UnityTest]

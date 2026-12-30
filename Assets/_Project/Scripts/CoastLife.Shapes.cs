@@ -144,6 +144,8 @@ namespace BORis
         {
             foreach(var mesh in meshes) Destroy(mesh);
             if(coating) Destroy(coating);
+            if(scalePaint) Destroy(scalePaint);
+            if(crabPaint) Destroy(crabPaint);
             if(inspectorPaint) Destroy(inspectorPaint);
             if(plumage) Destroy(plumage);
             if(contactInk) Destroy(contactInk);

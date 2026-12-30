@@ -125,7 +125,7 @@ namespace BORis
             else
             {
                 tweezers.Take(view);
-                tweezers.Drag(aim);
+                tweezers.Hover(aim,rig.LineTip);
             }
         }
 
@@ -148,7 +148,7 @@ namespace BORis
             if (UsingTweezers && !OverPaper)
             {
                 if (OverTip) tweezers.At(rig.LineTip, false);
-                else tweezers.Drag(pointer);
+                else tweezers.Hover(pointer,rig.LineTip);
             }
             if (keys.digit1Key.wasPressedThisFrame || keys.digit3Key.wasPressedThisFrame)
             {

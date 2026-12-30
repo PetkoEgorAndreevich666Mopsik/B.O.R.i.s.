@@ -5,6 +5,8 @@ Shader "BORis/Coastal swell"
         _TideTile("Surface gradients and foam",2D)="gray" {}
         _Shelf("Bed height",2D)="black" {}
         _Breaker("Stretched foam and capillary slopes",2D)="gray" {}
+        [HideInInspector] _BorisCumulus("Maritime bank",3D)="black" {}
+        [HideInInspector] _BorisCumulusScale("Bank scale",Vector)=(0,0,0,0)
         _WaterLevel("Water level in metres",Float)=-1
         _WakeTime("Seconds after arrival",Float)=999
         _Refract("Opaque texture available",Float)=0
@@ -34,10 +36,14 @@ Shader "BORis/Coastal swell"
                 float4 _Packet;
                 float4 _Launch;
                 float4 _RouteVisibility;
+                float4 _BorisCumulusScale;
             CBUFFER_END
             #include "TideCommon.hlsl"
+            #include "../Art/ShoreMoon.hlsl"
+            #include "../Art/MaritimeField.hlsl"
             float _BorisCloudShadow;
             float4 _BorisRain,_BorisSquall;
+            float4 _BorisOffshore;
             TEXTURE2D(_Shelf);
             SAMPLER(sampler_Shelf);
             float4 _BorisTower, _BorisAnnex;
@@ -122,6 +128,10 @@ Shader "BORis/Coastal swell"
                 float rocks = (1-smoothstep(7,13,abs(hit.x-lamp.x+1))) * (1-smoothstep(1,3.1,hit.y));
                 float permitted = step(.001,ahead) * smoothstep(.04,.14,reflected.z) * smoothstep(-1.1,1.1,hit.y);
                 float shade = saturate(tower + rocks) * permitted;
+                // Only the reflected leg here. The eye-to-water segment
+                // is shared with the rest of the sea at the end of Frag.
+                [branch] if(shade>0 && _BorisCoast.z>0)
+                    shade*=exp(-BankDepth(p,p+reflected*ahead,ahead));
                 sky *= 1 - shade * .66;
                 float along = (p.z - eye.z) / max(1,lamp.y - eye.y);
                 float lightX = (p.x - eye.x) - (lamp.x-eye.x)*along;
@@ -129,6 +139,8 @@ Shader "BORis/Coastal swell"
                 float path = (1-smoothstep(.05,spread,abs(lightX + rough.x * (1.2+3*along))));
                 path *= smoothstep(.035,.24,along) * (1-smoothstep(.64,.99,along));
                 path *= smoothstep(.13,.43,.23 + .5*rough.y + .12*sin(p.z*6.1+t*3.1));
+                [branch] if(path*_BorisCoast.y>0 && _BorisCoast.z>0)
+                    path*=exp(-.5*BankDepth(p,_BorisTower.xyz,distance(p,_BorisTower.xyz)));
                 // Short fragmented reflection of the lower window. Keep the
                 // central patch near the mirror point of a low light source.
                 [branch] if(_BorisAnnex.w>.001)
@@ -138,6 +150,8 @@ Shader "BORis/Coastal swell"
                     float center=(eye.y-p.y)/max(1.,eye.y+_BorisAnnex.y-2*p.y);
                     float alongTrack=(u-center)*4.3;
                     float pool=exp2(-6.4*crossTrack*crossTrack-2*alongTrack*alongTrack);
+                    [branch] if(pool>.0001 && _BorisCoast.z>0)
+                        pool*=exp(-.5*BankDepth(p,_BorisAnnex.xyz,distance(p,_BorisAnnex.xyz)));
                     float shard=smoothstep(.17,.58,.34+.7*rough.y+.13*sin(p.z*4.7+t*2));
                     sky+=pool*shard*_BorisAnnex.w*float3(.29,.096,.018);
                 }
@@ -176,7 +190,8 @@ Shader "BORis/Coastal swell"
                 float taper = size.y/(.36*size.x);
                 float edge = max(abs(local.x)-size.x,
                     abs(local.y)-size.y + taper*max(0,local.x-size.x*.64));
-                float fade = exp(-length(eye)*(.0018+.025*_BorisCoast.z));
+                float3 waterline=float3(pose.x,p.y,pose.y);
+                float fade = exp(-length(eye)*.0018-BankDepth(_WorldSpaceCameraPos,waterline,length(eye)));
                 float distortion = smoothstep(.05,size.y*2.3,edge);
                 float2 ray = local-localEye + rough * size.y * (.035+.48*distortion);
                 float2 inverse = (step(0,ray)*2-1)/max(abs(ray),.001);
@@ -358,7 +373,26 @@ Shader "BORis/Coastal swell"
                 return saturate(coverage*(1.35+.22*wind))*(1-smoothstep(.73,3.2,footprint));
             }
 
-            float3 MirrorSky(float3 ray)
+            // Integrate the broad silhouette seen from the wave, not from the
+            // camera. Sample more closely around the shaded lifting level.
+            // Successive slices overlap softly even on a low, glancing ray.
+            float2 BankCover(BankFrame frame,float3 p,float3 ray)
+            {
+                float3 dir=ray/max(ray.y,.042);
+                float3 basePoint=BankPosition(frame,p+dir*(BankBase-p.y));
+                float3 stepDir=BankVector(frame,dir)/frame.stretch.y;
+                float base=min(BankDistance(basePoint+stepDir*18),
+                               BankDistance(basePoint+stepDir*33));
+                float middle=min(BankDistance(basePoint+stepDir*51),
+                                 BankDistance(basePoint+stepDir*73));
+                float top=min(BankDistance(basePoint+stepDir*102),
+                              BankDistance(basePoint+stepDir*137));
+                float blur=16+20*(1-smoothstep(.06,.23,ray.y));
+                float2 cover=1-smoothstep(-blur,blur,float2(base,min(middle,top))+frame.thinning);
+                return float2(max(cover.x,cover.y),cover.y);
+            }
+
+            float3 MirrorSky(float3 ray,float3 p,float openSea,BankFrame frame)
             {
                 float day = _BorisSky.x;
                 float h = saturate(ray.y);
@@ -370,6 +404,33 @@ Shader "BORis/Coastal swell"
                 float vapor=Tile(uv).g;
                 float cloud=smoothstep(.33,.74,vapor)*(.31+.44*_BorisSky.z);
                 float3 lit=AirTint(lerp(clear,lerp(float3(.148,.073,.076),float3(.185,.232,.365),day),cloud));
+                float twilight=TwilightWeight(_BorisSun.xyz);
+                [branch] if(twilight>0)
+                {
+                    float3 evening=TwilightSky(ray,_BorisSun.xyz);
+                    float depth=NightDepth(_BorisSun.xyz);
+                    evening=evening*lerp(.66,.87,depth)*(1-.51*cloud)+float3(.002,.006,.018)*depth;
+                    lit=lerp(lit,evening,twilight);
+                }
+                float dawn=DawnWeight(_BorisSun.xyz);
+                [branch] if(dawn>0)
+                {
+                    float3 morning=FirstLight(h,_BorisSun.y)*float3(.49,.66,.73);
+                    lit=lerp(lit,morning*(1-.39*cloud),dawn);
+                }
+                float visible=openSea*smoothstep(.046,.12,h)*(1-smoothstep(.46,.78,h))
+                    *smoothstep(-.06,.44,ray.z)*smoothstep(.045,.26,length(ray-_BorisSun.xyz));
+                [branch] if(visible>.001)
+                {
+                    float2 bank=BankCover(frame,p,ray);
+                    // Chop mixes bright crowns with much cooler undersides.
+                    // Keep the broad sky reflection below the solar streak.
+                    float3 blue=clear*float3(.74,.91,1.04);
+                    float3 pearl=lerp(float3(.32,.411,.537),float3(.46,.336,.225),frame.warmth);
+                    float3 sheen=lerp(blue,float3(.18,.242,.335),bank.x);
+                    sheen=lerp(sheen,pearl,bank.y*.82);
+                    lit=lerp(lit,AirTint(sheen),visible*.81);
+                }
                 float3 dark=lerp(float3(.054,.105,.162),float3(.017,.033,.064),smoothstep(0,.4,h));
                 dark*=.6+.71*vapor;
                 return lerp(lit,dark,smoothstep(.69,1,_BorisSky.z)*(1-_BorisSky.y));
@@ -414,6 +475,12 @@ Shader "BORis/Coastal swell"
                 float2 windRipples=Aeration(materialUV*float2(.066,.123)+float2(-.007,.082)*t).ba-.5;
                 float2 textureSlope=.236*longChop+.16*small+(.071+.092*storm)*ripples;
                 textureSlope+=windRipples*(.126+.236*storm)*(.78+1.1*longChop.y);
+                // A broad, broken patch of wind reaches the channel ahead
+                // of the first drops. Leave the sheltered basin untouched.
+                float reach=lerp(109,8,smoothstep(.21,.56,storm));
+                float band=p.z-.18*p.x-reach+9*longChop.x+4*windRipples.y;
+                float gust=_BorisFront.z*(1-smoothstep(8,39,abs(band)))*smoothstep(11,23,p.z);
+                textureSlope+=gust*(.23*windRipples+.13*small);
                 float footprint=max(length(ddx(uv)),length(ddy(uv)));
                 float resolved=1-.88*smoothstep(.42,2.37,footprint);
                 float swellMask=smoothstep(7,16,p.z);
@@ -484,7 +551,34 @@ Shader "BORis/Coastal swell"
                 float3 swellLight=lerp(float3(.002,.044,.041),float3(.005,.074,.085),day);
                 water+=scatter*swellLight*(.89+.32*longChop.r);
                 water=AirTint(water);
-                float3 mirror=HarbourReflection(MirrorSky(reflected),p,reflected,longChop+small);
+                float blueHour=TwilightWeight(_BorisSun.xyz);
+                float darkSea=NightDepth(_BorisSun.xyz);
+                water=lerp(water,water*float3(.57,.94,1.24)+float3(.001,.004,.012),blueHour*(1-shallow));
+                BankFrame frame=MaritimeFrame();
+                float openSea=MaritimeFair()*smoothstep(12,23,p.z)*(1-shelter)
+                    *(1-smoothstep(142,245,dist));
+                float shadeBank=0;
+                [branch] if(openSea>.001)
+                    shadeBank=openSea*BankCover(frame,p,_BorisSun.xyz).x;
+                float3 skyLight=MirrorSky(reflected,p,openSea,frame);
+                // Smear the distant shower across moving facets, only in
+                // the open channel and in the same direction as the cloud.
+                [branch] if (_BorisOffshore.y>.001 && p.z>9)
+                {
+                    float sectorCentre=_BorisOffshore.x;
+                    float az=dot(reflected.xz,float2(cos(sectorCentre),-sin(sectorCentre)));
+                    float sector=smoothstep(.3,.77,reflected.z)*(1-smoothstep(.09,.49,abs(az)));
+                    float wet=sector*smoothstep(9,23,p.z)*(1-shelter);
+                    skyLight*=1-.24*_BorisOffshore.y*wet;
+                    float2 spot=float2(az+.092,reflected.y-.212)*float2(5,7);
+                    skyLight+=float3(.045,.065,.122)*_BorisOffshore.z*wet*exp2(-dot(spot,spot));
+                }
+                float channel=ChannelRain(reflected)*smoothstep(9,23,p.z)*(1-shelter);
+                [branch] if(channel>.001)
+                    skyLight=lerp(skyLight,MarineRim(reflected,_BorisSun.xyz)*.77,.72*channel);
+                [branch] if(_BorisCoast.z>0)
+                    skyLight=lerp(skyLight,MarineFog(reflected)*(.66+.15*reflected.y),_BorisCoast.z);
+                float3 mirror=HarbourReflection(skyLight,p,reflected,longChop+small);
                 float trough=smoothstep(-.72,.64,lift+.24*face);
                 mirror*=lerp(1,.49+.63*trough,swellMask);
                 float gale=smoothstep(.43,1,storm);
@@ -502,6 +596,10 @@ Shader "BORis/Coastal swell"
                 // before reaching the sky. Keep that side cool and shaded.
                 float blocker=(1-smoothstep(-.14,.11,reflected.y))*swellMask;
                 mirror=lerp(mirror,water*.69,blocker*.76);
+                // Diffuse water loses direct illumination under the moving
+                // bank. Leave the reflected sky, boats and beacon independent.
+                water*=1-shadeBank*float3(.53,.447,.327);
+                water*=1-.31*channel-.13*gust;
                 float3 extinction = exp(-path * float3(.94,.68,.64))*visibility;
                 float3 transmitted = extinction * (1-fresnel);
                 float3 col = water * (1-extinction) * (1-fresnel) + mirror*fresnel;
@@ -518,7 +616,6 @@ Shader "BORis/Coastal swell"
                     col*=1-occlusion*(.18+.57*fresnel);
                 }
                 float sunGlint = saturate(dot(reflected,_BorisSun.xyz));
-                float moonGlint = saturate(dot(reflected,_BorisMoon.xyz));
                 float light = smoothstep(-.052,.056,_BorisSun.y)*(1-night)*(1-storm)*(1-.88*_BorisCoast.z);
                 float3 tint = lerp(float3(1,.454,.149),float3(1,.92,.751),day);
                 float streak = pow(sunGlint,654)*(.24 + .49*fresnel) + pow(sunGlint,87)*.031;
@@ -526,7 +623,7 @@ Shader "BORis/Coastal swell"
                 // The pool reflects a narrow band of the sunlit western sky.
                 // Trace the view in the solar frame. Short ripples break the
                 // reflection, the near rock rim masks it on the shaded side.
-                float sunlit=light*(1-.9*_BorisCloudShadow)*(1-.96*occlusion);
+                float sunlit=light*(1-.9*max(_BorisCloudShadow,shadeBank))*(1-.96*occlusion);
                 col+=tint*sunlit*(streak+sparkle);
                 float evening=shelter*(1-day)*smoothstep(.24,.83,_BorisSun.z)*sunlit;
                 [branch] if (evening>.001)
@@ -550,14 +647,34 @@ Shader "BORis/Coastal swell"
                     float depthFade=smoothstep(.03,.25,path);
                     col+=float3(1,.394,.112)*evening*smoothstep(.08,.62,toward)*energy*depthFade;
                 }
-                col += float3(.53,.73,1) * _BorisMoon.w * (1-storm) * night
-                    * (.62*pow(moonGlint,648)+.15*pow(moonGlint,111)) * smoothstep(0,.072,_BorisMoon.y);
+                // Short folds of reflected skylight survive even on moonless nights.
+                // The longer path follows the direction of the disc, never the camera.
+                float facets=smoothstep(.067,.235,abs(slope.y+.56*small.y+.53*ripples.x));
+                float folds=facets*smoothstep(.016,.128,reflected.y)*(1-smoothstep(.16,.31,reflected.y));
+                float sheen=folds*(.39+.61*trough)*fresnel*blueHour*darkSea*(1-occlusion);
+                col+=float3(.027,.046,.087)*sheen;
+                // Keep a trace of the path until the low disc fades into
+                // the marine haze. The night-time response stays unchanged.
+                float dawnPath=DawnWeight(_BorisSun.xyz)*.20*(1-smoothstep(-.048,.014,_BorisSun.y));
+                float lunar=max(night,dawnPath)*(1-storm)*_BorisMoon.w*smoothstep(0,.066,_BorisMoon.y);
+                [branch] if(lunar>0)
+                {
+                    float trans=MoonThroughCloud();
+                    float2 axis=normalize(_BorisMoon.xz);
+                    float offAxis=dot(V.xz,float2(axis.y,-axis.x));
+                    float ribbon=exp2(-219*offAxis*offAxis)*smoothstep(.01,.41,dot(-V.xz,axis));
+                    float glint=saturate(dot(reflected,_BorisMoon.xyz));
+                    float fleck=.54*pow(glint,1100)+.093*pow(glint,115);
+                    float lightPath=(.19+.81*ribbon)*fleck+.014*ribbon*facets;
+                    col+=float3(.57,.76,1)*lunar*lightPath*(.09+.91*trans)*(1-occlusion)*(1-_BorisCoast.z);
+                }
                 // A broken reflection under the flash. Away from the strike
                 // the foam stays readable against the water.
                 float bearing=reflected.x-_BorisSquall.x*max(0,reflected.z);
                 float lane=exp2(-73*bearing*bearing)*smoothstep(.21,.84,reflected.z);
                 col += _BorisAir.w * (.014+.043*fresnel+.25*lane*(.27+.73*face))*float3(.713,.85,1);
                 float foam=Foam(uv,path,V,i.detail,small+longChop,shore,i.flow.w);
+                float surfFoam=foam;
                 float caps=Whitewater(uv,i.flow,i.detail.y,longChop,footprint)*smoothstep(9.5,14.8,p.z);
                 foam=saturate(foam+(1-foam)*caps);
                 // Only the shallow, fractured apron around the island. Follow
@@ -598,8 +715,48 @@ Shader "BORis/Coastal swell"
                 froth*=lerp(.56,1.04,saturate(.43*face+.57*trough))*(1+.43*storm);
                 froth+=float3(.23,.29,.37)*_BorisAir.w;
                 col=lerp(col,froth,foam);
-                float mist = 1-exp(-dist*(.00038+.0027*storm))*MarineTransmission(dist,p.y,_BorisCoast.z);
-                mist = max(mist,smoothstep(60,245-storm*65,dist));
+                // Plankton flashes in rising, compressed crests and in the
+                // spill over the basalt lip. Exclude static pier foam.
+                [branch] if (_BorisOffshore.w>0 && p.z<40)
+                {
+                    float rise=smoothstep(-.16,.23,i.flow.w);
+                    float strain=i.flow.z+.09*i.detail.y+.035*longChop.x;
+                    float ridge=smoothstep(.065,.185,strain)*(.34+.66*rise)
+                        *smoothstep(10.2,13.5,p.z)*(1-shelter);
+                    float contact=surfFoam*(.16+.84*smoothstep(.035,.31,abs(i.flow.w)))*(1-shelter);
+                    float spill=smoothstep(.02,.57,max(i.detail.z,.54*i.detail.w))*surfFoam*shelter;
+                    float churn=saturate(max(1.1*contact,1.34*spill)+max(.78*ridge,.6*caps));
+                    float2 cells=SAMPLE_TEXTURE2D_LOD(_Breaker,sampler_Breaker,
+                        materialUV*float2(.16,.34)+float2(-.014,.057)*t+.034*longChop,
+                        log2(max(1,footprint*290))).rg;
+                    float colony=smoothstep(.27,.66,.56*cells.r+.44*cells.g+.44*windRipples.x);
+                    float grain=smoothstep(.31,.7,cells.r+.52*small.y+.27*ripples.x);
+                    float pulse=saturate(churn*(.15+.85*colony)*(.45+.65*grain))*(1-smoothstep(18,40,p.z));
+                    // Keep this contribution bounded even when the visible
+                    // seabed requires unpremultiplication at the end.
+                    float cover=saturate(1-transmitted.y*(1-refractAmount)*(1-foam));
+                    float3 glow=lerp(float3(.001,.034,.115),float3(.002,.102,.134),pulse);
+                    col+=glow*(pulse*cover*saturate(_BorisOffshore.w));
+                }
+                float mist = 1-exp(-dist*(.00038+.0027*storm))*MarineTransmission(dist,p);
+                float fade=smoothstep(60,245-storm*65,dist);
+                // At grazing angles the last few pixels span hundreds of
+                // metres. Carry broad patches of wind into that distance,
+                // then converge to the same rim as the sky dome. Keep the
+                // low fog bank, snow and twilight on their own extinction.
+                float fair=MaritimeFair()*smoothstep(62,155,dist);
+                [branch] if(fair>.001)
+                {
+                    float2 drift=uv*float2(.0031,.0094)+t*float2(-.0012,.0047);
+                    float2 wind=SAMPLE_TEXTURE2D_LOD(_TideTile,sampler_TideTile,drift,
+                                      log2(max(1.,footprint*1.9))).rg-.5;
+                    float veil=drift.x*.73+drift.y*1.6+.48*wind.x;
+                    float patches=.5*wind.y+.28*wind.x+.07*sin(6.283185*veil);
+                    float distanceFade=smoothstep(91,620,dist);
+                    float bankHaze=lerp(.28,.82,distanceFade)+patches*(1-distanceFade);
+                    fade*=1-fair*(1-saturate(bankHaze))*(1-smoothstep(510,870,dist));
+                }
+                mist=max(mist,fade);
                 col = lerp(col,SeaHaze(-V),mist);
                 // Keep the contact dark even on a bright reflection of the
                 // setting sun. Off-duty vessels have a zero length axis.

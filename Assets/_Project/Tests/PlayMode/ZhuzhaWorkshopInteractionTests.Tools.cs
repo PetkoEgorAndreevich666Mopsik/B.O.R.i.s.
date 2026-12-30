@@ -113,6 +113,78 @@ public sealed partial class ZhuzhaWorkshopInteractionTests
     }
 
     [UnityTest]
+    public IEnumerator TweezersFollowTheSpringBetweenTheFingerPads()
+    {
+        yield return ReceiveTweezers();
+        yield return EnterWithDiscOnTray();
+        var tool = bench.GetComponentInChildren<TweezersTool>();
+        var hand = player.transform.Find("Master · workbench/Glove.L");
+        var leather = hand.GetComponent<SkinnedMeshRenderer>();
+        var mesh = new Mesh();
+        var speed = Time.timeScale;
+        var step = Time.captureDeltaTime;
+        // Measure the two opposing surfaces at the brass ribs, in tool
+        // space, independently of the animated weights or vertex ordering.
+        float Opening()
+        {
+            leather.BakeMesh(mesh);
+            float near = 1, far = 1;
+            var intoTool = tool.transform.worldToLocalMatrix * hand.localToWorldMatrix;
+            foreach (var v in mesh.vertices)
+            {
+                var p = intoTool.MultiplyPoint3x4(v);
+                if (p.x < .014f || p.x > .038f || Mathf.Abs(p.y) > .005f) continue;
+                if (p.z > 0) far = Mathf.Min(far,p.z);
+                else near = Mathf.Min(near,-p.z);
+            }
+            return near+far;
+        }
+        try
+        {
+            Time.timeScale = 1;
+            Time.captureDeltaTime = 1f/30;
+            PlayerPrefs.SetInt("BORis.Input.ToggleHold", 1);
+            yield return PlayInput.Click(ScreenPoint(tool.transform.position));
+            PlayInput.Move(Mouse.current, ScreenPoint(rig.LineTip));
+            yield return new WaitForSeconds(.95f);
+            var open = Opening();
+            Assert.That(open,Is.InRange(.014f,.021f),"Missed the outer faces of the open spring");
+            // Leaving a wire used to move the wrist almost two metres
+            // towards the lens, even with the pointer still beside it.
+            var eye = player.View.transform;
+            float depth = eye.InverseTransformPoint(hand.position).z;
+            var beside = ScreenPoint(rig.LineTip) + Vector2.left * (.08f*player.View.pixelHeight);
+            PlayInput.Move(Mouse.current,beside);
+            yield return null;
+            yield return null;
+            Assert.That(eye.InverseTransformPoint(hand.position).z,Is.EqualTo(depth).Within(.04f));
+            var tips = tool.transform.TransformPoint(-.083f,0,0);
+            Assert.That(Vector2.Distance(ScreenPoint(tips),beside),Is.LessThan(1f));
+            Assert.That(tool.IsActive,Is.False);
+            PlayInput.Move(Mouse.current,ScreenPoint(rig.LineTip));
+            yield return null;
+            yield return null;
+            Assert.That(eye.InverseTransformPoint(hand.position).z,Is.EqualTo(depth).Within(.002f));
+            yield return PlayInput.Click(ScreenPoint(rig.LineTip));
+            yield return new WaitForSeconds(.16f);
+            Assert.That(tool.IsActive,Is.True);
+            float pressed = Opening();
+            Assert.That(pressed,Is.InRange(.011f,.018f),"Pinched through the closed spring");
+            Assert.That(open-pressed,Is.InRange(.002f,.0045f),"The pads must move with the jaws");
+            yield return PlayInput.Click();
+            yield return new WaitForSeconds(.16f);
+            Assert.That(tool.IsActive,Is.False);
+            Assert.That(Opening(),Is.EqualTo(open).Within(.0006f),"The fingers stayed pinched");
+        }
+        finally
+        {
+            Object.Destroy(mesh);
+            Time.captureDeltaTime = step;
+            Time.timeScale = speed;
+        }
+    }
+
+    [UnityTest]
     public IEnumerator ThePostCatchesTheLineAndEscReleasesItWithoutRewinding()
     {
         yield return ReceiveTweezers();

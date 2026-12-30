@@ -13,6 +13,10 @@ namespace BORis
         Vector3 connectedPosition;
 
         public bool IsConnected => connected;
+        internal Transform Plug => plug;
+        internal Vector3 Travel => disconnectOffset;
+        internal void Click() => WorkshopAudio.Play(connected ? WorkshopSound.ConnectorOn :
+            WorkshopSound.ConnectorOff, .3f, transform.position);
 
         void Awake()
         {

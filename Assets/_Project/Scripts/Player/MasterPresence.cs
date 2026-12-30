@@ -20,12 +20,12 @@ namespace BORis
         WorkMotion leftMotion, rightMotion;
         RepairTool held;
         int side = 1;
-        bool brushStroke, reverseBrush;
         float enter, turn, roll, pressure;
         const float RestDepth = .58f;
         Transform chest;
         Vector3 weight, weightVelocity;
         Transform supportBench;
+        float supportHeight;
         float support;
         ScrewFastener fastener;
         readonly List<MeshRenderer> movingParts = new();
@@ -74,6 +74,7 @@ namespace BORis
             if (!atBench && player.IsReturning && (leftMotion.tool || rightMotion.tool))
             {
                 held = null;
+                ClearAssistance();
                 UpdateSupport(dt);
                 Rest(workLeft,-1);
                 Rest(workRight,1);
@@ -89,12 +90,12 @@ namespace BORis
             if (working.gameObject.activeSelf != atBench) working.gameObject.SetActive(atBench);
             if (!atBench)
             {
+                ClearAssistance();
                 enter = roll = pressure = 0;
                 support = 0;
                 supportBench = null;
                 weight = weightVelocity = Vector3.zero;
                 leftMotion = rightMotion = default;
-                brushStroke = false;
                 held = null;
                 fastener = null;
                 if (!atEye) return;
@@ -116,14 +117,15 @@ namespace BORis
             held = tool;
             hand = side < 0 ? workLeft : workRight;
             UpdateSupport(dt);
+            bool paired = PlanAssistance(contact,dt);
             Rest(side < 0 ? workRight : workLeft, -side);
-            if (tool is not BrushTool) brushStroke = false;
             if (tool) Hold(tool);
-            else if (contact.HasValue)
+            else if (!paired && contact.HasValue)
             {
                 Vector3 forward = view.transform.TransformDirection(-.72f,.54f,.69f);
                 var rotation = Quaternion.LookRotation(forward, -view.transform.forward);
                 Reach(contact.Value, rotation, .45f, 1);
+                if (!rightMotion.tool) rightMotion.tip = contact.Value;
             }
             else Rest(hand, side);
             PoseTorso(contact);
@@ -189,8 +191,13 @@ namespace BORis
             public bool ready, reaching;
             public RepairTool tool;
             public Pose from;
+            public Vector3 forearmAxis, upperAxis;
+            public int firstPart, endPart;
+            public Vector3 tip;
             public float phase, fromGrip, fromPinch, grip, pinch;
             public Transfer transfer;
+            public ArmDynamics dynamics;
+            public AssistMotion assist;
         }
 
         // Plant while the torch leaves its socket. Crossing a gap in the
@@ -201,7 +208,11 @@ namespace BORis
             bool plant = held is WeldingTool torch && torch.Target && torch.Target.IsShoulder
                 && rightMotion.tool == torch && move.approach >= .6f && !leftMotion.tool;
             if (plant && !supportBench)
+            {
                 supportBench = held.GetComponentInParent<Workbench>()?.transform;
+                var mat = supportBench ? supportBench.Find("ServiceMat") : null;
+                supportHeight = mat ? supportBench.InverseTransformPoint(mat.TransformPoint(0,.5f,0)).y : 1.101f;
+            }
             bool pause = !held && support == 1 && rightMotion.tool is WeldingTool && move.travel > .65f;
             if (!supportBench || (held && side < 0)) support = 0;
             else support = Mathf.MoveTowards(support, plant || pause ? 1 : 0,
@@ -230,15 +241,24 @@ namespace BORis
             {
                 // Bare oak beside the drive tester. The normal passes through
                 // both heels of the glove and all five pads in the Brace pose.
-                var rest = supportBench.TransformPoint(-1.194f,1.101f+.0315f,-.267f);
-                var flat = supportBench.rotation * Quaternion.Euler(0,10,0)
+                var rest = supportBench.TransformPoint(-1.194f,supportHeight+.0315f,-.267f);
+                var palmDown = supportBench.rotation * Quaternion.Euler(0,10,0)
                     * Quaternion.FromToRotation(new Vector3(.13f,1,-.063f),Vector3.up);
-                float u = Ease(0,1,support);
+                // Arrive heel first. Let the last few millimetres of travel
+                // settle under load, then roll off in reverse on withdrawal.
+                float u = Ease(0,.84f,support);
+                float open = 1-Ease(.70f,1,support);
+                palmDown = Quaternion.AngleAxis(-6*open,palmDown*Vector3.right)*palmDown;
                 wrist = Vector3.Lerp(wrist,rest,u)
-                    + supportBench.TransformDirection(-.085f,.095f,0)*(4*u*(1-u));
-                pose = Quaternion.Slerp(pose,flat,Ease(.02f,.85f,support));
+                    + supportBench.TransformDirection(-.085f,.095f,0)*(4*u*(1-u))
+                    + supportBench.up*(.008f*open*u);
+                pose = Quaternion.Slerp(pose,palmDown,Ease(.02f,.80f,support));
             }
-            Present(glove, side, false, new Pose(wrist,pose), .22f+.018f*shift-.125f*brace, 0, 0);
+            var restPose = new Pose(wrist,pose);
+            ref WorkMotion arm = ref (side < 0 ? ref leftMotion : ref rightMotion);
+            float flat = side < 0 ? Ease(.41f,1,support) : 0;
+            ApplyAssistance(ref arm,side,ref restPose,ref flat,out float edge);
+            Present(glove,side,false,restPose,.22f+.018f*shift-.125f*brace,0,0,flat,edge);
         }
 
         void Hold(RepairTool tool)
@@ -264,9 +284,9 @@ namespace BORis
                 // Pivot around the line between the finger pads, lifting the
                 // knuckles over the second wheel without moving either tip.
                 Vector3 lift = Vector3.ProjectOnPlane(view.transform.forward,t.forward).normalized;
-                Vector3 forward = Vector3.RotateTowards(-t.right,lift,26f*Mathf.Deg2Rad,0);
+                Vector3 forward = Vector3.RotateTowards(-t.right,lift,5f*Mathf.Deg2Rad,0);
                 Reach(t.TransformPoint(GripCentre(tool)), Quaternion.LookRotation(forward,-t.forward),
-                    0, .875f+.016f*pressure);
+                    0, 1);
                 return;
             }
             Vector3 axis = t.up;
@@ -275,33 +295,39 @@ namespace BORis
             var camera = view.transform;
             if (tool is SolderingTool)
             {
-                // Reach from the side to keep the tip and the seam in sight.
+                // Mirror the grip as well as the wrist. The left index
+                // steers at the ribbed end, clear of the heater.
+                axis *= side;
                 radius = .021f;
                 squeeze = .965f + .028f*pressure;
                 approach = camera.TransformDirection(-side*.92f,.62f,.48f);
             }
             else if (tool is WeldingTool)
             {
-                // The insulated barrel ends at 283 mm. Keep the index inside
-                // the end while clearing the mounting bracket by the seam.
+                axis *= side;
                 radius = .0235f;
-                squeeze = .884f + .055f*pressure;
-                approach = camera.TransformDirection(-side*.36f,.95f,.84f);
+                squeeze = .956f + .044f*pressure;
+                // Roll with the barrel. A camera-fixed approach becomes
+                // almost parallel to it when sweeping across the outer eye.
+                approach = t.right - .71f*t.forward;
             }
             else
             {
                 radius = .020f;
-                squeeze = .954f + .045f*pressure;
-                approach = camera.TransformDirection(-side*.74f,.8f,.65f);
-                // Keep the same edge of the brush in the palm on the way back.
-                Vector3 along = Vector3.Cross(axis,-camera.forward);
-                if (!brushStroke) reverseBrush = Vector3.Dot(along,approach)<-.08f;
-                brushStroke = true;
-                if (reverseBrush) { axis = -axis; along = -along; }
-                approach += along*.68f;
+                squeeze = .923f;
+                // Keep the thumb towards the ferrule. Let the handle lie
+                // across the metacarpals as the elbow follows a broad pass.
+                axis *= side;
+                float across = camera.InverseTransformPoint(t.TransformPoint(GripCentre(tool))).x;
+                approach = camera.TransformDirection(Mathf.Clamp(across-side*.24f,-.54f,.54f),.47f,.09f);
             }
-            Reach(t.TransformPoint(GripCentre(tool)), Wrap(axis, approach), squeeze, 0, radius);
+            Reach(t.TransformPoint(GripCentre(tool)), Wrap(axis, approach) * PalmAngle(tool,side), squeeze, 0, radius);
         }
+
+        static bool Guided(RepairTool tool) => tool is WeldingTool or SolderingTool or ScrewdriverTool or BrushTool;
+
+        static Quaternion PalmAngle(RepairTool tool, int side) => Guided(tool)
+            ? Quaternion.Euler(0,-side*MasterGlove.GuideAngle,0) : Quaternion.identity;
 
         Quaternion Wrap(Vector3 axis, Vector3 approach)
         {
@@ -315,11 +341,11 @@ namespace BORis
         {
             var t = driver.transform;
             var camera = view.transform;
-            // Thumb and index at the cap. The little finger closes around the
-            // narrower collar. This works even looking straight down the shaft.
-            Vector3 axis = -side*t.up;
-            var pose = Wrap(axis, camera.TransformDirection(-side*.83f, .98f, .47f));
-            float squeeze = .796f;
+            // Press the heel against the wide end, with the index leading
+            // down the narrower part of the handle toward the blade.
+            var pose = Wrap(side*t.up, camera.TransformDirection(-side*1.14f, .56f, .38f))
+                * PalmAngle(driver,side);
+            float squeeze = .96f;
             if (driver.IsTurning)
             {
                 float angle = driver.Target.ThreadAngle;
@@ -349,11 +375,15 @@ namespace BORis
             Present(hand, side, true, new Pose(wrist,rotation), grip, pinch, radius);
         }
 
-        void Present(MasterGlove glove, int side, bool reaching, Pose pose, float grip, float pinch, float radius)
+        void Present(MasterGlove glove, int side, bool reaching, Pose pose, float grip, float pinch, float radius,
+            float flat = 0, float edge = 0)
         {
             ref WorkMotion arm = ref (side < 0 ? ref leftMotion : ref rightMotion);
+            if (reaching) arm.assist = default;
+            arm.firstPart = displayed;
             bool carrying = TransferTool(glove, side, ref arm, reaching,
                 ref pose, ref grip, ref pinch, ref radius);
+            arm.endPart = displayed;
             if (carrying)
             {
                 arm.reaching = true;
@@ -383,16 +413,19 @@ namespace BORis
                 radius = 0;
             }
             glove.Root.SetPositionAndRotation(pose.position,pose.rotation);
-            glove.Handle(radius);
-            glove.PoseSupported(grip,pinch,side < 0 ? Ease(.24f,.92f,support) : 0);
+            glove.Handle(radius,Guided(arm.tool));
+            if (carrying && arm.tool && arm.transfer.approach > MasterGlove.FirstCurl)
+                glove.PoseTool(arm.tool,arm.transfer.approach,arm.transfer.travel,grip,pinch,
+                    arm.tool == held ? pressure : 0);
+            else
+                glove.PoseSupported(grip,pinch,flat,edge,arm.assist.panel);
             arm.grip = grip;
             arm.pinch = pinch;
             arm.ready = true;
         }
 
-        // The overhead repair camera is well above a person's eyes. Solve
-        // both arms in a common, human-sized plane through the near edge. The
-        // gloves themselves remain at the actual contact points in the scene.
+        // Project the two hands onto a shared plane for the weight shift.
+        // The joint solver below uses each wrist at its actual depth.
         void PoseTorso(Vector3? contact = null)
         {
             var eye = view.transform;
@@ -440,60 +473,198 @@ namespace BORis
             chest.SetPositionAndRotation(eye.TransformPoint(centre),eye.rotation*tilt);
             if (interaction && interaction.isActiveAndEnabled && interaction.IsAtWorkbench)
                 FollowChest(centre.x,lean,contact);
-            Bend(workLeft,left,-1,lean);
-            Bend(workRight,right,1,lean);
+            Bend(workLeft,-1,lean);
+            Bend(workRight,1,lean);
         }
 
-        void Bend(MasterGlove glove, Vector3 wrist, int sign, float lean)
+        // All axes are unit directions. A small hinge correction can be
+        // less than a quarter degree at high frame rates. Apply that step
+        // explicitly so it cannot round back to the old direction.
+        static Vector3 TurnJoint(Vector3 from, Vector3 to, float radians, float planted)
         {
-            const float forearm = MasterGlove.Forearm, upper = .345f;
+            float angle = Mathf.Atan2(Vector3.Cross(from,to).magnitude,Vector3.Dot(from,to));
+            if (angle <= radians || planted >= 1) return to;
+            float t = Mathf.Lerp(radians/angle,1,planted);
+            return angle < .01f ? Vector3.Lerp(from,to,t).normalized : Vector3.Slerp(from,to,t);
+        }
+
+        // Work from the actual cuff. Aiming an arm drawn on a different
+        // depth plane makes the elbow chase the hand after contact.
+        void Bend(MasterGlove glove, int sign, float lean)
+        {
             var eye = view.transform;
-            var shoulder = eye.InverseTransformPoint(chest.TransformPoint(sign*.213f,0,0));
-            Vector3 line = wrist-shoulder;
-            float span = Mathf.Clamp(line.magnitude, .145f,forearm+upper-.002f);
-            Vector3 axis = line.normalized;
-            // Two-link solve. Keep a soft bend even at full reach and the
-            // inside of the elbow clear of the rim of the bench.
-            float along = (span*span + forearm*forearm - upper*upper)/(2*span);
-            var pole = Vector3.ProjectOnPlane(new Vector3(sign*.56f,-.75f,-.87f),axis).normalized;
-            Vector3 elbow = wrist - axis*along + pole*Mathf.Sqrt(Mathf.Max(0,forearm*forearm-along*along));
-            float depth = Mathf.Max(.25f,eye.InverseTransformPoint(glove.Root.position).z);
-            var shoulderAtDepth = shoulder * (depth / Mathf.Max(.25f,wrist.z));
-            // The rest of the jacket is below the bottom of the overhead
-            // lens. A folded elbow can already be beyond this plane. Carry
-            // the cloth away from the image there, never back across it.
-            var rim = new Vector3(0,-1,-Mathf.Tan(view.fieldOfView*.5f*Mathf.Deg2Rad)).normalized;
-            // A pistol grip can roll independently of the elbow. Keep the
-            // forearm within a comfortable cone relative to the wrist.
-            var fromPalm = eye.InverseTransformDirection(-glove.Root.forward);
-            var direction = (elbow-wrist).normalized;
-            // With the left palm planted the right elbow drops beneath the
-            // handle. Bring the upper arm back to the working shoulder.
-            if (sign > 0 && lean > 0)
-                direction = Vector3.Slerp(direction,new Vector3(.08f,-.95f,-.30f).normalized,lean);
-            var towardsElbow = Vector3.RotateTowards(fromPalm,direction,
-                32f*Mathf.Deg2Rad,0);
-            float plant = sign < 0 ? Ease(.3f,.82f,support) : 0;
-            if (plant > 0)
+            ref WorkMotion arm = ref (sign > 0 ? ref rightMotion : ref leftMotion);
+            var cuff = eye.InverseTransformPoint(glove.SleeveOrigin);
+            var torso = eye.InverseTransformPoint(chest.position);
+            var palm = Quaternion.Inverse(eye.rotation)*glove.Root.rotation;
+            var neutral = palm * Vector3.back;
+            float travel = arm.tool ? arm.transfer.travel : 0;
+            float brace = sign > 0 ? lean*Ease(.34f,.92f,travel) : 0;
+            float plant = sign < 0 ? Ease(.30f,.82f,support) : 0;
+            float lane = sign*.235f + .15f*torso.x;
+            // Advance the working shoulder on the way across the mat.
+            // The ulna runs outwards from the wrist, the elbow hangs low.
+            // Turn into the stroke as the tool clears the stand. The
+            // shoulder should arrive with the hand, not swing across later.
+            float lead = Ease(.22f,.66f,travel)*(1-Ease(.66f,1,travel));
+            float across = cuff.x;
+            if (lead > 0 && arm.tool)
             {
-                // Arch over the lip of the drive stand and keep clear of the pendant.
+                var work = arm.transfer.work;
+                float target = eye.InverseTransformPoint(work.position+work.rotation*arm.transfer.centre).x;
+                across = Mathf.Lerp(across,target,.68f*lead);
+            }
+            float crossing = Ease(.30f,-.18f,sign*across);
+            var hanging = new Vector3(sign*.145f + .78f*Mathf.Clamp(lane-across,-.36f,.36f),-.45f,-.10f);
+            var fore = Vector3.Slerp(neutral,hanging.normalized,.78f);
+            // Fold on the way back to the socket even if the wider view
+            // still shows the wrist high in frame. Framing is handled in
+            // FrameArm and must not determine how far the elbow opens.
+            float extend = Ease(.03f,.89f,travel);
+            float flex = Mathf.Lerp(72,36,extend);
+            var inward = new Vector3(-sign*(1-crossing),-.45f+.33f*extend,-.20f-crossing-.45f*extend);
+
+            // Intersect spheres centred at the wrist and shoulder. During
+            // a sweep the shoulder stays over the chest, the elbow folds
+            // as the handle moves closer. Beyond reach, advance the girdle
+            // by the missing distance, preserving a small bend.
+            float reach = arm.tool ? Ease(.48f,.94f,travel) : arm.reaching ? arm.phase : arm.assist.amount;
+            if (reach > 0)
+            {
+                var socket = new Vector3(lane,torso.y-.23f,torso.z+.21f+Mathf.Max(0,cuff.z-1.25f));
+                var leaned = new Vector3(.213f+.10f*torso.x,torso.y-.04f,torso.z-.45f);
+                var line = cuff-Vector3.Lerp(socket,leaned,brace);
+                if (arm.tool is BrushTool) line = ArmDynamics.BrushReach(line);
+                var axis = line.sqrMagnitude > .0001f ? line.normalized : -fore;
+                var hint = Vector3.Slerp(-inward.normalized,new Vector3(.50f,-.60f,.20f).normalized,brace);
+                var pole = Vector3.ProjectOnPlane(hint,axis);
+                if (pole.sqrMagnitude < .001f) pole = Vector3.ProjectOnPlane(fore,axis);
+                pole.Normalize();
+                float bracedSpan = Mathf.Lerp(.523f,.614f,Ease(.42f,.98f,travel));
+                float span = Mathf.Lerp(Mathf.Clamp(line.magnitude,.475f,.605f),.591f,lead);
+                span = Mathf.Lerp(span,bracedSpan,brace);
+                const float a = MasterGlove.Forearm, b = MasterGlove.UpperArm;
+                float along = (span*span+a*a-b*b)/(2*span);
+                var lower = -axis*along + pole*Mathf.Sqrt(a*a-along*along);
+                fore = Vector3.Slerp(fore,lower/a,reach);
+                inward = Vector3.Slerp(inward.normalized,-pole,reach);
+                flex = Mathf.Lerp(flex,Vector3.Angle(lower,-axis*span-lower),reach);
+                if (arm.tool is TweezersTool)
+                {
+                    // Keep the elbow on the operator's side of the spindle.
+                    // Take up the last few centimetres by opening the hinge
+                    // instead of swinging the sleeve across the chest.
+                    float tuck = Mathf.Clamp(lane-cuff.x,-.26f,.26f);
+                    var rest = new Vector3(sign*.49f+.84f*tuck,-.78f,-.42f).normalized;
+                    fore = Vector3.Slerp(fore,rest,reach);
+                    inward = Vector3.Slerp(inward,new Vector3(-sign*.86f,-.30f,-.40f).normalized,reach);
+                    flex = Mathf.Lerp(flex,Mathf.Lerp(56,39,Ease(-.25f,.13f,cuff.y)),reach);
+                }
+            }
+            else if (plant > 0)
+            {
                 var outward = supportBench.TransformDirection(.014f,.183f,-.255f).normalized;
-                towardsElbow = Vector3.Slerp(towardsElbow,eye.InverseTransformDirection(outward),plant);
+                fore = Vector3.Slerp(fore,eye.InverseTransformDirection(outward),plant);
+                var back = supportBench.TransformDirection(.72f+.54f*weight.x,.38f,-.85f).normalized;
+                var load = eye.InverseTransformDirection(back);
+                inward = Vector3.Slerp(inward.normalized,load,plant);
+                flex = Mathf.Lerp(flex,Vector3.Angle(fore,load),plant);
             }
-            var hinge = eye.InverseTransformPoint(glove.SleeveOrigin) + towardsElbow*forearm;
-            float clearance = Vector3.Dot(hinge,rim);
-            var back = (shoulderAtDepth - hinge).normalized;
-            if (plant > 0)
+
+            if (arm.assist.amount > 0)
             {
-                var inward = supportBench.TransformDirection(.72f+.54f*weight.x,.38f,-.85f).normalized;
-                back = Vector3.Slerp(back,eye.InverseTransformDirection(inward),plant);
+                // Carry the elbow below a planted palm. Following a wide
+                // finger splay with the entire arm would swing the shoulder
+                // into frame and obscure the opposite hand's work.
+                var low = new Vector3(sign*.15f+Mathf.Clamp(lane-cuff.x,-.35f,.35f),-.95f,-.29f);
+                if (held is ScrewdriverTool) low.x = sign*.52f;
+                fore = Vector3.Slerp(fore,low.normalized,arm.assist.amount);
+                inward = Vector3.Slerp(inward,new Vector3(-sign*.12f,-.9f,-.69f).normalized,arm.assist.amount);
             }
-            else if (sign > 0 && lean > 0)
-                back = Vector3.Slerp(back,new Vector3(.50f,-.63f,-.60f).normalized,lean);
-            back = Vector3.RotateTowards(towardsElbow,back,82f*Mathf.Deg2Rad,0);
-            float projection = Mathf.Clamp((.19f-clearance)/(MasterGlove.SleeveLength-forearm),.34f,1);
-            back = Vector3.RotateTowards(rim,back,Mathf.Acos(projection),0);
-            glove.Bend(eye.TransformDirection(towardsElbow),eye.TransformDirection(back));
+            arm.dynamics.Apply(arm.tool, cuff, travel, Time.deltaTime, ref fore, ref inward, ref flex);
+            ClearSleeve(glove.SleeveOrigin,arm,travel,ref fore);
+            // Radial/ulnar deviation has less play than wrist flexion.
+            // Limit the two together in the moving palm frame. Follow
+            // directions, never interpolate a joint's position or length.
+            Vector3 LimitWrist(Vector3 direction)
+            {
+                var v = Quaternion.Inverse(palm)*direction;
+                var tangent = new Vector2(v.x,v.y).normalized;
+                float angle = 1f/Mathf.Sqrt(tangent.x*tangent.x/(16*16)+tangent.y*tangent.y/(23*23)+1e-8f);
+                return Vector3.RotateTowards(neutral,direction,Mathf.Min(angle,23)*Mathf.Deg2Rad,0);
+            }
+            float step = 390*Mathf.Deg2Rad*Time.deltaTime;
+            fore = LimitWrist(fore);
+            if (arm.forearmAxis.sqrMagnitude > .5f)
+                fore = LimitWrist(TurnJoint(arm.forearmAxis,fore,step,plant));
+            // The elbow has a single hinge. Transport its bending plane as
+            // the radius turns instead of copying the wrist's roll to the humerus.
+            var poleDirection = Vector3.ProjectOnPlane(inward,fore);
+            if (arm.forearmAxis.sqrMagnitude > .5f)
+            {
+                var previous = Quaternion.FromToRotation(arm.forearmAxis,fore)*arm.upperAxis;
+                var carried = Vector3.ProjectOnPlane(previous,fore).normalized;
+                if (carried.sqrMagnitude < .5f) carried = palm*Vector3.up;
+                var target = poleDirection.sqrMagnitude < .0064f ? carried : poleDirection.normalized;
+                var spin = Vector3.SignedAngle(carried,target,fore);
+                float limit = Mathf.Lerp(450*Time.deltaTime,180,plant);
+                poleDirection = Quaternion.AngleAxis(Mathf.Clamp(spin,-limit,limit),fore)*carried;
+                float last = Vector3.Angle(arm.forearmAxis,arm.upperAxis);
+                flex = Mathf.MoveTowards(last,flex,Mathf.Lerp(245*Time.deltaTime,180,plant));
+            }
+            flex = Mathf.Clamp(flex,18,94)*Mathf.Deg2Rad;
+            if (poleDirection.sqrMagnitude < .0001f)
+                poleDirection = Vector3.ProjectOnPlane(palm*Vector3.up,fore);
+            var upper = fore*Mathf.Cos(flex) + poleDirection.normalized*Mathf.Sin(flex);
+            if (arm.upperAxis.sqrMagnitude > .5f)
+            {
+                // Account for both hinge swing and shoulder rotation in
+                // one angular budget, also on a sudden reversal of the tip.
+                upper = TurnJoint(arm.upperAxis,upper,step,plant);
+            }
+            arm.forearmAxis = fore;
+            arm.upperAxis = upper;
+            glove.Bend(eye.TransformDirection(fore),eye.TransformDirection(upper));
+        }
+
+        void ClearSleeve(Vector3 cuff, WorkMotion arm, float travel, ref Vector3 fore)
+        {
+            // Test the wide rolled hem and the elbow, not just the wrist.
+            // Rotate around the grip before applying anatomical and speed limits.
+            void Raise(Vector3 normal, float gap, float weight, ref Vector3 axis)
+            {
+                var outward = view.transform.InverseTransformDirection(normal);
+                float hem = (.071f-gap)/.105f;
+                float elbow = (.079f-gap)/MasterGlove.Forearm;
+                float current = Vector3.Dot(outward,axis);
+                float need = Mathf.Min(.62f,Mathf.Max(hem,elbow));
+                if (need <= current) return;
+                var tangent = Vector3.ProjectOnPlane(axis,outward).normalized;
+                var target = tangent*Mathf.Sqrt(1-need*need) + outward*need;
+                axis = Vector3.Slerp(axis,target,weight);
+            }
+            var brace = arm.assist;
+            if (brace.amount > 0 && !brace.edge)
+            {
+                Raise(brace.normal,Vector3.Dot(cuff-brace.contact,brace.normal),
+                    Ease(.42f,.91f,brace.amount),ref fore);
+                return;
+            }
+            if (!arm.tool || travel < .5f || !interaction.Robot) return;
+            var cover = interaction.Robot.Cover;
+            if (!cover || !cover.IsInstalled) return;
+            var frame = cover.transform;
+            var p = frame.InverseTransformPoint(cuff);
+            var along = frame.InverseTransformDirection(view.transform.TransformDirection(fore));
+            bool mira = interaction.Robot.IsMira;
+            var half = mira ? new Vector2(.26f,.22f) : new Vector2(.4f,.31f);
+            var reach = (Vector2)(p+along*.18f);
+            // Allow room for the heads above the enamel. Do not carry the
+            // height of the panel out beyond its edges and into the rack.
+            float edge = Mathf.Max(Mathf.Abs(reach.x)-half.x,Mathf.Abs(reach.y)-half.y);
+            if (edge < .145f)
+                Raise(-frame.forward,-p.z-(mira ? .042f : .072f),
+                    Ease(.5f,.85f,travel)*Ease(.145f,.045f,edge),ref fore);
         }
 
         // Pool visual-only copies of the rendered parts. A one-shot draw
@@ -505,17 +676,19 @@ namespace BORis
         int displayed;
 
         void CarryTool(RepairTool tool, Pose travelling)
+            => CarryMeshes(tool.transform,travelling,tool is WeldingTool);
+
+        void CarryMeshes(Transform source, Pose travelling, bool torch = false)
         {
-            var source = tool.transform;
             var rotation = travelling.rotation * Quaternion.Inverse(source.rotation);
-            tool.GetComponentsInChildren(false,movingParts);
+            source.GetComponentsInChildren(false,movingParts);
             foreach (var part in movingParts)
             {
                 if (!part.enabled || part.forceRenderingOff || !part.TryGetComponent<MeshFilter>(out var filter)
                     || !filter.sharedMesh) continue;
                 concealed.Add(part);
                 part.forceRenderingOff = true;
-                if (tool is WeldingTool && part.name == "Spatter") continue;
+                if (torch && part.name == "Spatter") continue;
                 if (displayed == travellingParts.Count)
                 {
                     var proxy = new GameObject("Tool in transit");
@@ -541,18 +714,19 @@ namespace BORis
             }
         }
 
-        void RestoreTool()
+        void RestoreTool(int first = 0, int hidden = 0)
         {
-            for (int i=0;i<displayed;++i)
+            for (int i=first;i<displayed;++i)
                 if (travellingParts[i].renderer) travellingParts[i].renderer.forceRenderingOff = true;
-            displayed = 0;
-            foreach (var part in concealed)
-                if (part) part.forceRenderingOff = false;
-            concealed.Clear();
+            displayed = first;
+            for (int i=hidden;i<concealed.Count;i++)
+                if (concealed[i]) concealed[i].forceRenderingOff = false;
+            concealed.RemoveRange(hidden,concealed.Count-hidden);
         }
 
         void OnDisable()
         {
+            ClearAssistance();
             StopFollowingChest();
             RestoreTool();
             leftMotion = rightMotion = default;

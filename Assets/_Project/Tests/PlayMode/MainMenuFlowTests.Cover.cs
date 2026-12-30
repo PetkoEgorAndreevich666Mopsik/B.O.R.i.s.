@@ -163,6 +163,10 @@ public sealed partial class MainMenuFlowTests
             Assert.That(-a.InverseTransformPoint(stop).y, Is.InRange(.145f, .155f));
             Assert.IsNull(coverInput.DropAnchor);
             yield return DragTo(At(.004f), 30);
+            // The final ramp includes 35 mm of normal travel. On a fast
+            // runner the last two pointer samples can be only 2 ms apart.
+            yield return new WaitUntil(() => coverInput.DropAnchor == a, TimeSpan.FromSeconds(.25),
+                () => Assert.Fail($"Cover stopped at {a.InverseTransformPoint(lid.transform.position):F4}"));
             Assert.AreSame(lid, coverInput.HeldPart);
             Assert.AreSame(a, coverInput.DropAnchor, "Reverse on the same axis, without a detour");
             yield return PlayInput.Gesture(false);
@@ -184,9 +188,13 @@ public sealed partial class MainMenuFlowTests
             Assert.AreSame(lid, coverInput.HeldPart);
             yield return PlayInput.Gesture(false);
             yield return new WaitForSeconds(.45f);
+            Assert.True(lid.IsSupported && !lid.IsStowing, $"Tray must accept a regrip in mode {mode}");
+            var parked = lid.transform.position;
             var grip = SurfaceGrip(eye, lid);
             Vector2 At(float x, float y) => ScreenAt(a.TransformPoint(grip + new Vector3(x, y, -.082f)));
             yield return PlayInput.Gesture(true, ScreenAt(lid.transform.position));
+            Assert.AreSame(lid, coverInput.HeldPart, $"Lost tray regrip in mode {mode}: {coverInput.Feedback}");
+            Assert.Less(Vector3.Distance(lid.transform.position, parked), .001f, "No jump on tray regrip");
             yield return DragTo(At(-.12f, -.085f), 12);
             yield return new WaitForSeconds(.42f);
             Assert.IsNull(coverInput.DropAnchor);
@@ -218,6 +226,31 @@ public sealed partial class MainMenuFlowTests
             Assert.False(boris.CanRunTest(out _));
             Assert.True(boris.CanInsertScrew(lid.Screws[0], out var reason), reason);
         }
+    }
+
+    [UnityTest]
+    public IEnumerator TrayRegripStillAllowsInspectionAndCancellation()
+    {
+        yield return OpenCoverTrial(15);
+        PlayerPrefs.SetInt(HoldModeKey, 1);
+        Assert.True(boris.TryPlace(lid, false, out var reason), reason);
+        Assert.True(lid.StowOnTray(true));
+        yield return new WaitForSeconds(.45f);
+        var parked = new Pose(lid.transform.position, lid.transform.rotation);
+        yield return PlayInput.Gesture(true, ScreenAt(parked.position));
+        Assert.AreSame(lid, coverInput.HeldPart);
+        Assert.Less(Vector3.Distance(lid.transform.position, parked.position), .001f);
+
+        // Leave the pointer still. Inspection should take over after the grip.
+        yield return new WaitForSeconds(.9f);
+        var centre = eye.WorldToViewportPoint(lid.transform.position);
+        Assert.That(centre.x, Is.EqualTo(.5f).Within(.05f));
+        Assert.That(centre.y, Is.EqualTo(.5f).Within(.05f));
+        yield return KeyStroke(Key.Escape);
+        Assert.IsNull(coverInput.HeldPart);
+        Assert.True(lid.IsSupported && !lid.IsInstalled);
+        Assert.Less(Vector3.Distance(lid.transform.position, parked.position), .001f);
+        Assert.Less(Quaternion.Angle(lid.transform.rotation, parked.rotation), .1f);
     }
 
     [UnityTest]

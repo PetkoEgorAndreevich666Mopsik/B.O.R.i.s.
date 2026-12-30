@@ -14,6 +14,7 @@ namespace BORis
         readonly Mesh[] shapes = new Mesh[3];
         Camera eye;
         bool pinching;
+        internal float Compression { get; private set; }
         BoxCollider socket;
         public override bool IsActive => pinching;
 
@@ -22,9 +23,16 @@ namespace BORis
             var tool = new GameObject("Tweezers");
             tool.transform.SetParent(table.transform, false);
             tool.transform.localPosition = position;
+            // Present the heel to the left hand, tips towards the mat. Set
+            // this before Awake records the dock so a return uses the same end.
+            // Turn the cradle towards the resting forearm so the wrist can
+            // approach from below the tray, with the pads on opposite jaws.
+            var approach = Quaternion.AngleAxis(32*Mathf.Sign(position.x),Vector3.up);
+            tool.transform.localRotation = position.x < 0
+                ? approach*Quaternion.AngleAxis(180,Vector3.forward) : approach;
             var tweezers = tool.AddComponent<TweezersTool>();
             tweezers.BuildTool();
-            tweezers.BuildStand(table.transform, position);
+            tweezers.BuildStand(table.transform, position, approach);
             return tweezers;
         }
 
@@ -58,11 +66,11 @@ namespace BORis
             MakeBlade(1, 1);
         }
 
-        void BuildStand(Transform table, Vector3 position)
+        void BuildStand(Transform table, Vector3 position, Quaternion approach)
         {
             var tray = new GameObject("Tweezers cradle");
             tray.transform.SetParent(table, false);
-            tray.transform.localPosition = position;
+            tray.transform.SetLocalPositionAndRotation(position,approach);
             socket = tray.AddComponent<BoxCollider>();
             socket.size = new(.195f, .036f, .071f);
             var model = new MiraMesh();
@@ -96,10 +104,21 @@ namespace BORis
             Spread();
         }
 
+        // Follow the logical pinch without delaying a pick or release of the
+        // line. The glove samples this same spring travel in its LateUpdate.
+        void LateUpdate()
+        {
+            float target = pinching ? 1 : 0;
+            if (Compression == target) return;
+            Compression = Mathf.MoveTowards(Compression,target,Time.deltaTime*13);
+            Spread();
+        }
+
         void Spread()
         {
+            float angle = Mathf.Lerp(1.86f,-.04f,Compression);
             for (int i = 0; i < blades.Length; i++)
-                if (blades[i]) blades[i].localRotation = Quaternion.Euler(0, (i == 0 ? -1 : 1) * (pinching ? -.04f : 1.86f), 0);
+                if (blades[i]) blades[i].localRotation = Quaternion.Euler(0, (i == 0 ? -1 : 1) * angle, 0);
         }
 
         internal bool Hit(Ray ray, float reach) => socket && socket.Raycast(ray, out _, reach);
@@ -112,11 +131,7 @@ namespace BORis
 
         internal void At(Vector3 tip, bool pinch)
         {
-            if (pinching != pinch)
-            {
-                pinching = pinch;
-                Spread();
-            }
+            pinching = pinch;
             // Approach from below the neighbouring bristle wheel. Rotate
             // about the working tip so the wire remains exactly on the cursor.
             // Mirror the heel and the spring plane about the tip for the
@@ -127,18 +142,21 @@ namespace BORis
             transform.SetPositionAndRotation(tip + attitude * Vector3.right * Tip, attitude);
         }
 
-        public override void Drag(Vector2 cursor)
+        public override void Drag(Vector2 cursor) => Hover(cursor,null);
+
+        internal void Hover(Vector2 cursor, Vector3? wire)
         {
             if (!IsSelected || pinching) return;
-            // Keep the free tips under the pointer even at a close zoom.
-            float depth = Mathf.Min(.75f, eye.WorldToScreenPoint(socket.transform.position).z * .65f);
+            // Stay just above the work plane. Switching from the wire to
+            // a fixed near plane on the first missed pixel enlarges the
+            // whole glove and pulls the elbow away from the table.
+            float depth = eye.WorldToScreenPoint(wire ?? socket.transform.position).z - .018f;
             At(eye.ScreenToWorldPoint(new Vector3(cursor.x, cursor.y, Mathf.Max(.25f, depth))), false);
         }
 
         public override void End()
         {
             pinching = false;
-            Spread();
             RestorePose();
         }
 

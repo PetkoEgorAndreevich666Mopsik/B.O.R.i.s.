@@ -179,7 +179,8 @@ namespace BORis
             if (rectangular || contact)
             {
                 float height = rectangular ? 1.103f : 1.104f;
-                Footprint(-.9f,-.65f,.74f,.45f,height);
+                if (rectangular) Footprint(-.9f,-.65f,.74f,.45f,height);
+                else Footprint(-1.13f,-.72f,.636f,.361f,1.103f);
                 Footprint(1.13f,-.63f,.69f,.417f,height);
                 Footprint(.6f,-.75f,.397f,.26f,height);
                 if (rectangular) Footprint(0,0,1.09f,1.09f,.259f);
@@ -195,7 +196,8 @@ namespace BORis
             // front display and the lateral iron pickup completely unoccluded.
             Vector3 up=Vector3.up;
             Vector3 spool=new(-.14f,.31f,.02f);
-            Footprint(0,0,.683f,.518f,.013f);
+            if (rectangular) Footprint(0,0,.683f,.518f,.013f);
+            else Footprint(0,0,.59f,.445f,.002f);
             Tube(rim,spool-up*.047f,spool+up*.047f,.0715f,34);
             for(int i=0;i<7;i++)
             {

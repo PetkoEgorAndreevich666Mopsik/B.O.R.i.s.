@@ -7,6 +7,47 @@ using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
+// Sample the actual sleeve bones every frame of a return at 30 Hz. A flip
+// below the frame can be invisible to both the grip and the seat checks.
+internal sealed class ArmReturnProbe
+{
+    readonly Transform eye, forearm, elbow;
+    Vector3 lastUpper;
+    float lastFlex;
+    public float DeepestBend { get; private set; }
+
+    public ArmReturnProbe(Camera camera, Transform glove)
+    {
+        eye = camera.transform;
+        forearm = glove.Find("Rolled sleeve");
+        elbow = forearm.Find("Elbow");
+        // A fixed joint alone cannot catch an extra half metre of cloth
+        // continuing behind it. Check the authored cap as well as the bones.
+        var cloth = forearm.GetComponent<SkinnedMeshRenderer>().sharedMesh;
+        Assert.That(-cloth.bounds.min.z,Is.InRange(.63f,.72f),"Sleeve continues beyond the shoulder");
+        lastUpper = eye.InverseTransformDirection(elbow.forward);
+        lastFlex = Vector3.Angle(forearm.forward,elbow.forward);
+    }
+
+    public void Sample(float maxFlexStep = 20f)
+    {
+        var upper = eye.InverseTransformDirection(elbow.forward);
+        var flex = Vector3.Angle(forearm.forward,elbow.forward);
+        var hinge = elbow.TransformPoint(0,0,-.285f);
+        var shoulder = elbow.TransformPoint(0,0,-.630f);
+        Assert.That(Vector3.Distance(forearm.position,hinge),Is.EqualTo(.285f).Within(.001f));
+        Assert.That(Vector3.Distance(hinge,shoulder),Is.EqualTo(.345f).Within(.001f));
+        Assert.That(Vector3.Angle(forearm.parent.forward,forearm.forward),Is.LessThan(23.1f));
+        Assert.That(Mathf.Abs(Vector3.Dot(forearm.parent.right,forearm.forward)),
+            Is.LessThan(.28f),"Excessive sideways wrist bend");
+        Assert.That(Vector3.Angle(lastUpper,upper),Is.LessThan(20f),"Shoulder flipped on return");
+        Assert.That(Mathf.Abs(flex-lastFlex),Is.LessThan(maxFlexStep),"Elbow snapped on return");
+        lastUpper = upper;
+        lastFlex = flex;
+        DeepestBend = Mathf.Max(DeepestBend,flex);
+    }
+}
+
 public sealed partial class MiraServiceTests
 {
     [UnityTest]
@@ -89,8 +130,14 @@ public sealed partial class MiraServiceTests
             var work = benchHands.Find(side).GetComponent<SkinnedMeshRenderer>();
             Assert.That(work.sharedMesh,Is.SameAs(skin.sharedMesh));
             Assert.That(work.rootBone,Is.Not.SameAs(skin.rootBone));
-            Assert.That(skin.sharedMesh.blendShapeCount, Is.EqualTo(side=="Glove.L" ? 4 : 3));
-            if (side=="Glove.L") Assert.That(skin.sharedMesh.GetBlendShapeName(3), Is.EqualTo("Brace"));
+            var shapes = new[] { "Guide", "Drive", "Hook", "Sweep", "Regrip", "Iron", "Aim", "Spring", "Press", "BrushHold" };
+            int startSlot = side == "Glove.L" ? 4 : 3;
+            Assert.That(skin.sharedMesh.blendShapeCount, Is.EqualTo(16));
+            for (int i=0; i<shapes.Length; i++)
+                Assert.That(skin.sharedMesh.GetBlendShapeName(startSlot+i),Is.EqualTo(shapes[i]));
+            Assert.That(skin.sharedMesh.GetBlendShapeName(side=="Glove.L" ? 3 : 13),Is.EqualTo("Brace"));
+            Assert.That(skin.sharedMesh.GetBlendShapeName(14),Is.EqualTo("Edge"));
+            Assert.That(skin.sharedMesh.GetBlendShapeName(15),Is.EqualTo("Panel"));
             Assert.That(skin.sharedMesh.uv2.Length,Is.EqualTo(skin.sharedMesh.vertexCount));
             Assert.That(skin.sharedMesh.colors32.Any(c=>c.a < 200),Is.True,"Stale contact bake");
             if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
@@ -172,11 +219,14 @@ public sealed partial class MiraServiceTests
             PlayInput.Move(mouse,At(-.185f));
             yield return null;
             yield return null;
-            Vector3 brushDock = controls.Brush.transform.TransformPoint(0,.143f,.061f);
+            Vector3 brushDock = controls.Brush.transform.TransformPoint(0,.104f,.061f);
+            Vector3 brushAxis = controls.Brush.transform.up;
             Vector3 driverDock = controls.Screwdriver.transform.TransformPoint(0,.222f,0);
             controls.ToggleBrush();
             var glove = benchHands.Find("Glove.R");
             var other = benchHands.Find("Glove.L");
+            var helper = other.GetComponent<SkinnedMeshRenderer>();
+            float Support() => helper.GetBlendShapeWeight(helper.sharedMesh.GetBlendShapeIndex("Brace"));
             var chest = benchHands.Find("Workbench · chest");
             var elbow = glove.Find("Rolled sleeve/Elbow");
             var upright = new Pose(chest.position,chest.rotation);
@@ -185,6 +235,11 @@ public sealed partial class MiraServiceTests
             float turn = 0, shift = 0, brace = 0;
             float Gap(Transform hand, Vector3 dock) =>
                 Vector3.Distance(hand.TransformPoint(0,-.034f,.086f),dock);
+            float BrushGap() => Gap(glove,brushDock);
+            var leather = glove.GetComponent<SkinnedMeshRenderer>();
+            float Weight(string shape) => leather.GetBlendShapeWeight(leather.sharedMesh.GetBlendShapeIndex(shape));
+            bool caughtHandle = false;
+            var pickup = new ArmReturnProbe(view,glove);
             float touch = float.PositiveInfinity;
             for (int i=0;i<28;++i)
             {
@@ -192,7 +247,14 @@ public sealed partial class MiraServiceTests
                 // the inspection view settles, also without a frame recorder.
                 PlayInput.Move(mouse,At(-.185f));
                 yield return null;
-                touch = Mathf.Min(touch,Gap(glove,brushDock));
+                pickup.Sample();
+                touch = Mathf.Min(touch,BrushGap());
+                if (BrushGap()<.005f && Weight("BrushHold")>95f)
+                {
+                    caughtHandle = true;
+                    Assert.That(Vector3.Angle(glove.forward,brushAxis),Is.InRange(114f,116f));
+                }
+                if (!caughtHandle) Assert.That(Weight("Sweep"),Is.Zero,"Pressed before taking the handle");
                 if (i < 12)
                 {
                     turn = Mathf.Max(turn,Quaternion.Angle(upright.rotation,chest.rotation));
@@ -206,6 +268,9 @@ public sealed partial class MiraServiceTests
                 Frame(i==4 ? "approach" : i==9 ? "grasp" : i==14 ? "lift" : null);
             }
             Assert.That(touch,Is.LessThan(.005f),"Right hand must reach the parked brush");
+            Assert.That(caughtHandle,Is.True,"Lifted the brush before wrapping the handle");
+            float hoverGrip = Weight("Sweep");
+            Assert.That(hoverGrip,Is.InRange(70f,95f),"The grip should be relaxed above the mat");
             Assert.That(turn,Is.GreaterThan(5f),"Torso stayed upright");
             Assert.That(shift,Is.GreaterThan(.04f),"Shoulders did not move towards the rack");
             Assert.That(brace,Is.GreaterThan(.025f),"The idle hand did not take any weight");
@@ -217,6 +282,10 @@ public sealed partial class MiraServiceTests
             Assert.That(Vector3.Distance(glove.position,hover.position),Is.LessThan(.045f),
                 $"Bristle touchdown, pointer {aim} -> {mouse.position.ReadValue()}, wrist {hover.position} -> {glove.position}");
             Assert.That(Quaternion.Angle(glove.rotation,hover.rotation),Is.LessThan(18),"Wrist rolled at touchdown");
+            float firmest = 0;
+            float minBend = 180, maxBend = 0;
+            var sweep = new ArmReturnProbe(view,glove);
+            Vector3? supportPoint = null;
             for (int i=0; i<66; i++)
             {
                 float x = -.185f + Mathf.Min(i,90-i)*.008f;
@@ -231,23 +300,45 @@ public sealed partial class MiraServiceTests
                 if (i==27) MasterPhotography.ToolDetail(view,hint,"brush",false);
 #endif
                 Assert.That(controls.Brush.IsActive);
+                sweep.Sample();
+                if (i >= 12)
+                {
+                    Assert.That(Support(),Is.GreaterThan(98f),"Lost the supporting palm during a stroke");
+                    var local = mira.InspectionPivot.InverseTransformPoint(other.position);
+                    supportPoint ??= local;
+                    Assert.Less(Vector3.Distance(supportPoint.Value,local),.002f,"Brace slid on a reversal");
+                }
+                var bend = Vector3.Angle(elbow.parent.forward,elbow.forward);
+                minBend = Mathf.Min(minBend,bend);
+                maxBend = Mathf.Max(maxBend,bend);
+                firmest = Mathf.Max(firmest,Weight("Sweep"));
                 var palm = glove.TransformPoint(0, -.034f, .08604f);
                 Assert.That(Vector3.Distance(handle,palm),Is.LessThan(.003f), $"Brush pass {i}");
             }
+            Assert.That(firmest,Is.GreaterThan(hoverGrip+10),"No pressure on the wood during a pass");
+            Assert.That(minBend,Is.GreaterThan(18f),"Elbow locked across the cover");
+            Assert.That(maxBend-minBend,Is.GreaterThan(9f),"Elbow did not fold on the inward pass");
             var planted = new Pose(glove.position,glove.rotation);
             yield return PlayInput.Gesture(false);
             Assert.That(Vector3.Distance(glove.position,planted.position),Is.LessThan(.045f),"Bristle lift");
             Assert.That(Quaternion.Angle(glove.rotation,planted.rotation),Is.LessThan(18),"Wrist rolled on release");
             yield return new WaitForSeconds(.25f);
             controls.ToggleBrush();
+            var brushReturn = new ArmReturnProbe(view,glove);
+            bool seatedHandle = false;
             touch = float.PositiveInfinity;
             for (int i=0;i<27;++i)
             {
                 yield return null;
-                touch = Mathf.Min(touch,Gap(glove,brushDock));
+                brushReturn.Sample();
+                touch = Mathf.Min(touch,BrushGap());
+                if (BrushGap()<.005f && Weight("BrushHold")>95f) seatedHandle = true;
                 Frame(i==5 ? "return" : i==12 ? "seat" : i==18 ? "release" : null);
             }
             Assert.That(touch,Is.LessThan(.005f),"Brush released before reaching its clip");
+            Assert.That(seatedHandle,Is.True,"Lost grip before seating the brush");
+            Assert.That(Support(), Is.Zero,"The free hand stayed planted after putting down the brush");
+            Assert.That(Weight("BrushHold")+Weight("Sweep")+Weight("Hook"),Is.Zero,"Grip persisted after release");
             var screw = mira.Cover.Screws[0];
             var screwAt = (Vector2)view.WorldToScreenPoint(screw.transform.position);
             // Deliberately work across the centre. The hand closest to the
@@ -261,6 +352,7 @@ public sealed partial class MiraServiceTests
             yield return PlayInput.Gesture(true,screwAt);
             touch = float.PositiveInfinity;
             bool heldAcrossCentre = false;
+            float regrip = 0;
             for (int i=0;i<20;i++)
             {
                 // Match the handle in Update to the wrist posed in LateUpdate.
@@ -277,7 +369,13 @@ public sealed partial class MiraServiceTests
                 Assert.That(Gap(other,driverDock),Is.GreaterThan(.006f),"The far hand reached across to the cup");
                 if (turning)
                 {
+                    Assert.That(Support(),Is.GreaterThan(95f),"Driver turned before the panel was braced");
+                    regrip = Mathf.Max(regrip,Weight("Regrip"));
+                    Assert.That(Weight("Drive")+Weight("Regrip"),Is.EqualTo(100f).Within(.1f),
+                        "Lost the driver during a turn");
                     Assert.That(Gap(glove,handle), Is.LessThan(.006f), $"Driver changed hands at frame {i}");
+                    Assert.That(Vector3.Angle(glove.forward,controls.Screwdriver.transform.up),Is.InRange(112f,118f),
+                        "The wrist should keep axial pressure while rolling the handle.");
                     heldAcrossCentre |= view.WorldToViewportPoint(handle).x < .5f;
                 }
                 Frame(i==6 ? "driver-grasp" : i==18 ? "driver" : null);
@@ -290,18 +388,26 @@ public sealed partial class MiraServiceTests
             Assert.That(controls.Screwdriver.IsTurning, Is.True);
             Assert.That(screw.Tightness,Is.LessThan(seated),"Blade did not engage");
             Assert.That(sound.isPlaying,Is.True);
-            yield return new WaitUntil(() => screw.IsRemoved, System.TimeSpan.FromSeconds(2),
+            yield return new WaitUntil(() =>
+                {
+                    regrip = Mathf.Max(regrip,Weight("Regrip"));
+                    return screw.IsRemoved;
+                }, System.TimeSpan.FromSeconds(2),
                 () => Assert.Fail("Held screw did not come free"));
+            Assert.That(regrip,Is.GreaterThan(30),"Fingers did not unload between turns");
             Assert.That(controls.Screwdriver.IsTurning,Is.False);
             yield return PlayInput.Gesture(false);
+            var driverReturn = new ArmReturnProbe(view,glove);
             touch = float.PositiveInfinity;
             for (int i=0; i<28; ++i)
             {
                 yield return null;
+                driverReturn.Sample();
                 touch = Mathf.Min(touch,Gap(glove,driverDock));
                 Frame(i==12 ? "driver-seat" : null);
             }
             Assert.That(touch,Is.LessThan(.006f),"Driver released before reaching its cup");
+            Assert.That(Support(),Is.Zero,"Support persisted on the released screw");
             var pendant = GameObject.Find("Work light")?.GetComponent<Renderer>();
             PlayInput.Set(Keyboard.current.escapeKey,true);
             yield return null;

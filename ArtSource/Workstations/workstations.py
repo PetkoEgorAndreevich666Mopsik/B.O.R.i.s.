@@ -2,8 +2,9 @@
 blender -b --factory-startup --python-exit-code 1 -P ArtSource/Workstations/workstations.py
 Append -- --review DIRECTORY for a Cycles contact sheet and optional --qa PATH
 to the installed blender-asset-qa/scripts directory. No exports depend on it.
+Pass --entry after -- to build only Entry.fbx (09 and the baggage wall).
 """
-from math import sin, cos, pi, tau
+from math import sin, cos, pi, tau, atan2
 from pathlib import Path
 import random
 import runpy
@@ -29,6 +30,7 @@ coats = dict(oak='a28768',dark='5c4835',rim='9c7957',rubber='38383a',
              oxide='ab4029',bone='ddceac',green='365449',glass='778888',ink='315772',opal='fff5d2')
 coats.update(brass='bf9155',pad='33483e',slate='425a63',alloy='878684',linen='d3c2a2')
 coats.update(paper='dbbb87',felt='625653')
+coats.update(steelbody='aeaba5',workmat='393839')
 mats = {}
 
 def convert(p):
@@ -114,10 +116,22 @@ def finish(label):
             assert f.calc_area()>1e-10, (label,m,'face area',f.calc_area())
             f.smooth = True
             axis = max(range(3),key=lambda i: abs(f.normal[i]))
+            radial_skin = label=='Island' and m in ('dark','steelbody') and abs(f.normal.z)<.96
+            if radial_skin:
+                mid=f.calc_center_median()
+                angle=atan2(-mid.x,mid.y)
             for loop in f.loops:
                 x,z,y=loop.vert.co
-                coord = ((-z,y),(-x,y),(-x,-z))[axis]
-                loop[uv].uv = V(coord)*(.62 if m in ('oak','dark','rim') else 1.87)
+                if radial_skin:
+                    # Keep triangles at the cylindrical seam in the same UV tile.
+                    t=(atan2(-x,z)-angle+pi)%tau-pi+angle
+                    loop[uv].uv = (t/tau+.5,y) if m=='steelbody' else (4*t/tau,(y-.959)*.52+.435)
+                elif label=='Island' and m in ('dark','workmat'):
+                    scale=3.51 if m=='dark' else 2.04
+                    loop[uv].uv = (.5-x/scale,.5-z/scale)
+                else:
+                    coord = ((-z,y),(-x,y),(-x,-z))[axis]
+                    loop[uv].uv = V(coord)*(.62 if m in ('oak','dark','rim') else 1.87)
         name = label+'_'+m
         data = bpy.data.meshes.new(name)
         bm.to_mesh(data)
@@ -127,7 +141,7 @@ def finish(label):
         if m not in mats:
             mat = bpy.data.materials.new(m)
             mat.diffuse_color = (*[(c/255)**2.2 for c in bytes.fromhex(coats[m])],1)
-            mat.metallic = dict(nickel=.69,cast=.42,iron=.48,green=.25,alloy=.47,brass=.63).get(m,.04)
+            mat.metallic = dict(nickel=.69,cast=.42,iron=.48,green=.25,alloy=.47,brass=.63,steelbody=.72).get(m,.04)
             mat.roughness = dict(nickel=.34,green=.33,rubber=.74).get(m,.46)
             if not mat.node_tree:
                 mat.use_nodes = True
@@ -135,7 +149,7 @@ def finish(label):
             shader.inputs['Base Color'].default_value=mat.diffuse_color
             shader.inputs['Metallic'].default_value=mat.metallic
             shader.inputs['Roughness'].default_value=mat.roughness
-            if m=='glass':
+            if m in ('glass','sight'):
                 shader.inputs['Alpha'].default_value=.13
                 shader.inputs['Roughness'].default_value=.12
             if m=='opal':
@@ -160,52 +174,34 @@ def finish(label):
     print(label,sum(len(o.data.polygons) for o in batches),'triangles,',len(batches),'batches')
 
 def central():
-    # 1101 mm is shared with the functional surface in the prototype.
-    spin('dark',O,Y,[(.961,1.727),(.968,1.746),(.981,1.755),(1.078,1.755),(1.094,1.751),(1.101,1.742)],160)
-    spin('cast',O,Y,[(.925,1.644),(.934,1.676),(.951,1.687),(.963,1.687)],128)
-    # Raised black binding and a thin burnished line, not a moving turntable.
-    spin('rubber',O,Y,[(1.097,.917),(1.102,.917),(1.103,.912)],128)
-    spin('black',O,Y,[(1.100,.908),(1.104,.911),(1.108,.916),(1.108,.945),(1.101,.951)],128,True)
-    spin('nickel',O,Y,[(1.106,.922),(1.109,.925),(1.109,.935),(1.106,.938)],128,True)
-    spin('nickel',O,Y,[(.013,.69),(.021,.707),(.066,.707),(.073,.698),(.073,.54),(.085,.523),(.128,.523),
-                      (.131,.52),(.141,.52),(.144,.523),(.849,.523),(.854,.53),(.869,.53),(.88,.523),(.913,.605),(.917,.61)],112)
-    spin('cast',O,Y,[(0,.679),(.019,.682)],96)
-    spin('iron',O,Y,[(.905,.851),(.916,.879),(.93,.879)],96)
-    hoop('iron',(0,.082,0),X,Z,.536,.009,116)
-    hoop('black',(0,.136,0),X,Z,.52,.004,112)
-    hoop('black',(0,.858,0),X,Z,.527,.004,112)
-    spin('iron',O,Y,[(.033,.706),(.036,.709),(.054,.709),(.056,.706)],112,True)
-    spin('iron',O,Y,[(.758,.522),(.764,.536),(.789,.536),(.795,.522)],112,True)
-    for j in range(12):
-        a=(j+.5)*tau/12
-        d=radial(a)
-        t=V((cos(a),0,sin(a)))
-        fastener(d*.535+Y*.776,d,.011)
-        mesh('iron',[[d*r+Y*h+t*w for r,h in ((.516,.652),(.516,.914),(.756,.914),(.756,.889))]
-                     for w in (-.015,.015)],.005,seg=2)
-    # Curved inspection hatch with a perimeter seal, four screws and a vent bank.
-    for j in range(3):
-        origin=tau*j/3-.21
-        for m,r,half,top,base in (('black',.528,.292,.639,.288),('iron',.534,.277,.63,.298)):
-            mesh(m,[[radial(origin+half*(i/6-1))*radius+Y*y
-                     for radius,y in ((r-.008,base),(r,base),(r,top),(r-.008,top))] for i in range(13)])
-        for s in (-1,1):
-            d=radial(origin+s*.228)
-            for y in (.321,.603):
-                fastener(d*.533+Y*y,d,.011)
-        for i in range(5):
-            mesh('black',[[radial(origin+(.017*k))*radius+Y*(.366+.032*i+y)
-                           for radius,y in ((.532,0),(.535,0),(.535,.011),(.532,.011))] for k in range(-9,10)])
-    for k in range(16):
-        direction = radial((k+.5)*tau/16)
-        fastener(direction*.625+Y*.072,Y,.034)
-        fastener(direction*.742+Y*.907,-Y,.029)
+    # 03, final stationary design. Retain the working and transport datums.
+    runpy.run_path(str(Path(__file__).with_name('pedestal.py')),init_globals=globals())
+    # A round-over above and a tucked-under cove leave a substantial flat edge.
+    spin('dark',O,Y,[(.959,1.681),(.959,1.723),(.960,1.733),(.964,1.741),
+         (.970,1.748),(.978,1.753),(.986,1.755),(1.078,1.755),
+         (1.085,1.754),(1.092,1.751),(1.0968,1.746),(1.100,1.740),
+         (1.101,1.734),(1.101,1.721)],224)
+    # Short nicks at the arris, with long stretches of intact oil finish.
+    # Keep the same seeded samples for the subsequent left-wall recipes.
     for k in range(220):
-        # A hand-worn lip, broken up into shallow chips of exposed endgrain.
         a=(k+rng.uniform(.0,.3))*tau/220
         arc=rng.uniform(.0017,.018)
         h=rng.uniform(.0016,.0053)
-        mesh('rim',[[radial(t)*r+Y*y for r,y in ((1.7516,1.094),(1.7535,1.094-h),(1.749,1.094-h))] for t in (a,a+arc)])
+        if sin(a*9.0-.38)+.9*cos(a*21.0)+.5*sin(43*a)<.34:
+            continue
+        mesh('rim',[[radial(t)*r+Y*y for r,y in ((1.7492,1.0945),(1.753,1.093-h*w),
+                                                   (1.747,1.092-h*w))]
+                     for t,w in ((a,.04),(a+arc*.45,1),(a+arc,.17))])
+    # Thin inset fixed mat, with a proud rolled lip and a compression groove.
+    # No metallic index ring, turntable, notches or graspable lever.
+    spin('workmat',O,Y,[(1.098,.928),(1.102,.937),(1.103,.932),
+          (1.103,.909),(1.103,.892)],192)
+    spin('rubber',O,Y,[(1.099,.919),(1.102,.919),(1.1038,.922),(1.104,.926),
+          (1.1036,.928),(1.1055,.930),(1.107,.932),(1.1073,.939),
+          (1.1064,.942),(1.104,.945),(1.101,.947),(1.100,.947)],192,True)
+    # Reinforcement against warping stays inboard of the moving A-02 cassette.
+    spin('iron',O,Y,[(.958,1.065),(.946,1.065),(.943,1.068),(.943,1.079),
+                     (.946,1.082),(.961,1.082)],144,True)
     finish('Island')
 
 def left_wall():
@@ -241,12 +237,21 @@ def entry():
     box('iron',(0,.128,-.358),(.8,.033,.036),.003)
     finish('Settle')
 
-central()
-left_wall()
-entry()
+entry_only = '--entry' in sys.argv
+if entry_only:
+    coats.update(hide='70432e',wool='273444',jacket='c18732',zinc='9a968e',carbon='464445',
+                 vermilion='b94126',patina='696461',seal='222126',sight='3f4649')
+    for recipe in ('arrival','casecart','portal'):
+        runpy.run_path(str(Path(__file__).with_name(recipe+'.py')),init_globals=globals())
+        assert not P, 'Unassigned material in '+recipe
+else:
+    central()
+    left_wall()
+    entry()
 bpy.context.view_layer.update()
 assert sum(len(ob.data.polygons) for ob in scene.objects) < 195000
-bpy.ops.export_scene.fbx(filepath=str(out/'Joinery.fbx'),object_types={'MESH'},axis_forward='-Z',axis_up='Y',
+asset = 'Entry.fbx' if entry_only else 'Joinery.fbx'
+bpy.ops.export_scene.fbx(filepath=str(out/asset),object_types={'MESH'},axis_forward='-Z',axis_up='Y',
                         apply_unit_scale=True,apply_scale_options='FBX_SCALE_UNITS',
                         use_space_transform=True,bake_space_transform=True,
                         mesh_smooth_type='FACE',use_triangles=True,add_leaf_bones=False,bake_anim=False)
@@ -274,6 +279,52 @@ if '--qa' in sys.argv:
 
 if review:
     review.mkdir(parents=True,exist_ok=True)
+    if '--island' in sys.argv:
+        # Match BenchFinishes in Cycles, after export. The west wall shares
+        # the original dark material, so change only the island's slots.
+        for slot,map_name,tint,contrast,metal,relief in (
+                ('dark','BenchOak',(68,45,35),5.4,0,.00063),
+                ('workmat','BenchMat',(29,32,35),2.2,0,.00039),
+                ('steelbody','BenchSteel',(208,202,196),2.8,.53,.00019)):
+            mat=mats[slot].copy()
+            bpy.data.objects['Island_'+slot].data.materials[0]=mat
+            nodes=mat.node_tree.nodes
+            link=mat.node_tree.links.new
+            shader=next(n for n in nodes if n.type=='BSDF_PRINCIPLED')
+            shader.inputs['Metallic'].default_value=metal
+            if slot=='workmat':
+                shader.inputs['Specular IOR Level'].default_value=.18
+            image=nodes.new('ShaderNodeTexImage')
+            image.image=bpy.data.images.load(str(out/(map_name+'.png')))
+            image.image.colorspace_settings.name='Non-Color'
+            rgb=nodes.new('ShaderNodeSeparateColor')
+            link(image.outputs['Color'],rgb.inputs[0])
+
+            # Base colour * exp2((R - .5) * contrast), roughness = 1 - G.
+            exponent=nodes.new('ShaderNodeMath')
+            exponent.operation='MULTIPLY_ADD'
+            link(rgb.outputs[0],exponent.inputs[0])
+            exponent.inputs[1].default_value=contrast
+            exponent.inputs[2].default_value=-.5*contrast
+            gain=nodes.new('ShaderNodeMath')
+            gain.operation='POWER'
+            gain.inputs[0].default_value=2
+            link(exponent.outputs[0],gain.inputs[1])
+            color=nodes.new('ShaderNodeVectorMath')
+            color.operation='SCALE'
+            color.inputs[0].default_value=[((c/255+.055)/1.055)**2.4 for c in tint]
+            link(gain.outputs[0],color.inputs['Scale'])
+            link(color.outputs[0],shader.inputs['Base Color'])
+            rough=nodes.new('ShaderNodeMath')
+            rough.operation='SUBTRACT'
+            rough.inputs[0].default_value=1
+            link(rgb.outputs[1],rough.inputs[1])
+            link(rough.outputs[0],shader.inputs['Roughness'])
+            bump=nodes.new('ShaderNodeBump')
+            bump.inputs['Distance'].default_value=relief
+            link(rgb.outputs[2],bump.inputs['Height'])
+            link(bump.outputs['Normal'],shader.inputs['Normal'])
+
     scene.world=bpy.data.worlds.new("Workshop bounce")
     if not scene.world.node_tree:
         scene.world.use_nodes=True
@@ -317,16 +368,31 @@ if review:
     scene.render.resolution_y=768
     scene.render.resolution_percentage=100
     scene.view_settings.exposure=-.54
+    if entry_only:
+        for key,location in (('Handle',(-.179,1.173,0)),('Crank',(-.601,1.115,.134))):
+            for ob in assemblies[key]:ob.location=V(convert(location))
+    leaf_groups={'Jamb','Panel','Wing','Clamp','Lower','Upper','Handle','Crank','Ground'}
     for name,visible,pos,target,lens in (
+        ('door',leaf_groups,(.88,1.66,3.932),(0,1.357,0),28),
+        ('hall',leaf_groups,(-.81,1.582,-3.907),(0,1.336,0),28),
+        ('lock',leaf_groups,(-.87,1.293,1.12),(-.28,1.164,0),51),
+        ('cart',{'Cart','Ground'},(.72,.906,-1.592),(0,.401,0),39),
+        ('set',{'Hooks','Settle','Ground','Back'},(.912,1.57,-3.57),(0,1.133,-.18),29),
         ('workbench',{'Island','Ground','Back'},(-1.02,2.25,-5.164),(0,.756,-.09),45),
         ('bearing',{'Island','Ground','Back'},(-.62,.59,-2.82),(0,.455,-.01),47),
+        ('bolts',{'Island','Ground','Back'},(-1.15,.374,-1.22),(-.368,.105,-.51),46),
+        ('binding',{'Island','Ground','Back'},(-.843,1.565,-2.26),(-.539,1.11,-1.17),49),
         ('stores',{'Stock','Reserve','Back','Ground'},(-1.4,1.775,-4.86),(0,1.352,-.53),35),
         ('shelf',{'Station','Fitout','Back','Ground'},(-.78,1.79,-2.15),(-1.22,1.367,-.65),51),
         ('joinery',{'Station','Back','Ground'},(-.46,1.548,-5.155),(.015,1.103,-.47),38),
         ('fitout',{'Station','Fitout','Back','Ground'},(.675,1.702,-5.291),(.04,1.064,-.48),37),
         ('mechanics',{'Station','Fitout','Back','Ground'},(-.127,1.75,-3.35),(.644,1.425,-.45),47),
         ('hooks',{'Hooks','Settle','Back','Ground'},(-.62,1.4,-3.75),(0,.906,-.13),36)):
-        if '--west' in sys.argv and name in ('workbench','bearing','hooks'):
+        if entry_only != (name in ('door','hall','lock','cart','set')):
+            continue
+        if '--island' in sys.argv and 'Island' not in visible:
+            continue
+        if '--west' in sys.argv and ('Island' in visible or name=='hooks'):
             continue
         shade.hide_render='Fitout' not in visible
         if 'Fitout' in visible:
@@ -334,7 +400,7 @@ if review:
         for label,objects in assemblies.items():
             for ob in objects:
                 ob.hide_render=label not in visible
-        assemblies['Back'][0].location=V(convert((0,0,2.451 if 'Island' in visible else 0)))
+        assemblies['Back'][0].location=V(convert((0,0,2.451 if 'Island' in visible else .023 if entry_only else 0)))
         cam.data.lens=lens
         place(cam,pos,target)
         scene.render.filepath=str(review/(name+'.png'))

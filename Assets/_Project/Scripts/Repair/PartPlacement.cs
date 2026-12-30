@@ -223,18 +223,23 @@ namespace BORis
             if (Quaternion.Angle(part.transform.rotation, pose.rotation) > 20f)
             {
                 float clearance = Vector3.Dot(a.position - part.transform.position, a.forward);
-                if (clearance < .53f)
+                // With the body tilted, lifting vertically all the way to
+                // turning height sends the tray-side grip past the eye.
+                // Clear the rim flat, then gain the remaining height while
+                // moving towards the guides. Still sweep every intermediate pose.
+                bool fromTray = a.forward.y < -.45f;
+                float rim = fromTray ? .22f : .53f;
+                if (clearance < rim)
                 {
                     var lift = part.transform.position;
-                    lift += (a.forward.y < -.45f ? Vector3.up : -a.forward) * (.56f - clearance);
+                    lift += fromTray ? Vector3.up * ((rim + .01f - clearance) / -a.forward.y)
+                        : -a.forward * (.56f - clearance);
                     Move(new Pose(lift, part.transform.rotation));
                 }
                 else
                 {
-                    // Make lateral progress during the turn without letting the
-                    // leading corner dive through the case.
                     Vector3 above = pose.position - a.forward * (.56f - RepairPart.RailGap);
-                    Move(new Pose(above, pose.rotation));
+                    Move(new Pose(above, clearance < .40f ? part.transform.rotation : pose.rotation));
                 }
                 return false;
             }

@@ -39,22 +39,28 @@ namespace BORis
             age=10;
         }
 
-        public float Apply(float storm,float snow,float wet)
+        internal static float Local(float storm,float snow) =>
+            Mathf.SmoothStep(0,1,Mathf.InverseLerp(.405f,.927f,storm))
+            *(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,.55f,snow)));
+
+        public float Apply(float storm,float snow,float wet,float fog,float dt)
         {
             float Liquid(float a,float b)=>Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,storm))*(1-snow);
             float t=Time.time;
             float gust=.5f+.22f*Mathf.Sin(t*1.06f)+.17f*Mathf.Sin(t*.639f+2.15f)+.11f*Mathf.Sin(t*2.42f);
             float gale=Liquid(.86f,.999f);
-            float near=Liquid(.405f,.927f);
-            float far=Liquid(.285f,.72f);
+            float near=Local(storm,snow);
+            // A dry mist bank carries .31 wind even as its last veil lifts.
+            // Start at zero there, before deciding which layers to draw.
+            float far=Liquid(.31f,.70f)*Mathf.Clamp01(1-4*fog);
             float wind=1.05f+1.39f*storm+gale*2.06f+(.48f+1.6f*gale)*gust;
             float residual=wet*(1-snow);
             // One event drives clouds, droplets, sea and indoor bounce.
             // Space strokes well apart. No rapid full-screen flashing.
-            age+=Time.deltaTime;
+            age+=dt;
             if(storm>.92f && snow<.1f)
             {
-                charge+=Time.deltaTime*gale;
+                charge+=dt*gale;
                 if(charge>=interval)
                 {
                     seed=Mathf.Repeat(seed*1.7123f+3.059f,23);
@@ -67,7 +73,9 @@ namespace BORis
             float pulse=age<1.8f ? Mathf.Exp(-4.7f*age)*gale*.73f : 0;
             Shader.SetGlobalVector(Rain,new Vector4(near,gale,wind,residual));
             Shader.SetGlobalVector(Squall,new Vector4(azimuth,seed,far,gust));
-            if(renderer)renderer.enabled=near>.002f || residual>.12f || far>.02f;
+            // The fog front already condenses and clears over 25 seconds.
+            // Only the rail collects dew. Keep the rain/runoff film dry.
+            if(renderer)renderer.enabled=near>.001f || residual>.12f || far>.001f || (fog>.24f && snow<.5f);
             return pulse;
         }
 

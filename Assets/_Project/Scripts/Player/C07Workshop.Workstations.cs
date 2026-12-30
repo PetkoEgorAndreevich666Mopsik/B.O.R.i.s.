@@ -7,6 +7,7 @@ namespace BORis
     internal sealed partial class C07Workshop
     {
         Transform fineEquipment, entranceSeat, slidingBoard, boardWheelLeft, boardWheelRight, reserve;
+        Transform spareGuides;
         Collider boardHandle, taskControl;
         Light taskPool;
         Renderer taskBulb;
@@ -90,11 +91,18 @@ namespace BORis
             reserve = new GameObject("Пополнение склада • C-07").transform;
             reserve.SetParent(stores,false);
             var finish = JoineryFinishes();
+            var benchFinish = BenchFinishes(finish);
+            PrepareEntry(finish);
+            if (HasEntry)
+            {
+                AttachEntry("Hooks",hooks);
+                AttachEntry("Settle",entranceSeat);
+            }
             foreach(var part in joineryParts)
             {
                 string id = part.name;
                 int mark = id.IndexOf('_');
-                if (mark < 1 || !finish.TryGetValue(id.Substring(mark+1),out var paint)) continue;
+                if (mark < 1) continue;
                 Transform parent = id.Substring(0,mark) switch
                 {
                     "Island" => island, "Station" => station,
@@ -104,6 +112,9 @@ namespace BORis
                     "Hooks" => hooks, "Settle" => entranceSeat, _ => null
                 };
                 if (!parent) continue;
+                if (HasEntry && (parent == hooks || parent == entranceSeat)) continue;
+                var palette = parent == island ? benchFinish : finish;
+                if (!palette.TryGetValue(id.Substring(mark+1),out var paint)) continue;
                 var batch = new GameObject(id,typeof(MeshFilter),typeof(MeshRenderer));
                 batch.transform.SetParent(parent,false);
                 if (parent == boardWheelLeft || parent == boardWheelRight)
@@ -198,9 +209,59 @@ namespace BORis
             };
         }
 
+        Dictionary<string,Material> BenchFinishes(Dictionary<string,Material> shared)
+        {
+            // Keep the island's metric UVs and packed maps independent of the wall furniture.
+            var palette = new Dictionary<string,Material>(shared);
+            var shader = Resources.Load<Shader>("C07Workstations/BenchFinish");
+            void Surface(string slot, string map, string label, Color32 tint, int mode,
+                float relief, float contrast, float metal, string fallback)
+            {
+                var pack = Resources.Load<Texture2D>("C07Workstations/"+map);
+                if (!shader || !shader.isSupported || !pack)
+                {
+                    palette[slot] = shared[fallback];
+                    return;
+                }
+                var surface = new Material(shader) { name = label };
+                surface.SetTexture("_BaseMap",pack);
+                surface.SetColor("_BaseColor",tint);
+                surface.SetFloat("_Finish",mode);
+                surface.SetFloat("_Strength",relief);
+                surface.SetFloat("_Contrast",contrast);
+                surface.SetFloat("_Metallic",metal);
+                owned.Add(surface);
+                palette[slot] = surface;
+            }
+            Surface("dark","BenchOak","Дуб под маслом • 03",new(68,45,35,255),0,.37f,5.4f,0,"dark");
+            Surface("workmat","BenchMat","Рабочий коврик • 03",new(29,32,35,255),1,.29f,2.2f,0,"rubber");
+            Surface("steelbody","BenchSteel","Шлифованный цилиндр • 03",new(208,202,196,255),2,.19f,2.8f,.53f,"nickel");
+            palette["rim"] = Paint("Износ дуба • 03",0x815336,0,.36f);
+            return palette;
+        }
+
         void FitRoundBench(Transform bench)
         {
-            // The original surface and all interaction anchors stay in place.
+            // Keep the feet, pickup and parcel outline on the flat oak, clear
+            // of both the raised mat rim and the rolled edge of the island.
+            var solderBase = new Vector3(1.16f,1.101f,.62f);
+            var station = bench.Find("SolderingStationInstalled");
+            var destination = bench.Find("SolderingStationPreview");
+            if (station) station.localPosition = solderBase;
+            if (destination) destination.localPosition = solderBase;
+
+            var drive = bench.Find("DriveTestStand");
+            if (drive)
+            {
+                // The former rectangle let the stand straddle the raised mat.
+                // Move the drive socket and spindle with their complete base.
+                drive.localPosition = new(-1.13f,1.141f,-.72f);
+                var bounds = drive.GetComponent<BoxCollider>();
+                bounds.center = new(0,.0425f,0);
+                bounds.size = new(.61f,.165f,.34f);
+            }
+
+            // Keep the original working surface and robot anchors in place.
             // The rectangular trim and both placeholder pedestals are hidden.
             var model = bench.Find("WorkbenchModel/BlenderMesh");
             model.GetComponent<Renderer>().enabled = false;
@@ -221,14 +282,14 @@ namespace BORis
             foreach(int side in new[]{-1,1})
             {
                 var point = spring+new Vector3(.394f*side,0,.29f);
-                Box(graphite,point,new(.039f,.245f,.565f));
-                Box(steel,point-Vector3.up*.064f,new(.035f,.024f,.571f));
+                Fillet(graphite,point,new(.039f,.245f,.565f),.004f);
+                Fillet(steel,point-Vector3.up*.064f,new(.035f,.024f,.571f),.003f);
             }
-            Box(graphite,spring+new Vector3(0,.117f,.297f),new(.824f,.061f,.575f));
-            Box(iron,spring+new Vector3(0,-.117f,.297f),new(.824f,.023f,.575f));
-            var slides = Node("Крепление А-02",trim.position);
-            slides.rotation = trim.rotation;
-            Flush(slides);
+            Fillet(graphite,spring+new Vector3(0,.1265f,.297f),new(.824f,.080f,.575f),.006f);
+            Fillet(iron,spring+new Vector3(0,-.117f,.297f),new(.824f,.023f,.575f),.004f);
+            spareGuides = Node("Крепление А-02",trim.position);
+            spareGuides.rotation = trim.rotation;
+            Flush(spareGuides);
 
             // RobotTransport and RepairPart cache these original colliders.
             // Inscribe their boxes inside the new perimeter without changing
@@ -263,11 +324,59 @@ namespace BORis
             apron.sharedMesh = hull;
         }
 
+        // Prepare creates the working drawer after the room is built. Attach
+        // the new skin to the moving tray, retaining the original pull and wells.
+        void DressSpareDrawer(Transform drawer)
+        {
+            var face = drawer.Find("Tool drawer");
+            var handle = drawer.Find("Handle");
+            if (!face || !handle) return;
+            face.GetComponent<Renderer>().enabled = false;
+            handle.GetComponent<Renderer>().enabled = false;
+            var enamel = Paint("А-02 • вишнёвая эмаль",0x843e32,.22f,.4f);
+            enamel.SetTexture("_BaseMap",Resources.Load<Texture2D>("C07Console/Enamel"));
+            Fillet(enamel,Vector3.zero,new(.774f,.190f,.044f),.008f);
+            Fillet(enamel,new(0,.003f,-.022f),new(.727f,.144f,.005f),.002f);
+            Fillet(iron,new(-.28f,0,-.024f),new(.148f,.067f,.008f),.003f);
+            foreach (int side in new[]{-1,1})
+            {
+                var root = new Vector3(.132f*side,.022f,-.026f);
+                Fillet(steel,root,new(.036f,.072f,.008f),.003f);
+                Fillet(steel,root+Vector3.back*.021f,new(.022f,.029f,.043f),.005f);
+                foreach (int end in new[]{-1,1})
+                {
+                    var bolt = root+Vector3.up*(.025f*end);
+                    Tube(iron,bolt,bolt+Vector3.back*.006f,.005f,6);
+                    var stud = new Vector3(.371f*side,.076f*end,-.022f);
+                    Tube(steel,stud,stud+Vector3.back*.003f,.006f,12,.004f);
+                }
+            }
+            Fillet(steel,new(0,.022f,-.064f),new(.287f,.031f,.021f),.008f);
+            Fillet(shadow,new(0,.022f,-.064f),new(.217f,.033f,.023f),.008f);
+            Flush(drawer);
+        }
+
         IEnumerator AfterFirstRepairs()
         {
             while (session && !session.IsProgressReady) yield return null;
-            if (session) MountGangway();
-            if (!session || dressingPreview) yield break;
+            if (!session) yield break;
+            MountGangway();
+            var drawer = session.BenchTarget.parent.Find("Joinery/A-02");
+            if (drawer) DressSpareDrawer(drawer);
+            // The first delivery unlocks A-02. Bob can also start directly from a
+            // checkpoint with no completed orders, so keep his spare parts available.
+            if (drawer && session.CompletedOrders == 0 && !session.RequiresSpareDrive &&
+                (session.IsIntroductionPending || (session.ActiveOrder ?? session.OfferedOrder)?.OrderId == "A-001"))
+            {
+                drawer.gameObject.SetActive(false);
+                spareGuides.gameObject.SetActive(false);
+                while (session && session.CompletedOrders == 0 && !session.RequiresSpareDrive)
+                    yield return null;
+                if (!session || !drawer) yield break;
+                drawer.gameObject.SetActive(true);
+                spareGuides.gameObject.SetActive(true);
+            }
+            if (dressingPreview) yield break;
             while (session && session.CompletedOrders == 0 && !dressingPreview) yield return null;
             if (session && !dressingPreview) SetJoineryState(true);
         }
@@ -277,6 +386,7 @@ namespace BORis
             fineEquipment.gameObject.SetActive(equipped);
             reserve.gameObject.SetActive(equipped);
             entranceSeat.gameObject.SetActive(equipped);
+            if (equipped && session.Arrival) session.Arrival.ParkStand();
             taskOn = equipped;
             SetTaskLight();
         }
@@ -322,7 +432,7 @@ namespace BORis
                 // Two diagonal webs transmit the load into the apron.
                 Tube(iron,new(-.302f,-.232f,z),new(-.073f,-.325f,z),.017f,10);
                 Tube(iron,new(-.073f,-.325f,z),new(-.073f,-.221f,z),.017f,10);
-                Box(graphite,new(-.313f,-.232f,z),new(.102f,.033f,.076f));
+                Fillet(graphite,new(-.313f,-.222f,z),new(.102f,.053f,.076f),.005f);
             }
             Flush(mount);
         }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -32,6 +33,31 @@ namespace BORis
 
         public float SeaLevel { get; private set; } = -1;
         internal float WakeAge => Time.time - wakeTime;
+        static readonly int ShoalId=Shader.PropertyToID("_ShoalCast");
+        static readonly int CrabId=Shader.PropertyToID("_CrabContact");
+        List<(Vector3 a,Vector3 b,Vector3 c)> ledge;
+        internal float LedgeHeight(Vector3 p)
+        {
+            float y=-3;
+            foreach(var (a,b,c) in ledge)
+            {
+                float det=b.x*c.z-b.z*c.x;
+                if(Mathf.Abs(det)<.0000001f) continue;
+                Vector3 d=p-a;
+                float u=(d.x*c.z-d.z*c.x)/det;
+                float v=(b.x*d.z-b.z*d.x)/det;
+                if(u>=-.0001f && v>=-.0001f && u+v<=1.0001f)
+                    y=Mathf.Max(y,a.y+b.y*u+c.y*v);
+            }
+            return y;
+        }
+
+        internal void ShadePool(Vector4[] swimmers,Vector3 contact)
+        {
+            if(!stone) return;
+            if(swimmers!=null) stone.SetVectorArray(ShoalId,swimmers);
+            stone.SetVector(CrabId,new Vector4(contact.x,contact.y,contact.z,swimmers!=null ? 1 : 0));
+        }
 
         internal void Passage(float delaySeconds) => wakeTime = Time.time + Mathf.Max(0, delaySeconds);
 
@@ -90,7 +116,9 @@ namespace BORis
 
             session = FindAnyObjectByType<WorkshopSession>();
             TryGetComponent(out harbour);
-            shore = new TideShore().Build(out shelf);
+            var rocks=new TideShore();
+            shore=rocks.Build(out shelf);
+            ledge=rocks.ledge;
             ocean = WaterGrid();
             stone = new Material(cliffShader) { name = "Salt, basalt and weed" };
             water = new Material(seaShader) { name = "C-07 nearshore and deep channel" };
@@ -144,6 +172,14 @@ namespace BORis
                 surface.shadowCastingMode = ShadowCastingMode.Off;
                 return item;
             }
+        }
+
+        // Both components are installed in CoastalWeather.Start, water first.
+        // Wait for the sky's Awake before sharing its imported distance field.
+        void Start()
+        {
+            if (water && TryGetComponent(out CoastArchitecture facade))
+                facade.BindMaritime(water);
         }
 
         void LateUpdate()

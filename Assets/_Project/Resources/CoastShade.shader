@@ -29,6 +29,9 @@ Shader "Hidden/BORis/Cloud light"
             TEXTURE3D(_CloudVolume); SAMPLER(sampler_CloudVolume);
             float4 _BorisSky, _BorisMoon, _BorisAir, _BorisCoast;
             float3 _BorisSun, _Center, _Across, _Up;
+            float _Lunar;
+            // At the solar disc only the overhead layer casts a shadow.
+            static const float4 _BorisCumulusScale=0;
             #include "../Art/CoastalSky.hlsl"
             float4 trace(Vertex i):SV_Target
             {
@@ -36,7 +39,17 @@ Shader "Hidden/BORis/Cloud light"
                 float morning=smoothstep(.02,.195,sun.y)*smoothstep(.05,.6,-sun.z);
                 float3 scatter;
                 float high,belt;
-                float trans=cloudBank(origin,sun,morning,1,0,0,scatter,high,belt);
+                float3 dir=sun;
+                if(_Lunar>.5)
+                {
+                    origin=_Center;
+                    float3 axis=_BorisMoon.xyz;
+                    float3 right=normalize(cross(NorthPole,axis));
+                    float2 shift=(i.uv-.5)*1.76*LunarRadius;
+                    dir=normalize(axis+right*shift.x+cross(axis,right)*shift.y);
+                }
+                float trans=cloudBank(origin,dir,morning,1,0,0,scatter,high,belt);
+                if(_Lunar>.5) trans=NightTransmission(dir.y,trans,high);
                 return trans.xxxx;
             }
             ENDHLSL

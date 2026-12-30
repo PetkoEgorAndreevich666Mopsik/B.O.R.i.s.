@@ -9,12 +9,17 @@ float4 _BorisMoon;
 float4 _BorisCoast; // lunar days, lantern facing us, fog, local hour
 float4 _BorisAir;   // residual wetness, snow, sidereal angle, lightning
 
+// TideNotch also compiles the wave functions outside any camera pass.
+#if !defined(SHADER_STAGE_COMPUTE)
 #include "../Art/MarineAir.hlsl"
 
 float3 SeaHaze(float3 ray)
 {
-    return lerp(MarineRim(ray,_BorisSun.xyz),MarineFog(),_BorisCoast.z);
+    return MarineVeil(ray,MarineRim(ray,_BorisSun.xyz));
 }
+#else
+float4 _BorisFront;
+#endif
 
 float4 Tile(float2 uv)
 {

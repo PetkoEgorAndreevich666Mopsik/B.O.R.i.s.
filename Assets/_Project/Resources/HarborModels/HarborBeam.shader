@@ -50,7 +50,10 @@ Shader "BORis/Harbour beam"
                 float scatter = .031 + .29*moisture;
                 float loss = .038 + .038*fog;
                 float falloff = (1-smoothstep(9,69,i.local.z)) / (1+i.local.z*loss);
-                float attenuation = exp2(-length(eye-i.local)*(.017*fog+.004*_BorisWinter.x));
+                float3 pointWS=TransformObjectToWorld(i.local);
+                float dist=length(eye-i.local);
+                float attenuation = exp2(-dist*.004*_BorisWinter.x)
+                    * exp(-.5*BankDepth(_WorldSpaceCameraPos,pointWS,dist));
                 float core = chord*chord;
                 float forward = .77+.63*saturate(d.z);
                 float3 hue = lerp(float3(1,.642,.271),float3(1,.78,.51),moisture);

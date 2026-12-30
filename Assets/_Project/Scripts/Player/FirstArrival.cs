@@ -11,7 +11,7 @@ namespace BORis
         {
             public bool visited, caseOpen, tabletTaken, connected, messageSeen, messageRead;
             public bool packedByHand, photoTaken, leaseTaken, keyTaken, caseCarried, unlocked, casePlaced, buzzPending;
-            public bool photoHanging;
+            public bool photoHanging, serviceWingOpen;
             public int isolatedFeeds, suspendedLights;
             public string panelInk, boardInk;
         }
@@ -26,7 +26,6 @@ namespace BORis
         Page page;
         CursorLockMode previousCursor;
         bool previousVisibility;
-        AudioSource lift;
         int changedFrame = -1;
         bool inRoom => state.casePlaced;
         float elapsed, opening;

@@ -10,8 +10,12 @@ namespace BORis
     {
         readonly List<(GameObject item, Mesh mesh)> combinedObjects = new();
         readonly List<MeshRenderer> sources = new();
-        readonly List<(MeshRenderer renderer, ShadowCastingMode shadows)> exterior = new();
-        readonly List<(MeshRenderer renderer, ShadowCastingMode shadows)> interior = new();
+        readonly List<(Renderer renderer, ShadowCastingMode shadows)> exterior = new();
+        readonly List<(Renderer renderer, ShadowCastingMode shadows)> interior = new();
+        // The whole west opening including the moving leaf, with extra
+        // clearance on every side for the frame and the oblique view.
+        static readonly Bounds Window = new(new(1.1f, 2, 3), new(12.5f, 5, .65f));
+        readonly Plane[] frustum = new Plane[6];
         readonly WorkshopOpening opening;
         readonly Transform entrance, glazing;
         bool outsideHidden, roomHidden;
@@ -30,10 +34,21 @@ namespace BORis
             var coast = root.Find("Ocean frontage");
             Combine(coast.Find("Factory"), true);
             Combine(coast.Find("Landing"), true);
-            foreach (var renderer in coast.GetComponentsInChildren<MeshRenderer>())
-                if (renderer.enabled && renderer.name != "Dusk")
-                    exterior.Add((renderer, renderer.shadowCastingMode));
+            RegisterExterior(coast);
             RenderPipelineManager.beginCameraRendering += BeforeRender;
+        }
+
+        // Some weather layers start disabled. The birds, fish and ships
+        // start inactive. Leave enabled and activeSelf to their own clocks.
+        public void RegisterExterior(Transform root)
+        {
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (renderer.forceRenderingOff || renderer.name == "Dusk") continue;
+                var shadows = renderer.shadowCastingMode;
+                exterior.Add((renderer, shadows));
+                if (outsideHidden) SetHidden(renderer, shadows, true);
+            }
         }
 
         void Combine(Transform section, bool outside)
@@ -99,29 +114,41 @@ namespace BORis
             // Restore the scenery for editor and reflection cameras. Leave clearance
             // for the swinging door, curtain folds and the scripted fly-through.
             bool gameplay = camera.cameraType == CameraType.Game;
-            bool corridor = gameplay && entrance && z < entrance.position.z - .35f && opening.EntryDoor.OpenFraction == 0;
-            bool curtains = gameplay && glazing && z < glazing.position.z - .75f && opening.CurtainProgress == 0;
+            bool corridor = gameplay && entrance && z < entrance.position.z - .35f && opening.EntryDoor.BlocksView(camera);
+            bool hidden = corridor;
+            if (!hidden && gameplay && glazing && z < glazing.position.z - .75f)
+            {
+                hidden = opening.CurtainProgress == 0;
+                if (!hidden)
+                {
+                    GeometryUtility.CalculateFrustumPlanes(camera, frustum);
+                    hidden = !GeometryUtility.TestPlanesAABB(frustum, Window);
+                }
+            }
             SetHidden(interior, corridor, ref roomHidden);
-            SetHidden(exterior, corridor || curtains, ref outsideHidden);
+            SetHidden(exterior, hidden, ref outsideHidden);
         }
 
-        static void SetHidden(List<(MeshRenderer renderer, ShadowCastingMode shadows)> group,
+        static void SetHidden(List<(Renderer renderer, ShadowCastingMode shadows)> group,
             bool hide, ref bool hidden)
         {
             if (hidden == hide) return;
             hidden = hide;
             foreach (var (renderer, shadows) in group)
-            {
-                if (!renderer) continue;
-                if (shadows == ShadowCastingMode.Off) renderer.forceRenderingOff = hide;
-                else renderer.shadowCastingMode = hide ? ShadowCastingMode.ShadowsOnly : shadows;
-            }
+                if (renderer) SetHidden(renderer, shadows, hide);
+        }
+
+        static void SetHidden(Renderer renderer, ShadowCastingMode shadows, bool hide)
+        {
+            if (shadows == ShadowCastingMode.Off) renderer.forceRenderingOff = hide;
+            else renderer.shadowCastingMode = hide ? ShadowCastingMode.ShadowsOnly : shadows;
         }
 
         public void Dispose()
         {
             RenderPipelineManager.beginCameraRendering -= BeforeRender;
             SetHidden(exterior, false, ref outsideHidden);
+            SetHidden(interior, false, ref roomHidden);
             foreach (var source in sources)
                 if (source) source.enabled = true;
             foreach (var (item, mesh) in combinedObjects)

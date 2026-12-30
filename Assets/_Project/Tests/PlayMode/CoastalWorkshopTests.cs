@@ -66,7 +66,9 @@ public sealed partial class CoastalWorkshopTests
             yield return Sample("sunset_gallery",new(4.5f,1.65f,6.1f),117,-28);
         }
         yield return KeyStroke(Key.F6);
+        Assert.That(sky.Current.front,Is.EqualTo(1),"first F6 advances one forecast");
         yield return KeyStroke(Key.F6);
+        Assert.That(sky.Current.front,Is.EqualTo(2),"second F6 reaches the rain front");
         Assert.That(sky.Storm, Is.InRange(.001f,.85f), "Changing fronts should blend the rain in.");
         yield return new WaitForSeconds(1.3f);
         Assert.That(sky.Storm, Is.GreaterThan(.8f));
@@ -107,9 +109,11 @@ public sealed partial class CoastalWorkshopTests
         IEnumerator KeyStroke(Key key,float hold=.12f)
         {
             var button=Keyboard.current[key];
-            input.Press(button,queueEventOnly:true);
-            yield return new WaitForSecondsRealtime(hold);
-            input.Release(button,queueEventOnly:true);
+            // Use gameplay updates for both edges and the same clock as
+            // the held N key, even when the editor is busy importing.
+            PlayInput.Set(button,true);
+            yield return new WaitForSeconds(hold);
+            PlayInput.Set(button,false);
             yield return null;
             yield return null;
         }

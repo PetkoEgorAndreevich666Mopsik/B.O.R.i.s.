@@ -111,8 +111,7 @@ namespace BORis
             var owner=Group(habitat,"Island line");
             crossing=owner.gameObject.AddComponent<EveningFerry>();
             packet=crossing.OpenLine(owner,PacketPaint());
-            FitPacket(packet,vesselPaint);
-            FerryWake();
+            FitCrossing(packet);
         }
 
         Material PacketPaint()
@@ -126,8 +125,18 @@ namespace BORis
         internal void PrepareStoryShip(Transform ship)
         {
             storyShip=ship;
+            FitCrossing(ship);
+        }
+
+        void FitCrossing(Transform ship)
+        {
             FitPacket(ship,PacketPaint());
-            FerryWake();
+            weather.RegisterExterior(ship);
+            if (!ferryFoam)
+            {
+                FerryWake();
+                weather.RegisterExterior(ferryFoam);
+            }
         }
 
         // This passage runs only when the first evening's story clock advances.
@@ -541,7 +550,7 @@ namespace BORis
         {
             // Trim changes with the weight of the crate on the aft deck.
             float heel=.64f*Sin(.29f*along)*(reverse?-1:1);
-            var sea=MotorboatPassing ? LaunchSwell(ref launch,weather.Storm,time) : Quaternion.identity;
+            var sea=MotorboatPassing ? LaunchSwell(ref launch,weather.Swell,time) : Quaternion.identity;
             return sea*Quaternion.Euler(heel,course,reverse?.16f:.91f);
         }
 

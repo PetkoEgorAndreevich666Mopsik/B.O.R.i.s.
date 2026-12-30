@@ -9,6 +9,151 @@ using UnityEngine.TestTools;
 public sealed partial class CoastalWorkshopTests
 {
     [UnityTest]
+    public IEnumerator CrosswindDriftsAndSpurClearsBeforeStorm()
+    {
+        Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
+        session.Opening.SendMessage("CompleteIntroduction");
+        yield return new WaitForSeconds(.4f);
+        var sky=Object.FindAnyObjectByType<CoastalWeather>();
+        var root=sky.transform.Find("Ocean frontage/Seaward neighbours");
+        var wind=root.Find("Crosswind");
+        var first=wind.GetChild(0);
+        var second=wind.GetChild(1);
+        var rock=root.Find("Shore cormorant");
+        var feet=root.Find("Webbed feet on basalt");
+        var near=root.Find("Herring gull");
+        var day=typeof(WorkshopSession).GetProperty("Day");
+        float prior=Time.captureDeltaTime, scale=Time.timeScale;
+        var block=new MaterialPropertyBlock();
+        Vector4 Pose(Transform target)
+        {
+            target.GetComponent<MeshRenderer>().GetPropertyBlock(block);
+            return block.GetVector("_Remiges");
+        }
+        void Set(int date,float seconds,int front=0,float storm=0)
+        {
+            day.SetValue(session,date);
+            sky.SendMessage("Restore",new CoastalWeather.State{
+                started=true,hour=seconds/115f,front=front,storm=storm});
+        }
+        try
+        {
+            Time.captureDeltaTime=.05f;
+            Set(8,1593,5,.2f);
+            yield return null;
+            yield return null;
+            var common=first.GetComponent<MeshFilter>().sharedMesh;
+            Assert.AreSame(common,second.GetComponent<MeshFilter>().sharedMesh);
+            Assert.AreEqual(1,common.subMeshCount);
+            var shader=first.GetComponent<MeshRenderer>().sharedMaterial.shader;
+            Assert.IsTrue(shader.isSupported && !UnityEditor.ShaderUtil.ShaderHasError(shader));
+            var start=first.position;
+            float maxGap=0,minGap=100,stroke=0;
+            for(int i=0;i<200;i++)
+            {
+                var p=first.position;
+                yield return null;
+                Assert.IsTrue(first.gameObject.activeInHierarchy && second.gameObject.activeInHierarchy);
+                float gap=Vector3.Distance(first.position,second.position);
+                minGap=Mathf.Min(minGap,gap);
+                maxGap=Mathf.Max(maxGap,gap);
+                Assert.That(first.position.y,Is.GreaterThan(6));
+                Assert.That(Vector3.Distance(p,first.position),Is.InRange(.18f,.53f));
+                stroke=Mathf.Max(stroke,Mathf.Abs(Pose(first).x-Pose(second).x));
+            }
+            Assert.That(first.position.x-start.x,Is.GreaterThan(50));
+            Assert.That(minGap,Is.GreaterThan(2));
+            Assert.That(maxGap-minGap,Is.GreaterThan(.6f));
+            Assert.That(stroke,Is.GreaterThan(.35f));
+            Assert.That(near.GetComponentInChildren<Renderer>(true).sharedMaterial.GetFloat("_ShoreSpecies"),Is.Zero);
+            var save=sky.Current;
+            var point=first.position;
+            var wing=Pose(first);
+            Time.timeScale=0;
+            yield return null;
+            yield return null;
+            Assert.AreEqual(point,first.position);
+            Assert.AreEqual(wing,Pose(first));
+            Time.timeScale=scale;
+            Set(9,1390);
+            yield return null;
+            yield return null;
+            Assert.IsTrue(first.gameObject.activeInHierarchy);
+            Assert.IsFalse(second.gameObject.activeInHierarchy);
+            day.SetValue(session,8);
+            sky.SendMessage("Restore",save);
+            yield return null;
+            yield return null;
+            Assert.That(Vector3.Distance(point,first.position),Is.LessThan(1.25f));
+            Set(8,2453);
+            yield return null;
+            yield return null;
+            Assert.IsFalse(wind.gameObject.activeInHierarchy);
+            Set(10,1523,1,.35f);
+            yield return null;
+            yield return null;
+            var updraught=first.position;
+            for(int i=0;i<34;i++) yield return null;
+            Assert.IsTrue(first.gameObject.activeInHierarchy);
+            Assert.That(Vector3.Distance(first.position,updraught),Is.LessThan(2.7f));
+            Set(7,1489);
+            yield return null;
+            yield return null;
+            var planted=rock.position;
+            var dry=Pose(rock);
+            for(int i=0;i<40;i++) yield return null;
+            Assert.IsTrue(rock.gameObject.activeInHierarchy && feet.gameObject.activeInHierarchy);
+            Assert.AreEqual(planted,rock.position);
+            Assert.Greater(planted.y,sky.GetComponent<TideCoast>().SeaLevel);
+            Assert.AreNotEqual(dry,Pose(rock));
+            string resting=JsonUtility.ToJson(sky.Current);
+            Set(9,1390);
+            yield return null;
+            yield return null;
+            day.SetValue(session,7);
+            sky.SendMessage("Restore",JsonUtility.FromJson<CoastalWeather.State>(resting));
+            yield return null;
+            yield return null;
+            Assert.IsTrue(rock.gameObject.activeInHierarchy && feet.gameObject.activeInHierarchy);
+            Assert.AreEqual(planted,rock.position);
+            Set(7,sky.Hour*115,4,.92f);
+            float lowestHip=1;
+            for(int i=0;i<38;i++)
+            {
+                yield return null;
+                rock.GetComponent<MeshRenderer>().GetPropertyBlock(block);
+                if(feet.gameObject.activeInHierarchy)
+                {
+                    lowestHip=Mathf.Min(lowestHip,block.GetVector("_ShorePelvis").y);
+                    Assert.That(block.GetVector("_ShoreWeb").y,Is.EqualTo(.011f).Within(.0001f));
+                }
+            }
+            Assert.Less(lowestHip,.126f,"compress before the push");
+            Assert.Less(block.GetVector("_ShoreWeb").x,-.12f,"trail feet in flight");
+            Assert.IsTrue(rock.gameObject.activeInHierarchy,"take off without disappearing");
+            Assert.IsFalse(feet.gameObject.activeInHierarchy);
+            Assert.Greater(rock.position.y,planted.y+.40f);
+            for(int i=0;i<245;i++) yield return null;
+            Assert.IsFalse(rock.gameObject.activeInHierarchy);
+            Set(7,sky.Hour*115);
+            yield return null;
+            yield return null;
+            Assert.IsFalse(rock.gameObject.activeInHierarchy,"no replay after the front");
+            string cleared=JsonUtility.ToJson(sky.Current);
+            Set(9,1390);
+            yield return null;
+            yield return null;
+            day.SetValue(session,7);
+            sky.SendMessage("Restore",JsonUtility.FromJson<CoastalWeather.State>(cleared));
+            yield return null;
+            yield return null;
+            Assert.IsFalse(rock.gameObject.activeInHierarchy,"no replay after loading a cleared coast");
+            Assert.IsFalse(feet.gameObject.activeInHierarchy);
+        }
+        finally { Time.captureDeltaTime=prior; Time.timeScale=scale; }
+    }
+
+    [UnityTest]
     public IEnumerator GullBrakesPlantsBothFeetAndPushesOff()
     {
         Toggle("Main light switch",new(-3.66f,1.65f,-5.24f));
