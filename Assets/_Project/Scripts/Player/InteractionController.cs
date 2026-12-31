@@ -195,6 +195,7 @@ namespace BORis
         void Update()
         {
             if (Time.timeScale == 0) return;
+            if (!AtSpecialBench && session && session.Opening && session.Opening.MoveLampCord()) return;
             // Fit Boris's torch while approaching the bench. The same socket
             // survives inspection, leaving the chair and restarting the repair.
             var introduction = session ? (session.IsIntroductionPending ? session.ActiveRobot : null) : robot;
@@ -368,6 +369,7 @@ namespace BORis
                     {
                         openingPrompt = opening.ActionFor(hit.collider);
                         if (openingPrompt.Length > 0) openingControl = hit.collider;
+                        else if (pointedVentilationSwitch) openingPrompt = pointedVentilationSwitch.TableAction;
                         else if (pointedDoor != null && pointedDoor == opening.EntryDoor)
                             openingPrompt = pointedDoor.OpenFraction > .5f ? "Закрыть дверь" : "Открыть дверь";
                         else if (ending != null && pointedDoor != null && pointedDoor == opening.Balcony)
@@ -645,7 +647,7 @@ namespace BORis
                 if (!enterWorkbench && !carrying && pointedDoor != null && interact.WasPressedThisFrame())
                     pointedDoor.TryToggle(GetComponent<CharacterController>());
                 else if (!carrying && openingControl != null && interact.WasPressedThisFrame())
-                    opening.Interact(openingControl);
+                    opening.PressControl(openingControl, interact.activeControl);
                 else if (!carrying && pointedVentilationSwitch != null && interact.WasPressedThisFrame())
                     pointedVentilationSwitch.Toggle();
                 else if (!carrying && pointedWindow != null && PointedEquipmentShop == null && pointedParcel == null
@@ -868,7 +870,7 @@ namespace BORis
             {
                 PointedLamp = hit.collider;
                 ClearObservation();
-                if (primary.WasPressedThisFrame()) session.Opening.Interact(hit.collider);
+                if (primary.WasPressedThisFrame()) session.Opening.PressControl(hit.collider);
                 return;
             }
             // Restrict tools and focus to this table; the closest collider also blocks hidden screws.
@@ -1512,6 +1514,7 @@ namespace BORis
         // A release over the pause menu must never drop a part or finish a tool stroke.
         internal void InterruptGesture()
         {
+            if (session && session.Opening) session.Opening.CancelPull();
             if (activeEquipmentShop != null) activeEquipmentShop.InterruptConsoleGesture();
             if (bobBench) bobBench.InterruptGesture();
             CancelLimb();
@@ -1652,6 +1655,7 @@ namespace BORis
 
         void OnDisable()
         {
+            if (session && session.Opening) session.Opening.CancelPull();
             if (session != null && session.Window != null) session.Window.Paid -= ShowReceipt;
             card?.Close();
             if (repairHUD != null) repairHUD.ShowShop("");

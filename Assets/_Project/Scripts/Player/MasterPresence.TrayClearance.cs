@@ -42,6 +42,8 @@ namespace BORis
             var table = tool.GetComponentInParent<Workbench>();
             if (!table) return arc;
             var bench = table.transform;
+            if (tool is SolderingTool)
+                arc.palm = bench.up * .105f;
             var own = ParkedBounds(bench,tool);
             float grip = bench.InverseTransformPoint(dock.position + dock.rotation*GripCentre(tool)).y;
             float top = float.NegativeInfinity;
@@ -65,7 +67,7 @@ namespace BORis
             var up = tool is WeldingTool or ScrewdriverTool ? bench.InverseTransformDirection(axis) : Vector3.up;
             if (up.y < .5f) up = Vector3.up;
             float lift = bench.InverseTransformVector(arc.extraction).y;
-            arc.palm = bench.TransformVector(0,Mathf.Clamp(top+.06f-grip,0,.12f),0);
+            arc.palm = bench.TransformVector(0,Mathf.Clamp(top+.06f-grip,arc.palm.magnitude,.12f),0);
             arc.overRack = bench.TransformVector(up * (Mathf.Max(0,top+.035f-own.min.y-lift)/up.y));
             return arc;
         }

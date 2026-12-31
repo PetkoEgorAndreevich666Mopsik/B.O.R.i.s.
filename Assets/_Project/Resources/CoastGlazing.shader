@@ -22,7 +22,7 @@ Shader "BORis/Coast glazing"
    {
        V o;
        o.world=TransformObjectToWorld(p);o.pos=TransformWorldToHClip(o.world);
-       // A per-pane phase independent of the sliding door's translation.
+       // Droplets stay attached to the surface as the leaf opens.
        float2 size=float2(length(unity_ObjectToWorld._m00_m10_m20),length(unity_ObjectToWorld._m01_m11_m21));
        o.local=p.xy*size+frac(size.xx*float2(7.17,13.21))*5;
        return o;
@@ -57,9 +57,11 @@ Shader "BORis/Coast glazing"
    half4 Frag(V i):SV_Target
    {
        float3 eye=normalize(_WorldSpaceCameraPos-i.world);
-       float3 d=reflect(-eye,float3(0,0,1));
-       float f=pow(1-saturate(abs(eye.z)),5);
-       float exterior=step(0,eye.z);
+       float3 normal=normalize(unity_ObjectToWorld._m02_m12_m22);
+       float incidence=dot(eye,normal);
+       float3 d=reflect(-eye,normal);
+       float f=pow(1-saturate(abs(incidence)),5);
+       float exterior=step(0,incidence);
        float horizon=smoothstep(-.007,.014,d.y);
        float3 rim=MarineRim(d,_BorisSun);
        float3 upper=AirTint(lerp(float3(.099,.083,.167),float3(.109,.28,.53),_BorisSky.x));
@@ -112,7 +114,7 @@ Shader "BORis/Coast glazing"
                    +ReflectionSample(uv+texel*float2(1,-1))+ReflectionSample(uv+texel*float2(-1,1)));
                float edge=max(abs(uv.x-.5),abs(uv.y-.5));
                furniture*=smoothstep(.12,.94,_BorisSky.y)*_BorisRoom.z*room*
-                   (.054+.046*f)*(1-smoothstep(.46,.5,edge));
+                   (.054+.046*f)*(1-smoothstep(.46,.5,edge))*smoothstep(.92,.999,abs(normal.z));
            }
            // Droplets close to the mirror image catch a broader, softer
            // reflection. Respect the actual circuits and curtain travel.

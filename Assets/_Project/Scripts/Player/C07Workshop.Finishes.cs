@@ -5,8 +5,6 @@ namespace BORis
 {
     internal sealed partial class C07Workshop
     {
-        // Keep every moving pane, curtain and item on the bench on its original
-        // transform. Only the stationary returns receive the new metalwork.
         void MarineFinishes()
         {
             WorkshopBounce();
@@ -16,48 +14,6 @@ namespace BORis
             var frame = room.Find("Panorama");
             if (frame)
             {
-                foreach (Transform item in frame)
-                {
-                    if (item.name == "Mullion")
-                    {
-                        var p = item.position;
-                        Box(iron,p + Vector3.back*.049f,new(.041f,3.8f,.011f));
-                        foreach (int sign in new[]{-1,1})
-                        {
-                            // Glazing bead and captive rubber lip stop inside
-                            // the 78 mm clear gap behind the travelling leaf.
-                            Box(shadow,p+new Vector3(sign*.037f,0,-.017f),new(.012f,3.75f,.02f));
-                            Box(rim,p+new Vector3(sign*.028f,0,-.045f),new(.004f,3.8f,.006f));
-                        }
-                        foreach(float y in new[]{.212f,3.158f,3.701f})
-                        {
-                            var foot = new Vector3(p.x,y,p.z-.054f);
-                            Box(graphite,foot,new(.058f,.093f,.009f));
-                            Pin(foot+Vector3.back*.004f,Vector3.back,.009f);
-                        }
-                    }
-                    else if (item.name == "Sill")
-                    {
-                        var p=item.position;
-                        float w=item.localScale.x;
-                        Box(iron,p+new Vector3(0,.087f,-.032f),new(w,.007f,.09f));
-                        Box(shadow,p+new Vector3(0,.094f,-.015f),new(w,.012f,.021f));
-                        Box(rim,p+new Vector3(0,.083f,-.086f),new(w,.007f,.006f));
-                        // A narrow service transom only over the fixed lights.
-                        Box(graphite,new(p.x,3.158f,p.z-.023f),new(w,.048f,.046f));
-                        Box(iron,new(p.x,3.136f,p.z-.04f),new(w,.008f,.024f));
-                        int count=Mathf.CeilToInt(w/.44f);
-                        for(int i=0;i<count;i++)
-                            Pin(new(p.x+w*((i+.5f)/count-.5f),.136f,p.z-.085f),Vector3.back,.006f);
-                    }
-                }
-                // The bottom guide never extends beyond the existing track.
-                foreach(float z in new[]{2.776f,2.888f})
-                {
-                    Box(graphite,new(2.96f,.0034f,z),new(4.71f,.005f,.022f));
-                    Box(rim,new(2.96f,.006f,z),new(4.71f,.004f,.007f));
-                }
-                Flush(Node("Витрина • прижимные планки",Vector3.zero));
                 ReturnFittings(rim,small);
                 TideDial(brass,small);
             }
@@ -68,12 +24,6 @@ namespace BORis
                 var bench = pad.parent;
                 if (joineryParts == null) MatAndSupport(bench,rim,small);
                 BenchFittings(bench,rim,small,joineryParts == null);
-            }
-
-            void Pin(Vector3 p, Vector3 face, float radius)
-            {
-                Tube(small,p,p+face*.002f,radius*1.24f,10);
-                Tube(rim,p+face*.002f,p+face*.006f,radius,6);
             }
         }
 

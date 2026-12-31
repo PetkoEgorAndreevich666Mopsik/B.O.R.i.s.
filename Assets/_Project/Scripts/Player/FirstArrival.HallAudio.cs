@@ -9,6 +9,8 @@ namespace BORis
         const float HallLevel = 1f / (2.25f * 4);
         AudioSource galleryAir, hallSpan, westAir, wellAir, grilleAir;
         AudioSource carBoot, hallBoot, hallReturn, doorReturn, baySteel, riserSteel;
+        AudioSource roomBoot;
+        float nextRoomStep;
         AudioClip[] steelSteps, concreteSteps, reflections, bayClips, riserClips;
         Vector3 lastFoot;
         float nextFoot, stillTime, sillZ, bayWait = 3.15f, riserWait = 5.63f;
@@ -50,6 +52,8 @@ namespace BORis
             riserSteel = Source("Металл стояка", new(2.63f, 2.53f, -2.43f));
             carBoot = Source("Шаг по стали", Vector3.zero);
             hallBoot = Source("Шаг по бетону", Vector3.zero);
+            roomBoot = Source("Шаг в мастерской", Vector3.zero);
+            WorkshopMix.Set(roomBoot, HallLevel * .78f);
             hallReturn = Source("Отражение шагов", Vector3.zero);
             doorReturn = Source("Отражение створок", new(0, 1.4f, sillZ), "HallDoorReturn", false);
             steelSteps = HallClips("Steel", 4);
@@ -147,6 +151,18 @@ namespace BORis
                 riserSteel.PlayOneShot(riserClips[i % 2], gain);
                 riserWait = i switch { 0 => 12.71f, 1 => .54f, 2 => 7.54f, _ => metalIntervals.Next(9, 24) };
             }
+        }
+
+        // Inside the workshop the visible boot owns the onset. Reuse the
+        // dry slab takes without bringing in the gallery's reflected sound.
+        internal void LandInWorkshop(float load)
+        {
+            if (!roomBoot || Time.time < nextRoomStep || IsPresenting
+                || hallModel.InverseTransformPoint(player.transform.position).z < 0) return;
+            var clip = concreteSteps[footIndex++ % concreteSteps.Length];
+            if (!clip) return;
+            roomBoot.PlayOneShot(clip, Mathf.Lerp(.23f,1,load));
+            nextRoomStep = Time.time + .16f;
         }
 
         void TickFootfall(Vector3 foot, float outside)

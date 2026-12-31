@@ -19,17 +19,21 @@ namespace BORis
         readonly Vector3[] vertices;
         readonly (Vector3 rest, float depth, float spread)[] samples;
         readonly Vector3[] offsets = new Vector3[Segments + 1];
-        readonly Vector2[] support = new Vector2[5];
-        readonly float width;
+        readonly Vector2[] support = new Vector2[Columns * Rows];
+        readonly float width, depth;
         Vector3 bend, velocity, normal = Vector3.up;
+        Vector3 capOffset;
+        float capRadius;
 
         // Brush-local point used by the tool to keep the tips on the cursor.
         public Vector3 Contact { get; private set; } = Rest;
+        public float SupportedFraction { get; private set; }
 
         public BrushBristles(Transform brush, float width, float depth)
         {
             this.brush = brush;
             this.width = width;
+            this.depth = depth;
             var model = brush.Find("BrushModel");
             if (!model) return;
             MeshFilter head = null, handle = null;
@@ -107,7 +111,8 @@ namespace BORis
             mesh.RecalculateNormals();
         }
 
-        public void Sweep(Vector3 worldVelocity, Vector3 surfaceNormal, Vector3? contactPoint = null)
+        public void Sweep(Vector3 worldVelocity, Vector3 surfaceNormal, Vector3 contactPoint, float headLift,
+            RepairPart cover)
         {
             if (!mesh) return;
             Vector3 drag = Vector3.ProjectOnPlane(-worldVelocity, surfaceNormal);
@@ -118,49 +123,113 @@ namespace BORis
             var along = Vector3.Cross(surface, Vector3.right);
             target -= along * (.5f * Mathf.Max(0, Vector3.Dot(target, along)));
             target.y = 0;
-            Ease(target, surface, .046f, SampleSupport(contactPoint, surfaceNormal));
+            Ease(target, surface, .046f, SampleSupport(contactPoint, surfaceNormal, headLift, cover));
         }
 
-        // BrushTool already knows the middle contact. Four short probes along
-        // the width let one end ride a screw or relax over a gap independently.
-        // The samples affect the mesh only, never the cleaning mask.
-        bool SampleSupport(Vector3? center, Vector3 up)
+        // Probe the two lips in the same tangent frame as the working edge.
+        // Only split the middle row where the front and back straddle a step.
+        // The footprint used by DirtPatch is independent of these visual samples.
+        bool SampleSupport(Vector3 center, Vector3 up, float headLift, RepairPart cover)
         {
-            bool changed = false;
-            float response = normal == Vector3.up ? 1 : 1 - Mathf.Exp(-Time.deltaTime * 60);
-            for (int i = 0; i < support.Length; i++)
+            bool hadCap = capRadius > 0;
+            capRadius = 0;
+            var across = brush.right;
+            var lip = Vector3.Cross(across, up) * (depth / Rows);
+            Collider previous = null;
+            ScrewFastener screw = null;
+            Vector3 cap = default;
+            void ReadCap(ScrewFastener fastener)
             {
-                var next = Vector2.right; // x = supported fraction, y = rise above centre
-                if (center.HasValue && i != 2)
+                // The stock and Mira heads are scaled unit cylinders.
+                var head = fastener.transform.Find("ScrewHead");
+                cap = head ? head.TransformPoint(Vector3.up) : fastener.transform.position + up * .014f;
+                capRadius = head ? head.TransformVector(Vector3.right * .5f).magnitude : .019f;
+                capOffset = brush.InverseTransformVector(cap - center);
+            }
+            Vector2 Probe(Vector3 tip)
+            {
+                // Start above the screw's oversized picking capsule.
+                const float reach = .06f;
+                if (!Physics.Raycast(tip + up * reach, -up, out var hit, reach + .009f,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                    return Vector2.zero;
+
+                float rise = reach - hit.distance;
+                var collider = hit.collider;
+                if (collider != previous)
                 {
-                    var tip = center.Value + brush.right * ((i - 2) * width * .23f);
-                    const float reach = .04f;
-                    if (!Physics.Raycast(tip + up * reach, -up, out var hit, reach + .012f,
-                            Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-                        next = Vector2.zero;
-                    else
+                    previous = collider;
+                    screw = collider.GetComponentInParent<ScrewFastener>();
+                    if (screw && !screw.IsRemoved) ReadCap(screw);
+                }
+                if (screw)
+                {
+                    rise = -headLift;
+                    if (!screw.IsRemoved)
                     {
-                        float rise = reach - hit.distance;
-                        // The picking sphere extends above the actual screw head.
-                        if (hit.collider.GetComponentInParent<ScrewFastener>() is { } screw)
-                            rise = screw.IsRemoved ? 0 : .014f + Vector3.Dot(screw.transform.position - tip, up);
-                        if (Mathf.Abs(rise) > .001f) next.y = Mathf.Clamp(rise, -.006f, .011f);
+                        var offset = cap - tip;
+                        float distance = Vector3.ProjectOnPlane(offset, up).magnitude;
+                        float rim = Mathf.InverseLerp(capRadius, capRadius + width * .55f / Columns, distance);
+                        rise = Mathf.SmoothStep(Vector3.Dot(offset, up), rise, rim);
                     }
                 }
-                var value = Vector2.Lerp(support[i], next, response);
-                if ((value - next).sqrMagnitude < 1e-10f) value = next;
-                changed |= !support[i].Equals(value);
-                support[i] = value;
+                // Beyond a small step down the tuft is free, not stretched
+                // across the gap. Allow only the slack in the inclined fibres.
+                float load = Mathf.InverseLerp(-.009f, -.002f, rise);
+                return new Vector2(load, Mathf.Clamp(rise, -.003f, .018f) * load);
             }
-            return changed;
+
+            bool changed = false;
+            float response = 1 - Mathf.Exp(-Time.deltaTime * 60);
+            float total = 0;
+            void Set(int index, Vector2 next)
+            {
+                // Hard contact stops the tips this frame. A trailing tuft
+                // springs back progressively as it leaves the support.
+                var value = Vector2.Max(next, Vector2.Lerp(support[index], next, response));
+                if ((value - next).sqrMagnitude < 1e-10f) value = next;
+                changed |= !support[index].Equals(value);
+                support[index] = value;
+                total += value.x;
+            }
+            for (int column = 0; column < Columns; column++)
+            {
+                var mid = center + across * (width * ((column + .5f) / Columns - .5f));
+                var front = Probe(mid - lip);
+                var back = Probe(mid + lip);
+                Set(column, front);
+                Set(Columns + column, (front - back).sqrMagnitude > 1e-6f ? Probe(mid) : (front + back) * .5f);
+                Set(2 * Columns + column, back);
+            }
+            SupportedFraction = total / support.Length;
+            // On a reversal the tips can all be clear while the inclined
+            // fibres still straddle the rim. Include the nearest raised head
+            // on this face even if none of the downwards rays found it.
+            if (capRadius == 0 && cover && cover.Screws != null)
+            {
+                float nearest = (.5f * width + Length) * (.5f * width + Length);
+                ScrewFastener nearby = null;
+                foreach (var item in cover.Screws)
+                {
+                    if (!item || item.IsRemoved || !item.BrushSurface) continue;
+                    var delta = item.transform.position - center;
+                    if (delta.sqrMagnitude >= nearest || Mathf.Abs(Vector3.Dot(up,delta)) > .025f) continue;
+                    nearest = delta.sqrMagnitude;
+                    nearby = item;
+                }
+                if (nearby) ReadCap(nearby);
+            }
+            return changed || hadCap || capRadius > 0;
         }
 
         public void Release()
         {
-            if (mesh && (bend != Vector3.zero || normal != Vector3.up || support[2].x > 0))
+            capRadius = 0;
+            if (mesh && (bend != Vector3.zero || normal != Vector3.up || SupportedFraction > 0))
             {
                 float decay = Mathf.Exp(-Time.deltaTime * 40);
-                if (support[2].x * decay < .0001f) decay = 0;
+                if (SupportedFraction * decay < .0001f) decay = 0;
+                SupportedFraction *= decay;
                 for (int i = 0; i < support.Length; i++) support[i] *= decay;
                 Ease(Vector3.zero, decay == 0 ? Vector3.up : normal, .055f, true);
             }
@@ -168,7 +237,9 @@ namespace BORis
 
         public void Reset()
         {
+            capRadius = 0;
             velocity = Vector3.zero;
+            SupportedFraction = 0;
             System.Array.Clear(support, 0, support.Length);
             Apply(Vector3.zero, Vector3.up, true);
         }
@@ -180,6 +251,37 @@ namespace BORis
             var next = Vector3.SmoothDamp(bend, target, ref velocity, response, Mathf.Infinity, dt);
             if (target == Vector3.zero && next.sqrMagnitude < 1e-9f) next = velocity = Vector3.zero;
             Apply(next, surface, supportChanged);
+        }
+
+        // A little more camber in the middle keeps the inclined fibres
+        // clear of the lip without displacing their roots or working tips.
+        static float LiftProfile(float t) => Mathf.SmoothStep(0, 1, t) + .25f * t * (1 - t);
+
+        // An inclined tuft can catch the side of a screw while its end is
+        // already beyond the head. Find the smallest lift of this tuft's
+        // bend curve which also clears the barrel along the last four rings.
+        float ClearRim(int first, Vector3 edge, Vector2 load)
+        {
+            float lift = load.y;
+            var cap = Contact + capOffset;
+            float top = Vector3.Dot(capOffset,normal);
+            if (lift >= top) return lift;
+            for (int ring = 2; ring <= Segments; ring++)
+            {
+                var a = samples[first + ring*Sides];
+                var b = samples[first + ring*Sides + Sides/2];
+                var mid = (a.rest + b.rest) * .5f;
+                var fan = edge * ((a.depth + b.depth) * .5f) + Vector3.right * ((a.spread + b.spread) * .5f);
+                var delta = mid + (offsets[ring] + fan)*load.x - cap;
+                float height = Vector3.Dot(delta,normal);
+                float radial = (delta - normal*height).magnitude;
+                // Include half a tuft and the slope between sections. Feather
+                // outside that radius so a reversal cannot switch rows at once.
+                float weight = Mathf.SmoothStep(1,0,(radial-capRadius-.0036f)/.005f);
+                float curve = LiftProfile((float)ring / Segments);
+                lift = Mathf.Max(lift,Mathf.Lerp(load.y,Mathf.Min(top,(.002f-height)/curve),weight));
+            }
+            return lift;
         }
 
         void Apply(Vector3 next, Vector3 surface, bool supportChanged)
@@ -210,13 +312,17 @@ namespace BORis
             for (int row = 0; row < Rows; row++)
             for (int column = 0; column < Columns; column++)
             {
-                float at = column * 4f / (Columns - 1);
-                int left = Mathf.Min(3, (int)at);
-                var load = Vector2.Lerp(support[left], support[left + 1], at - left);
+                int bundle = row * Columns + column;
+                var load = support[bundle];
+                if (capRadius > 0)
+                {
+                    load.y = ClearRim(i,edge,load);
+                    support[bundle] = load;
+                }
                 for (int ring = 0; ring <= Segments; ring++)
                 {
                     float t = (float)ring / Segments;
-                    var shift = offsets[ring] * load.x + normal * (load.y * t * t);
+                    var shift = offsets[ring] * load.x + normal * (load.y * LiftProfile(t));
                     for (int side = 0; side < Sides; side++, i++)
                     {
                         var sample = samples[i];

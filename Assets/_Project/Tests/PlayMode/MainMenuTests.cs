@@ -1331,11 +1331,11 @@ public sealed partial class MainMenuFlowTests
         yield return Point(lamp.bounds.center);
         Assert.That(input.PointedLamp, Is.SameAs(lamp), $"Lamp hidden behind {input.PointedObject}");
         Assert.That(lamp.transform.position.y, Is.GreaterThan(1.5f));
-        yield return PressMouse();
+        yield return LampGesture.Pull(player.View.WorldToScreenPoint(lamp.bounds.center));
         Assert.That(taskLight.enabled, Is.False);
         yield return new WaitForSecondsRealtime(.3f);
         SaveFrame(player.View, hint, "bench-dark", true);
-        yield return PressMouse();
+        yield return LampGesture.Pull(player.View.WorldToScreenPoint(lamp.bounds.center));
         Assert.That(taskLight.enabled && input.IsAtWorkbench, Is.True);
         yield return new WaitForSecondsRealtime(.3f);
         SaveFrame(player.View, hint, "bench-lit", true);
@@ -1577,6 +1577,45 @@ public sealed partial class MainMenuFlowTests
             Assert.Greater(gap,.002f,"Glove fouled the cover or upper screw at the shoulder weld");
         }
         finally { Object.Destroy(mesh); }
+    }
+
+    IEnumerator ObstructColdTorch(Camera view, WeldingTool welder, Vector3 hover, Vector3 seam, Action assertCold)
+    {
+        // At rest over the face, obstruct the 69 mm brass collar only. A
+        // nozzle raycast alone must miss this obstacle. No renderer is needed.
+        PlayInput.Move(mouse,view.WorldToScreenPoint(hover));
+        yield return new WaitForSeconds(.6f);
+        assertCold();
+        var torch = welder.transform;
+        Vector3 Collar() => torch.TransformPoint(0,.145f,0);
+        var free = torch.position;
+        Vector2 pixel = view.WorldToScreenPoint(free);
+        var ray = view.ScreenPointToRay(pixel);
+        var stop = new GameObject("Barrel clearance probe").AddComponent<BoxCollider>();
+        try
+        {
+            stop.transform.SetPositionAndRotation(Collar(),Quaternion.LookRotation(ray.direction));
+            stop.size = new Vector3(.06f,.06f,.03f);
+            Physics.SyncTransforms();
+            Assert.False(stop.Raycast(ray,out _,3f),"Obstacle must leave the nozzle ray open");
+            for (int frame=0; frame<4; frame++)
+            {
+                yield return null;
+                assertCold();
+                var collar = Collar();
+                Assert.Greater(Vector3.Dot(free-torch.position,ray.direction),.03f,"Barrel failed to lift");
+                Assert.Greater(Vector3.Distance(collar,stop.ClosestPoint(collar)),.035f,"Collar inside obstacle");
+                Assert.Less(Vector2.Distance(pixel,view.WorldToScreenPoint(torch.position)),.5f,"Aim shifted at contact");
+            }
+        }
+        finally
+        {
+            stop.enabled = false;
+            Object.Destroy(stop.gameObject);
+        }
+        PlayInput.Move(mouse,view.WorldToScreenPoint(seam));
+        for (int frame=0; frame<3; frame++) yield return null;
+        Assert.True(welder.Contact,"Clearing the obstacle delayed re-engagement");
     }
 
     IEnumerator FinishBoris(bool coastal, bool block = false, bool resumeBetweenWelds = false)
@@ -1831,6 +1870,9 @@ public sealed partial class MainMenuFlowTests
                     }
                     Assert.That(welder.Contact,Is.True);
                     Assert.That(mount.Progress,Is.EqualTo(partial));
+                    yield return ObstructColdTorch(view,welder,robot.TalkAnchor.position,mount.Point(.43f),
+                        () => AssertCold(partial));
+                    Assert.That(mount.Progress,Is.EqualTo(partial),"The cold lift cannot bridge part of the weld");
                 }
                 finally { Time.captureDeltaTime = step; }
             }

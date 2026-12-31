@@ -187,7 +187,7 @@ public sealed partial class BobWorkshopInteractionTests
         yield return BobFrame("lamp-bob");
         var light = GameObject.Find("TaskLight").GetComponent<Light>();
         bool wasOn = light.enabled;
-        yield return PlayInput.Click(player.View.WorldToScreenPoint(control.bounds.center));
+        yield return LampGesture.Pull(player.View.WorldToScreenPoint(control.bounds.center));
         Assert.That(light.enabled, Is.Not.EqualTo(wasOn));
         yield return Press(Key.Escape);
         Assert.That(socket.position, Is.EqualTo(home));

@@ -71,53 +71,6 @@ namespace BORis
             }
         }
 
-        // Reuse the two moving "Grab" nodes and four mounts. Their positions,
-        // interaction rays and parent slide with the original door.
-        void TerracePulls(Transform door)
-        {
-            var brass=new Material(Shader.Find("Universal Render Pipeline/Lit")){name="Brushed pull"};
-            brass.color=new Color32(174,115,53,255);
-            brass.SetFloat("_Metallic",.51f);
-            brass.SetFloat("_Smoothness",.48f);
-            owned.Add(brass);
-            Tube(brass,-.302f*Y,.302f*Y,.019f,24);
-            foreach(float y in new[]{-.27f,.19f})
-                Tube(brass,Y*(y-.023f),Y*(y+.023f),.024f,24);
-            for(int s=-1;s<=1;s+=2)
-            {
-                var end=Y*s;
-                Tube(brass,.298f*end,.307f*end,.021f,24);
-                Tube(brass,.307f*end,.31f*end,.021f,24,.017f);
-            }
-            Mesh pull=BakeMesh("C-07 • turned handle",Get(brass));
-            batches.Remove(brass);
-
-            Mesh Mount(float side)
-            {
-                // Stile at x=1.18, grip at 1.093, foot centred at 1.13.
-                var outwards=Z*side;
-                Box(brass,.05f*X-.016f*outwards,new(.046f,.096f,.011f),.004f);
-                Box(brass,.05f*X+.009f*outwards,new(.037f,.039f,.043f),.005f);
-                Box(brass,.008f*X+.028f*outwards,new(.1f,.034f,.028f),.006f);
-                for(int s=-1;s<=1;s+=2)
-                {
-                    var screw=.05f*X+.034f*s*Y;
-                    Tube(brass,screw-.012f*outwards,screw-.007f*outwards,.007f,6);
-                }
-                var mesh=BakeMesh("C-07 • handle rose",Get(brass));
-                batches.Remove(brass);
-                return mesh;
-            }
-            Mesh inside=Mount(-1),outside=Mount(1);
-            foreach(Transform piece in door)
-            {
-                if(piece.name!="Grab" && piece.name!="Handle foot") continue;
-                piece.localScale=Vector3.one;
-                piece.GetComponent<MeshFilter>().sharedMesh=piece.name=="Grab"?pull:
-                    piece.localPosition.z>0?outside:inside;
-                piece.GetComponent<MeshRenderer>().sharedMaterial=brass;
-            }
-        }
 
         void TerraceSill()
         {

@@ -8,6 +8,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -209,6 +210,68 @@ public sealed class SolderingFlowTests
         Assert.That(interaction.IsInspecting, Is.True);
         yield return Press(Key.F);
         Assert.That(joint.IsRepaired, Is.True);
+    }
+
+    [UnityTest]
+    public IEnumerator InspectionHandReachesForTheIronWithoutSwingingAboveTheBoard()
+    {
+        yield return EnterC();
+        OpenCover();
+        yield return WaitForOpenSeam();
+        yield return Pointer(ScreenPosition(.5f));
+        yield return Press(Key.F);
+        yield return new WaitForSeconds(1.3f);
+        var view = interaction.View;
+        var hand = interaction.transform.Find("Master · workbench/Glove.L");
+        var plug = view.WorldToScreenPoint(robot.Connector.transform.position);
+        yield return Pointer(plug, true);
+        yield return Pointer(plug);
+        Assert.False(robot.Connector.IsConnected);
+        yield return new WaitForSeconds(.45f);
+
+        // Read the wrist after the workbench's per-camera compensation.
+        // A world-space pose alone misses the jump from the brace to the rack.
+        var samples = new List<Vector2>();
+        void Sample(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera == view) samples.Add(view.WorldToViewportPoint(hand.position));
+        }
+
+        var step = Time.captureDeltaTime;
+        var buffer = RenderTexture.GetTemporary(480, 270, 24);
+        var original = view.targetTexture;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            void Capture()
+            {
+                view.targetTexture = buffer;
+                RenderPipelineManager.beginCameraRendering += Sample;
+                try { view.Render(); }
+                finally
+                {
+                    RenderPipelineManager.beginCameraRendering -= Sample;
+                    view.targetTexture = original;
+                }
+            }
+            Capture();
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = ScreenPosition(.01f), buttons = 1 });
+            for (int i = 0; i < 10; i++)
+            {
+                yield return null;
+                Capture();
+            }
+            Assert.AreEqual(11, samples.Count);
+            Assert.True(tool.IsActive && interaction.IsInspecting);
+            Assert.Less(samples.Max(p => p.y) - samples[0].y, .06f, "Wrist jumped toward the face");
+            Assert.Less(samples[^1].y, samples[0].y - .09f, "Hand did not descend to the rest");
+            yield return Pointer(ScreenPosition(.01f));
+        }
+        finally
+        {
+            Time.captureDeltaTime = step;
+            RenderTexture.ReleaseTemporary(buffer);
+        }
     }
 
     [UnityTest]
@@ -488,6 +551,24 @@ public sealed class SolderingFlowTests
         Assert.That(at.x,Is.InRange(.1f,.5f),"Iron must be on the operator's left");
         Assert.That(at.y,Is.InRange(.04f,.45f),"Use the near edge of the bench");
         float Gap() => Vector3.Distance(dock,hand.TransformPoint(0,-.034f,.08545f));
+        var sleeve = hand.Find("Rolled sleeve").GetComponent<SkinnedMeshRenderer>();
+        var stand = tool.GetComponentInParent<Workbench>().transform.Find("DriveTestStand").GetComponent<BoxCollider>();
+        var cloth = new Mesh();
+        var vertices = new List<Vector3>();
+        float clearance = float.PositiveInfinity;
+        void CheckStand()
+        {
+            sleeve.BakeMesh(cloth);
+            cloth.GetVertices(vertices);
+            var toBox = stand.transform.worldToLocalMatrix * sleeve.transform.localToWorldMatrix;
+            var half = stand.size * .5f;
+            foreach (var vertex in vertices)
+            {
+                var v = toBox.MultiplyPoint3x4(vertex) - stand.center;
+                clearance = Mathf.Min(clearance, Mathf.Max(Mathf.Abs(v.x)-half.x,
+                    Mathf.Max(Mathf.Abs(v.y)-half.y, Mathf.Abs(v.z)-half.z)));
+            }
+        }
         float step = Time.captureDeltaTime;
         try
         {
@@ -497,6 +578,7 @@ public sealed class SolderingFlowTests
             for (int i=0; i<32 && !tool.HasContact; ++i)
             {
                 pickup = Mathf.Min(pickup,Gap());
+                CheckStand();
                 Assert.That(interaction.View.WorldToViewportPoint(hand.position).x,Is.LessThan(.55f));
                 yield return null;
             }
@@ -516,13 +598,66 @@ public sealed class SolderingFlowTests
                 Assert.That(tool.HasContact,Is.False);
                 yield return null;
                 ironReturn.Sample();
+                CheckStand();
             }
+            Assert.Greater(clearance,.002f,"Cloth crossed the drive tester on the way to or from the iron");
             Assert.That(seat,Is.LessThan(.006f),"Hand released before seating the iron");
             Assert.That(Support(),Is.Zero,"Palm did not release after soldering");
             Assert.That(Vector3.Distance(tool.transform.TransformPoint(0,.145f,0),dock),Is.LessThan(.001f));
             Assert.That(joint.Progress,Is.Zero);
         }
-        finally { Time.captureDeltaTime = step; }
+        finally { Object.Destroy(cloth); Time.captureDeltaTime = step; }
+    }
+
+    [UnityTest]
+    public IEnumerator SleeveYieldsToAStopWithoutLiftingTheIron()
+    {
+        yield return EnterC();
+        PrepareSeam();
+        yield return WaitForOpenSeam();
+        var hand = interaction.transform.Find("Master · workbench/Glove.L");
+        var cuff = hand.Find("Rolled sleeve");
+        float step = Time.captureDeltaTime;
+        SphereCollider stop = null;
+        try
+        {
+            Time.captureDeltaTime = 1f/30;
+            yield return Pointer(ScreenPosition(.36f),true);
+            yield return WaitForTip();
+            yield return new WaitForSeconds(.36f);
+            var tip = tool.transform.position;
+            var grip = hand.position;
+            var axis = -cuff.forward;
+            var normal = Vector3.ProjectOnPlane(-hand.forward,axis);
+            if (normal.sqrMagnitude < .001f) normal = Vector3.ProjectOnPlane(hand.up,axis);
+            var centre = cuff.position + axis*.204f - normal.normalized*.076f;
+            stop = new GameObject("Sleeve clearance probe").AddComponent<SphereCollider>();
+            stop.radius = .028f;
+            stop.transform.position = centre;
+            Physics.SyncTransforms();
+            float Separation() => Vector3.ProjectOnPlane(centre-cuff.position,cuff.forward).magnitude - stop.radius;
+            Assert.Less(Separation(),.052f);
+            var movement = new ArmReturnProbe(interaction.View,hand);
+            for (int i=0;i<8;i++)
+            {
+                yield return null;
+                movement.Sample();
+                Assert.True(tool.HasContact);
+                Assert.Less(Vector3.Distance(hand.position,grip),.001f);
+                Assert.Less(Vector3.Distance(tool.transform.position,tip),.001f);
+            }
+            Assert.Greater(Separation(),.069f,"Forearm failed to clear a stop beside the seam");
+            stop.enabled = false;
+            for (int i=0;i<10;i++) { yield return null; movement.Sample(); }
+            Assert.Less(Vector3.Angle(-cuff.forward,axis),1.5f,"Arm stayed deflected after the stop cleared");
+            Assert.That(joint.Progress,Is.Zero);
+            yield return Pointer(ScreenPosition(.36f));
+        }
+        finally
+        {
+            if (stop) Object.Destroy(stop.gameObject);
+            Time.captureDeltaTime = step;
+        }
     }
 
     [UnityTest]

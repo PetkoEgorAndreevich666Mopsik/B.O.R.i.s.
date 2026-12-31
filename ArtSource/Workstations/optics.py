@@ -151,7 +151,8 @@ def lamp():
          b-lower*.12+clearance,a+lower*.11+clearance,foot+V((.031,.035,0)))
     flex(foot+V((.031,.035,0)),(1.368,.952,-.826),(1.413,.923,-.729),(1.353,.924,-.647),
          (1.293,.924,-.56),(1.212,.924,-.61),(1.209,.924,-.454),
-         (1.21,.924,-.34),(1.131,.972,-.376),(1.131,1.032,-.296))
+         (1.21,.924,-.34),(1.131,.972,-.376),(1.131,.939,-.267),
+         (1.131,.94,-.165),(1.105,.943,-.141),(1.105,.876,-.141))
 
 
 def magnifier():
@@ -200,7 +201,16 @@ def extractor():
             rod('rubber',p-Y*.1125,p-Y*.098,.017,16)
     rolled('green',case,X,Y,.431,.205,.017,
            [(-.132,.006),(-.130,.002),(-.127,0),(.144,0),(.147,.003),(.149,.008)])
+    # Enamel loss follows the rolled edge. Keep the area around the dial
+    # and the outer ends slightly more worn than the broad flat panel.
+    wear = random.Random(607)
     for s in (-1,1):
+        for i in range(22):
+            q = case + X*wear.uniform(-.19,.19) + Y*(s*.0965) - Z*.132
+            w,h = wear.uniform(.001,.004),wear.uniform(.0007,.0022)
+            mesh('alloy',[[q+X*dx+Y*(s*y*h)+Z*z for y,z in
+                           ((0,-.00029),(k,-.00029),(.34*k,.0012))]
+                          for dx,k in ((-w,.28),(w*.17,1),(w,.31))])
         for y in (-.084,.084):
             p = case + X*(s*.198)+Y*y-Z*.131
             spin('nickel',p,-Z,[(0,.007),(.004,.007),(.006,.005)],12)
@@ -217,13 +227,6 @@ def extractor():
     dial = case+X*.163-Z*.131
     spin('brass',dial,-Z,[(0,.032),(.005,.032),(.008,.029)],28)
     rod('cast',dial-Z*.006,dial-Z*.011,.028,26)
-    spin('oxide',dial,-Z,[(.009,.023),(.012,.026),(.033,.026),(.036,.023)],28)
-    for i in range(22):
-        d = X*sin(i*tau/22)+Y*cos(i*tau/22)
-        p = dial+d*.026-Z*.022
-        box('oxide',p,(.003,.003,.018),0,rot(-i*360/22,'Z'))
-    p = dial+Y*.017-X*.007
-    rod('bone',p-Z*.035,p-Z*.037,.0036,12)
     for i in range(-3,4):
         d = X*sin(i*.54)+Y*cos(i*.54)
         box('bone',dial+d*.041-Z*.0018,(.002,.008 if i==0 else .005,.002),0,rot(-i*31,'Z'))
@@ -232,48 +235,100 @@ def extractor():
     spin('cast',flange,Y,[(0,.092),(.008,.092),(.011,.089),(.012,.07)],28)
     for i in range(6):
         fastener(flange+Y*.01+radial(i*tau/6)*.081,Y,.006)
-    # Two tangent 60-degree bends offset the riser, one elbow enters the wall.
+    # 58/02. The last 40 cm runs horizontally into the wall. Both the
+    # temporary cover and the spigot seat on the same cast escutcheon.
     pipe = [flange+Y*.006]
-    for j in range(9):
+    for j in range(13):
         t = j*pi/24
-        pipe.append(V((1.483,1.18+.115*sin(t),-.357+.115*(1-cos(t)))))
-    for j in range(1,9):
-        t = (8-j)*pi/24
-        pipe.append(V((1.483,1.18+.115*(2*sin(pi/3)-sin(t)),-.242-.115*(1-cos(t)))))
-    for j in range(12):
-        t = j*pi/22
-        pipe.append(V((1.483,2.575+.13*sin(t),-.242+.13*(1-cos(t)))))
-    wall = V((1.483,2.705,0))
-    pipe.append(wall-Z*.012)
-    cable('iron',pipe,.069,24)
-    for p,d in ((pipe[1],Y),(pipe[9],Y*.5+Z*sin(pi/3)),(pipe[17],Y),
-                (pipe[18],Y),(pipe[-2],Z)):
+        pipe.append(V((1.483,1.188+.172*sin(t),-.357+.172*(1-cos(t)))))
+    pipe.append(port-Z*.026)
+    cable('alloy',pipe,.069,24)
+    for p,d in ((pipe[1],Y),(pipe[-2],Z),(port-Z*.064,Z)):
         spin('nickel',p,d,[(-.008,.069),(-.006,.072),(.006,.072),(.008,.069)],24)
-    spin('cast',wall,-Z,[(0,.114),(.015,.114),(.02,.109),(.021,.081),(.044,.078)],28)
-    for i in range(4):
-        t = i*pi/2+pi/4
-        fastener(wall+(X*cos(t)+Y*sin(t))*.095-Z*.02,-Z,.008)
-    for y in (1.478,2.41):
-        p = V((1.483,y,-.242))
-        box('cast',p+Z*.12,(.059,.032,.242),.003)
-        box('iron',p,(.202,.038,.016),.003)
-        spin('nickel',p,Y,[(-.02,.071),(-.017,.075),(.017,.075),(.02,.071)],24)
-        for s in (-1,1):
-            fastener(p+X*(s*.088)-Z*.008,-Z,.007)
-    # Rear power strip and two separate moulded plugs.
-    strip = V((1.173,1.057,-.19))
-    box('cast',strip+Z*.09,(.04,.061,.201),.003)
-    box('bone',strip,(.191,.093,.056),.009,seg=2)
+    # The lamp and blower leads enter the back of the under-counter
+    # harness. It remains below the top and outside the clear work area.
+    box('cast',(1.272,.832,-.114),(.414,.05,.065),.007,seg=2)
+    for x in (1.145,1.4):
+        box('iron',(x,.82,-.182),(.03,.02,.091),.003)
+        fastener(V((x,.832,-.081)),Z,.006)
+    box('iron',(1.105,.848,-.133),(.036,.067,.026),.004)
+    for x,z,y in ((1.443,-.126,.856),(1.105,-.141,.881)):
+        spin('black',V((x,y,z)),Y,[(-.012,.011),(.003,.011),(.011,.007)],12)
+    # Rubber grommet and the short supply lead behind the oak.
+    start=case+Z*.148
+    spin('black',start,Z,[(0,.014),(.032,.012),(.046,.007)],12)
+    flex(start+Z*.042,(1.483,1.03,-.089),(1.443,.977,-.126),(1.443,.848,-.126))
+
+
+port = V((1.483,1.36,.24))
+block = V((1.079,1.112,.24))
+def feed():
+    spin('cast',port,-Z,[(0,.114),(.015,.114),(.02,.109),(.021,.081),(.044,.078)],32)
+    for i in range(6):
+        t = i*pi/3
+        fastener(port+(X*cos(t)+Y*sin(t))*.095-Z*.02,-Z,.008)
+    rolled('cast',block,X,Y,.217,.129,.014,[(0,.002),(-.018,0),(-.024,.004)])
+    rolled('nickel',block,X,Y,.217,.129,.014,[(-.018,0),(-.02,.001),(-.02,.003)],True)
     for s in (-1,1):
-        p = strip+X*(s*.042)-Z*.027
-        rod('iron',p,p-Z*.011,.034,18)
-        spin('black',p,-Z,[(.009,.028),(.042,.028),(.049,.022),(.054,.011)],18)
-        d = V((0,-.6,-.8))
-        spin('rubber',p-Z*.046,d,[(0,.013),(.03,.011),(.049,.008)],12)
-    flex((1.215,1.03,-.302),(1.216,.962,-.344),(1.246,.975,-.42),(1.273,.974,-.42))
-    rod('black',(1.253,.974,-.42),(1.28,.974,-.42),.011,12)
+        for j in (-1,1):
+            fastener(block+X*.092*s+Y*.048*j-Z*.024,-Z,.005)
+        p = block+X*(s*.043)-Z*.024
+        spin('cast',p,-Z,[(0,.039),(.007,.039),(.009,.037)],24)
+        spin('bone',p,-Z,[(.006,.036),(.019,.036),(.023,.034),(.025,.031),
+                           (.024,.028),(.018,.026)],32)
+        for i in (-1,1):
+            hole=p+X*.011*i-Z*.018
+            rod('black',hole,hole-Z*.001,.0052,12)
+            hoop('brass',hole-Z*.0008,X,Y,.0054,.00065,12)
+    finish('Feed')
+    spin('iron',port,-Z,[(.04,.073),(.045,.075),(.05,.072),(.052,.046)],32)
+    spin('nickel',port,-Z,[(.048,.073),(.05,.072),(.051,.067),(.049,.065)],32,True)
+    fastener(port-Z*.052,-Z,.011)
+    finish('Blind')
 
 
+def iron_stand():
+    # Parked clear of the mat and the articulated head. A sprung cradle
+    # supports the ferrule with the hot tip over the brass cleaning cup.
+    base=V((1.537,.9175,-.742))
+    rolled('cast',base,X,-Z,.191,.213,.022,[(0,.004),(.024,0),(.031,.006)])
+    tip=base-X*.037-Z*.05+Y*.057
+    spin('brass',tip,Y,[(-.027,.036),(-.018,.041),(-.014,.04),(-.014,.035),(-.021,.034)],24)
+    # Curled brass wool collects excess solder beneath the parked tip.
+    fibres=random.Random(606)
+    for i in range(16):
+        q=tip+radial(i*2.4)*(.023*(i/15)**.5)-Y*.019
+        hoop('brass',q,X,Z*.8+Y*.65,fibres.uniform(.006,.010),.0016,13)
+    axis=V((.59,1,.66)).normalized()
+    spin('nickel',tip,axis,[(0,.001),(.028,.006),(.071,.008),(.103,.009)],16)
+    spin('brass',tip,axis,[(.1,.012),(.151,.013),(.153,.017)],18)
+    spin('oxide',tip,axis,[(.152,.018),(.161,.022),(.167,.018),(.244,.016),(.25,.014)],24)
+    spin('black',tip,axis,[(.246,.014),(.254,.014),(.272,.008)],16)
+    for j in range(5):
+        t=.249+j*.004
+        rod('rubber',tip+axis*t,tip+axis*(t+.002),.016-j*.0014,12)
+    a=axis.cross(Z).normalized()
+    b=axis.cross(a)
+    coil=[tip+axis*(.048+.093*i/86)+(a*cos(i*tau/16)+b*sin(i*tau/16))*(.018+.008*i/86)
+          for i in range(87)]
+    cable('brass',coil,.0029,7)
+    beam('iron',coil[-1],base+X*.044+Z*.042+Y*.03,.012,.012)
+    fastener(base+X*.044+Z*.042+Y*.03,Y,.01)
+    plug=block-X*.043-Z*.043
+    spin('black',plug,-Z,[(0,.026),(.018,.027),(.028,.022),(.044,.016)],24)
+    elbow=plug-Z*.031
+    spin('black',elbow,-Y,[(0,.017),(.032,.016),(.038,.011),(.069,.008)],16)
+    for j in range(5):
+        q=elbow-Y*(.036+j*.006)
+        rod('rubber',q,q-Y*.003,.013-.0006*j,12)
+    tail=tip+axis*.269
+    flex(elbow-Y*.064,(1.036,.922,.17),(.993,.929,-.049),(1.045,.926,-.232),
+         (1.089,.926,-.361),(1.178,.925,-.309),(1.183,.925,-.439),
+         (1.189,.925,-.562),(1.33,.925,-.543),(1.526,.928,-.536),
+         (1.803,.93,-.523),tail+axis*.145,tail)
+
+
+iron_stand()
 mat = V((.733,.9175,-.618))
 rolled('pad',mat,X,-Z,.84,.482,.034,
        [(0,.003),(.003,0),(.009,0),(.012,.003),(.012,.01),
@@ -284,3 +339,12 @@ lamp()
 magnifier()
 extractor()
 finish('Fitout')
+feed()
+# The needle and ridged knob turn as one. Points are local to the switch.
+spin('oxide',V((0,0,0)),-Z,[(.009,.023),(.012,.026),(.033,.026),(.036,.023)],28)
+for i in range(22):
+    d = X*sin(i*tau/22)+Y*cos(i*tau/22)
+    box('oxide',d*.026-Z*.022,(.003,.003,.018),0,rot(-i*360/22,'Z'))
+p = Y*.017
+rod('bone',p-Z*.035,p-Z*.037,.0036,12)
+finish('Dial')

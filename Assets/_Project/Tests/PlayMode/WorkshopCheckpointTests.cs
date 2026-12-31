@@ -113,7 +113,7 @@ public sealed class WorkshopCheckpointTests
         Assert.That(morning.coast.hour, Is.InRange(8f, 8.1f));
         var opening = session.Opening;
         foreach (var control in new[] { "Main light switch", "Workbench lamp switch", "Service window lamp switch",
-                     "Calibration switch", "Stock switch", "Curtain pull" })
+                     "Stock switch", "Curtain pull" })
             opening.Interact(GameObject.Find(control).GetComponent<Collider>());
         var air = Object.FindAnyObjectByType<VentilationSwitch>();
         air.Toggle();
@@ -130,7 +130,7 @@ public sealed class WorkshopCheckpointTests
         Assert.That(session.TrySaveNow(out var reason, leaving: true), Is.True, reason);
         var saved = Read();
         Assert.That(saved.playSeconds, Is.EqualTo(play).Within(.001));
-        Assert.That(saved.room.captured && saved.room.calibrationLight && saved.room.stockLight, Is.True);
+        Assert.That(saved.room.captured && !saved.room.calibrationLight && saved.room.stockLight, Is.True);
         Assert.That(saved.room.mainLight || saved.room.windowLight || saved.room.benchLight || saved.room.curtainsOpen, Is.False);
         Time.timeScale = 1;
         yield return Reload();

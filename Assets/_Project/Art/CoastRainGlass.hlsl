@@ -126,7 +126,10 @@ float GlassRefraction(float4 pos,float3 world,float3 eye,float2 slope,out float3
     [branch] if(weight<.005 || _CameraOpaqueTexture_TexelSize.z<16 || _CameraDepthTexture_TexelSize.z<16)
         return 0;
     float2 screen=GetNormalizedScreenSpaceUV(pos);
-    float2 shift=mul((float3x3)UNITY_MATRIX_V,float3(slope,0)).xy;
+    // The droplet slope is in pane space, including on the hinged leaf.
+    float3 tangent=normalize(unity_ObjectToWorld._m00_m10_m20);
+    float3 bitangent=normalize(unity_ObjectToWorld._m01_m11_m21);
+    float2 shift=mul((float3x3)UNITY_MATRIX_V,tangent*slope.x+bitangent*slope.y).xy;
     shift*=float2(_ScreenParams.y/_ScreenParams.x,_ProjectionParams.x);
     float2 uv=saturate(screen+shift*.014);
     float sceneDepth=LinearEyeDepth(SampleSceneDepth(uv),_ZBufferParams);

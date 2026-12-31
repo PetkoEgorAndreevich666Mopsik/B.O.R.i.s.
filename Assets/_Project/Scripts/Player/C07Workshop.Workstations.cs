@@ -7,7 +7,33 @@ namespace BORis
     internal sealed partial class C07Workshop
     {
         Transform fineEquipment, entranceSeat, slidingBoard, boardWheelLeft, boardWheelRight, reserve;
-        Transform spareGuides;
+        Transform spareGuides, extractorCap;
+        VentilationSwitch extractorSwitch;
+
+        // Remove the east-wall fittings as a unit, retaining the saved switch,
+        // particles and mixer bindings for the 6A on the precision bench.
+        internal static void ClearOldExtractor(Transform storage, Transform room)
+        {
+            foreach (Transform item in storage)
+            {
+                if (item.name is "Drawer bank 1" or "Drawer bank 2" or "Drawer bank 3" or "Service spares"
+                    or "Shelf bracket" or "Shelf near bench" or "PartsRack" or "PowerStrip")
+                    item.gameObject.SetActive(false);
+            }
+            var owner = room.GetComponentInChildren<C07Workshop>(true);
+            owner.extractorSwitch = storage.Find("Ventilation switch").GetComponent<VentilationSwitch>();
+            foreach (Transform part in owner.extractorSwitch.transform)
+                if (part.name != "Power indicator") part.gameObject.SetActive(false);
+            var shell = storage.Find("Solder fume extractor");
+            foreach (Transform part in shell)
+                if (part.name != "Extractor intake particles") part.gameObject.SetActive(false);
+            foreach (string id in new[] { "Switch legend vent", "Stencil vent", "Stencil tools", "Stencil meter", "Switch legend meter" })
+            {
+                var label = room.Find(id);
+                if (label) label.gameObject.SetActive(false);
+            }
+        }
+
         Collider boardHandle, taskControl;
         Light taskPool;
         Renderer taskBulb;
@@ -49,8 +75,11 @@ namespace BORis
             Flush(station);
             foreach (float x in new[] { -.69f,.351f })
                 Box(graphite,new(x,1.749f,.12f),new(.047f,.064f,.24f));
-            // The duct is fixed to the face of the last upright.
-            Box(iron,new(1.483f,2.13f,.028f),new(.098f,1.31f,.056f));
+            extractorCap = Node("Заглушка • 6А",station.position);
+            extractorCap.rotation = station.rotation;
+            var dial = extractorSwitch.transform;
+            dial.SetPositionAndRotation(station.TransformPoint(1.646f,1.03f,-.475f),station.rotation);
+            extractorSwitch.FitToTable(station.TransformPoint(1.451f,1.03f,-.576f));
             // Damp the narrow seams under the cast base, duct and gear tray.
             // The pads switch with the equipment, leaving the original bare oak.
             var contact = owned.Find(o=>o is Material m && m.name=="Contact • workshop") as Material;
@@ -108,6 +137,7 @@ namespace BORis
                     "Island" => island, "Station" => station,
                     "Stock" => stores, "Reserve" => reserve,
                     "Fitout" => fineEquipment, "Board" => slidingBoard,
+                    "Blind" => extractorCap, "Feed" => station, "Dial" => dial,
                     "WheelLeft" => boardWheelLeft, "WheelRight" => boardWheelRight,
                     "Hooks" => hooks, "Settle" => entranceSeat, _ => null
                 };
@@ -384,6 +414,8 @@ namespace BORis
         void SetJoineryState(bool equipped)
         {
             fineEquipment.gameObject.SetActive(equipped);
+            extractorCap.gameObject.SetActive(!equipped);
+            extractorSwitch.SetInstalled(equipped);
             reserve.gameObject.SetActive(equipped);
             entranceSeat.gameObject.SetActive(equipped);
             if (equipped && session.Arrival) session.Arrival.ParkStand();

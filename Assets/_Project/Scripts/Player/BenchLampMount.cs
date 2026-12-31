@@ -1,68 +1,116 @@
 using UnityEngine;
-using Finish = BORis.MiraMesh.Finish;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 
 namespace BORis
 {
-    // The ceiling drop stays in place even when the inspection camera hides the light.
+    // The rigid guide and light never move. The braid pays out of the guide,
+    // then the grip returns under spring tension and settles like a pendulum.
     internal sealed class BenchLampMount
     {
-        readonly Material[] finishes = new Material[(int)Finish.Brass + 1];
-        readonly Mesh socketMesh, cordMesh, glandMesh;
-        readonly Transform swing;
+        readonly Transform pivot, braid, grip;
+        readonly float length;
+        const float Contact = .035f;
+        const float Overtravel = .007f;
+        float lastY, stroke, extension, releaseTime, released;
+        bool toggle, clicked;
+        ButtonControl padButton;
+        internal bool Held { get; private set; }
 
-        internal BenchLampMount(Transform table, Renderer roof, Transform housing)
+        internal BenchLampMount(Transform pivot, Transform braid, Transform grip)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Lit");
-            void Paint(Finish id, Color32 color, float metal, float sheen)
-            {
-                var material = new Material(shader) { color = color, hideFlags = HideFlags.HideAndDontSave };
-                material.SetFloat("_Metallic", metal);
-                material.SetFloat("_Smoothness", sheen);
-                finishes[(int)id] = material;
-            }
-            Paint(Finish.Steel, new(107, 126, 129, 255), .58f, .39f);
-            Paint(Finish.Rubber, new(43, 42, 39, 255), 0, .22f);
-            Paint(Finish.Brass, new(219, 156, 72, 255), .37f, .42f);
-
-            // Keep the switch between the left rim and the parts tray, above the tool HUD.
-            var drop = table.TransformPoint(-1.08f, 1.68f, -.68f);
-            var rotation = table.rotation * Quaternion.Euler(-25, 149, 0);
-            // Project the tip of the angled gland straight up onto the ceiling.
-            var inlet = drop + rotation * Vector3.up * .151f;
-            var socket = new GameObject("Task light pull").transform;
-            socket.SetParent(roof.transform.parent, false);
-            socket.SetPositionAndRotation(new Vector3(inlet.x, roof.bounds.min.y, inlet.z), table.rotation);
-            var cap = new MiraMesh();
-            cap.Turn(Finish.Steel, 0, 0, 32, (0, -34), (28, -34), (50, -15), (60, -12), (60, 2));
-            cap.Turn(Finish.Brass, 0, 0, 20, (0, -44), (18, -44), (22, -40), (22, -33));
-            socketMesh = cap.Build(socket, "Ceiling cord socket", finishes);
-            swing = new GameObject("Cord pivot").transform;
-            swing.SetParent(socket, false);
-            swing.localPosition = Vector3.down * .044f;
-            housing.SetParent(swing, false);
-            housing.localScale = Vector3.one;
-            housing.SetPositionAndRotation(drop, rotation);
-
-            var lead = new MiraMesh();
-            float end = swing.InverseTransformPoint(inlet).y * 1000;
-            lead.Turn(Finish.Rubber, 0, 0, 16, (7, end - 6), (7, -27), (13, -15), (13, 3));
-            cordMesh = lead.Build(swing, "Lamp cord", finishes);
-
-            var gland = new MiraMesh();
-            gland.Turn(Finish.Brass, 0, 0, 8, (22, 92), (22, 104), (16, 108), (0, 108));
-            gland.Turn(Finish.Rubber, 0, 0, 20, (15, 105), (15, 121), (12, 127),
-                (14, 130), (12, 134), (13, 137), (11, 141), (10, 151), (0, 154));
-            glandMesh = gland.Build(housing, "Cable gland", finishes);
+            this.pivot = pivot;
+            this.braid = braid;
+            this.grip = grip;
+            length = -grip.localPosition.y;
         }
 
-        internal void Swing(float angle) => swing.localRotation = Quaternion.Euler(angle, 0, 0);
-
-        internal void Dispose()
+        internal void Grab(InputControl source)
         {
-            Object.Destroy(socketMesh);
-            Object.Destroy(cordMesh);
-            Object.Destroy(glandMesh);
-            foreach (var finish in finishes) if (finish) Object.Destroy(finish);
+            if (Held) return;
+            // Keep the initiating control even if another pad or mouse wakes up.
+            padButton = source?.device is Gamepad ? source as ButtonControl : null;
+            if (padButton == null && Mouse.current == null) return;
+            Held = true;
+            clicked = false;
+            toggle = SettingsMenu.ToggleHoldEnabled;
+            if (padButton == null) lastY = Mouse.current.position.ReadValue().y;
+            // A rapid re-grab during the spring return is a new stroke.
+            // The previous extension must never fire the next contact.
+            stroke = 0;
+            releaseTime = 0;
+        }
+
+        internal bool Pull()
+        {
+            var mouse = Mouse.current;
+            bool letGo = padButton != null
+                ? !padButton.device.added || !padButton.device.enabled ||
+                  (toggle ? padButton.wasPressedThisFrame : !padButton.isPressed)
+                : mouse == null || mouse.rightButton.wasPressedThisFrame ||
+                  (toggle ? mouse.leftButton.wasPressedThisFrame : !mouse.leftButton.isPressed);
+            if (letGo || Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            {
+                Release();
+                return false;
+            }
+
+            if (padButton != null)
+            {
+                // Reach the same detent after 160 ms. A single slow frame
+                // should not turn a cancellable press into a full pull.
+                stroke = Mathf.Min(.05f, stroke + .25f * Mathf.Min(Time.deltaTime, .06f));
+            }
+            else
+            {
+                // At the bench the grab point is absolute. In the aisle Unity
+                // recentres the locked pointer, leaving only relative motion.
+                float y = mouse.position.ReadValue().y;
+                float movement = Cursor.lockState == CursorLockMode.Locked ? -mouse.delta.ReadValue().y : lastY - y;
+                lastY = y;
+                stroke = Mathf.Clamp(stroke + movement / Mathf.Max(1, Screen.height), 0, .05f);
+            }
+            // First take up slack, then compress the spring. Crossing the detent
+            // produces a small jump, without retriggering on the return stroke.
+            float drop = Mathf.Min(.006f, stroke) + Mathf.Max(0, stroke - .006f) * .85f;
+            bool snap = !clicked && drop >= Contact;
+            clicked |= snap;
+            Pose(Mathf.Min(Contact + Overtravel, drop + (clicked ? .003f : 0)), 0);
+            return snap;
+        }
+
+        void Release()
+        {
+            if (!Held) return;
+            Held = false;
+            padButton = null;
+            released = extension;
+            releaseTime = .97f;
+        }
+
+        internal void Reset()
+        {
+            Held = false;
+            padButton = null;
+            releaseTime = 0;
+            if (pivot && braid && grip) Pose(0, 0);
+        }
+
+        internal void Tick()
+        {
+            if (Held || releaseTime <= 0) return;
+            releaseTime = Mathf.Max(0, releaseTime - Time.deltaTime);
+            float t = .97f - releaseTime;
+            Pose(released * (1 - Mathf.SmoothStep(0, 1, t / .165f)),
+                -1.36f * Mathf.Sin(t * 8.2f) * releaseTime * releaseTime * (released / Contact));
+        }
+
+        void Pose(float drop, float angle)
+        {
+            extension = drop;
+            pivot.localRotation = Quaternion.Euler(angle, 0, 0);
+            braid.localScale = new(1, 1 + extension / length, 1);
+            grip.localPosition = Vector3.down * (length + extension);
         }
     }
 }

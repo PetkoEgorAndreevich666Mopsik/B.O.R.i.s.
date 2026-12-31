@@ -301,9 +301,9 @@ namespace BORis
                 // back from the tray. The outside hand peels off the far lip.
                 // Retrace the same arc if the grip reverses mid-withdrawal,
                 // even after the part has lost support and begun moving.
-                if (!approach && interaction.Robot && interaction.Robot.IsIntroduction
+                if (!approach && interaction.Robot && interaction.Robot.Cover
                     && motion.anchor == interaction.Robot.Cover.transform
-                    && interaction.Robot.Cover.IsSupported && !interaction.Robot.Cover.IsInstalled)
+                    && !interaction.Robot.Cover.IsInstalled)
                     motion.trayArc = true;
                 if (motion.trayArc)
                 {

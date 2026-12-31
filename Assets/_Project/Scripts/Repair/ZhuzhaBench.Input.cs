@@ -35,6 +35,7 @@ namespace BORis
         void Update()
         {
             if (!bound || Time.timeScale == 0) return;
+            if (session && session.Opening && session.Opening.MoveLampCord()) return;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             var keys = Keyboard.current;
@@ -113,7 +114,7 @@ namespace BORis
                 return;
             }
             if (orbiting || OverPaper) return;
-            if (click && hover == "Lamp") { session.Opening.Interact(session.Opening.BenchSwitch); return; }
+            if (click && hover == "Lamp") { session.Opening.PressControl(session.Opening.BenchSwitch); return; }
             if ((click && hover == "Test") || keys.spaceKey.wasPressedThisFrame)
             {
                 StowTool();

@@ -23,6 +23,7 @@ namespace BORis
         internal float Clarity { get; private set; }
         internal float OpeningPan { get; private set; }
         private CoastalWeather coast;
+        internal AudioClip FanLoop => ventilation.clip;
         internal float InteriorGain => (1f - outdoorMix) * speechGain * pauseGain * entranceGain;
 
         private void OnEnable()
@@ -87,9 +88,10 @@ namespace BORis
             float depth = Mathf.Max(0,-distance);
             float near = Mathf.SmoothStep(0,1,Mathf.InverseLerp(7.35f,.87f,
                 Mathf.Sqrt(beyond*beyond+depth*depth)));
-            Vector3 path = balconyDoor.PassageCenter+axis*(1.09f*(1-aperture))-ear;
+            // The right-hand hinge uncovers the left edge of the opening first.
+            Vector3 path = balconyDoor.PassageCenter-axis*(1.16f*(1-aperture))-ear;
             path.y = 0;
-            float offset = Mathf.Max(0,Mathf.Abs(Vector3.Dot(path,axis))-1.09f*aperture);
+            float offset = Mathf.Max(0,Mathf.Abs(Vector3.Dot(path,axis))-1.16f*aperture);
             float direct = aperture / Mathf.Sqrt(1+.32f*offset*offset);
             float deck = Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.32f,1.16f,distance));
             // Once outside the panel's swept bounds a closed door is

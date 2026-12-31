@@ -12,7 +12,7 @@ namespace BORis
         readonly List<Vector3> normals = new();
         readonly List<Vector2> uv = new();
         readonly Dictionary<Material, List<int>> faces = new();
-        Material oak, frame, door, red, steel, brass, shadow, paper, winding, lens;
+        Material oak, frame, door, red, steel, brass, shadow, paper, winding;
 
         internal static void Build(Transform parent, Material oak, bool openRack)
         {
@@ -28,7 +28,7 @@ namespace BORis
             var kit = parent.gameObject.AddComponent<WorkshopFurnishing>();
             kit.Palette(oak);
             kit.SideWalls(room, storage, openRack);
-            kit.Calibration(room.Find("Calibration station"));
+            room.Find("Calibration station").gameObject.SetActive(false);
             if (bench) kit.Bench(bench);
             kit.vertices.TrimExcess();
             kit.normals.TrimExcess();
@@ -63,7 +63,6 @@ namespace BORis
             shadow = Paint("Seals", 0x302D2C, .01f, .21f);
             paper = Paint("Card inserts", 0xD3BB99, 0, .2f);
             winding = Paint("Copper winding", 0x995D3A, .38f, .28f, true);
-            lens = Paint("Scope glass", 0x194038, .24f, .71f);
             if (wood)
             {
                 oak = new Material(wood) { name = "Aged oak", color = new Color32(202,188,167,255) };
@@ -234,7 +233,7 @@ namespace BORis
             Place(storage.Find("Pegboard"),basePoint,new(0,1.197f,.321f));
             Place(storage.Find("Upper spare parts case"),basePoint,new(-.42f,2.16f,.11f));
             Place(storage.Find("Spare parts case"),basePoint,new(.42f,2.16f,.11f));
-            ExtractionBay(storage,room);
+            C07Workshop.ClearOldExtractor(storage,room);
         }
 
         void Place(Transform item, Transform station, Vector3 local)
@@ -248,62 +247,6 @@ namespace BORis
                     else if (mats[i].name.Contains("Frame")) mats[i] = frame;
                 renderer.sharedMaterials = mats;
             }
-        }
-
-        void ExtractionBay(Transform storage, Transform room)
-        {
-            var counter = new GameObject("Ventilation bench").transform;
-            counter.SetParent(transform,false);
-            counter.SetPositionAndRotation(new(6.12f,0,-2.43f),Quaternion.Euler(0,90,0));
-
-            // Three lower cabinets, two on top. Keep the first counter clear
-            // so the ventilation switch remains accessible from the aisle.
-            const float pitch = .83f, first = 1.12f;
-            for (int i = 0; i < 3; i++)
-            {
-                var drawers = storage.Find("Drawer bank " + (i+1));
-                drawers.localScale = new(.78f,1,1);
-                Place(drawers,counter,new(first+i*pitch,0,.17f));
-            }
-            var shelf = storage.Find("Shelf near bench");
-            Vector3 ledge = new(0,2.264f,.26f);
-            int upper = 1;
-            foreach (Transform item in storage)
-            {
-                if (item.name == "Service spares")
-                {
-                    Place(item,counter,new(first+upper*pitch,.863f,.17f));
-                    upper++;
-                }
-                else if (item.name == "Shelf bracket")
-                    Place(item,counter,ledge + (item.localPosition - shelf.localPosition));
-            }
-            Place(shelf,counter,ledge);
-            shelf.GetComponent<Renderer>().sharedMaterial = oak;
-            room.Find("Task lights/Shelf diffuser").SetPositionAndRotation(
-                counter.TransformPoint(0,2.227f,.134f),counter.rotation);
-            storage.Find("Under-shelf fixture").SetPositionAndRotation(
-                counter.TransformPoint(0,2.173f,.083f),Quaternion.LookRotation(counter.TransformDirection(0,-1,.28f)));
-            Place(storage.Find("PartsRack"),counter,new(0,1.006f,.22f));
-            Place(storage.Find("PowerStrip"),counter,new(0,1.529f,.377f));
-            Place(storage.Find("Solder fume extractor"),counter,new(0,2.48f,.388f));
-
-            var body = counter.gameObject.AddComponent<BoxCollider>();
-            body.center = new(0,.50f,0);
-            body.size = new(1.27f,1,.747f);
-            Box(frame,0,1.87f,.435f,1.275f,1.79f,.026f,.007f);
-            Box(frame,0,.51f,0,1.27f,.89f,.732f,.024f);
-            Box(shadow,0,.049f,0,1.16f,.098f,.66f,.013f);
-            Box(oak,0,.966f,0,1.326f,.08f,.78f,.015f);
-            for (int s = -1; s <= 1; s+=2)
-            {
-                Box(frame,s*.47f,1.87f,.514f,.05f,1.77f,.132f,.007f);
-                float x = s*.301f;
-                Box(door,x,.51f,-.375f,.58f,.80f,.038f,.017f);
-                Pull(x,.785f,-.398f,.195f);
-                for (int j = 0; j < 4; j++) Box(shadow,x,.198f+j*.044f,-.399f,.373f,.017f,.013f,.004f);
-            }
-            Batch("Extraction bench · steel shutters",counter);
         }
 
         void Hood(float width, float height, float depth)
@@ -454,180 +397,6 @@ namespace BORis
                 Rod(frame,new(x,2.05f,-.079f),new(x,1.822f,.366f),.024f);
             }
             Batch("Motor spares · drives",origin);
-        }
-
-        void Calibration(Transform unit)
-        {
-            ReplaceShell(unit);
-            Box(shadow,0,.069f,-.48f,2.767f,.138f,.699f,.018f);
-            Box(frame,0,.57f,-.48f,2.94f,.944f,.79f,.022f);
-            Box(oak,0,1.08f,-.54f,3.12f,.1f,.95f,.018f);
-            Box(steel,0,1.034f,-1.01f,3.061f,.016f,.015f,.005f);
-            for (int col = -2; col <= 2; col++)
-            {
-                float x = col*.574f;
-                if (col == 0)
-                {
-                    Box(door,0,.569f,-.9f,.553f,.858f,.06f,.02f);
-                    Pull(x,.871f,-.935f,.20f);
-                    for (int i = 0; i < 5; i++)
-                    {
-                        Box(shadow,0,.222f+i*.045f,-.935f,.325f,.019f,.012f,.005f);
-                        Box(frame,0,.23f+i*.045f,-.944f,.325f,.014f,.011f);
-                    }
-                    continue;
-                }
-                for (int i = 0; i < 4; i++)
-                {
-                    float y = .236f+.222f*i;
-                    Box(Mathf.Abs(col)==2 ? red : door,x,y,-.891f,.555f,.204f,.064f,.012f);
-                    Pull(x,y+.031f,-.927f,.232f);
-                    Tag(x,y-.048f,-.927f);
-                }
-            }
-            // A slotted panel with two rails. Tool lengths follow the size order.
-            Box(frame,0,1.9f,-.207f,2.991f,1.54f,.138f,.032f);
-            Box(door,0,1.873f,-.275f,2.871f,1.392f,.021f,.009f);
-            for (int i=-16; i<=16; i++)
-            for (int j=0;j<12;j++)
-                Box(frame,i*.084f,1.49f+j*.083f,-.288f,.013f,.013f,.006f);
-            Box(shadow,0,2.359f,-.318f,2.743f,.066f,.082f,.009f);
-            Box(steel,0,2.366f,-.358f,2.741f,.021f,.011f);
-            for (int i = 0; i < 9; i++)
-            {
-                float x = -1.228f+.166f*i;
-                float len = .51f-.025f*i;
-                Spanner(x,2.36f,len,.064f-.0025f*i);
-            }
-            for (int i=0; i<6; i++)
-            {
-                float x = .393f+.158f*i;
-                float bottom = 1.868f+i*.024f;
-                var grip = i%3 == 1 ? frame : red;
-                Box(frame,x,2.239f,-.369f,.14f,.046f,.178f,.01f);
-                Rod(steel,new(x,2.298f,-.399f),new(x,bottom,-.399f),.016f);
-                Box(door,x,bottom-.021f,-.399f,.042f,.049f,.013f,.005f);
-                Rod(grip,new(x,2.467f,-.399f),new(x,2.256f,-.399f),.047f,16);
-                for(int k=0;k<8;k++)
-                {
-                    float t = k*Mathf.PI*.25f;
-                    var rib = new Vector3(.045f*Mathf.Sin(t),0,.045f*Mathf.Cos(t));
-                    Rod(grip,new Vector3(x,2.303f,-.399f)+rib,new Vector3(x,2.439f,-.399f)+rib,.009f,8);
-                }
-                Rod(brass,new(x,2.282f,-.399f),new(x,2.261f,-.399f),.051f,16);
-                Rod(steel,new(x,2.219f,-.399f),new(x,2.191f,-.399f),.025f);
-                Rod(shadow,new(x,2.481f,-.399f),new(x,2.457f,-.399f),.049f,16);
-                Rod(grip,new(x,2.491f,-.399f),new(x,2.478f,-.399f),.041f,16);
-            }
-            Hood(2.9f,2.56f,1.13f);
-            Box(oak,0,2.697f,-.441f,3.04f,.057f,.597f,.011f);
-            for (int i=0;i<3;i++)
-            {
-                float x = -1.018f + i*.609f;
-                Box(i == 1 ? red : frame,x,2.884f,-.456f,.549f,.317f,.401f,.025f);
-                Box(door,x,3.042f,-.456f,.563f,.037f,.423f,.012f);
-                Tag(x,2.886f,-.663f);
-            }
-            Spool(.842f,2.725f,-.43f,winding);
-            Batch("Calibration · tools",unit);
-            Meter();
-            TestBed();
-            Batch("Calibration · equipment",unit);
-        }
-
-        void Spanner(float x, float y, float length, float radius)
-        {
-            // Forged flats, a relieved centre web and stepped open jaws.
-            float end = y-length;
-            Box(steel,x,(y+end)*.5f,-.394f,radius*1.06f,length-.036f,.033f,.009f);
-            Box(door,x,(y+end)*.5f,-.412f,radius*.61f,length-.147f,.005f,.002f);
-            Box(steel,x,(y+end)*.5f+.024f,-.416f,radius*.244f,.057f,.006f,.002f);
-            Rod(steel,new(x,end,-.372f),new(x,end,-.417f),radius*.86f,20);
-            Rod(door,new(x,end,-.414f),new(x,end,-.422f),radius*.65f,12);
-            Rod(frame,new(x,end,-.421f),new(x,end,-.424f),radius*.49f,6);
-            Rod(brass,new(x,y,-.337f),new(x,y,-.419f),radius*.41f);
-            Box(steel,x,y-radius*.67f,-.395f,radius*1.58f,radius*.56f,.046f,.013f);
-            for (int s=-1;s<=1;s+=2)
-            {
-                float dx=radius*.71f*s;
-                Box(steel,x+dx,y,-.395f,radius*.52f,radius*1.52f,.046f,.012f);
-                Rod(steel,new(x+dx,y-radius*.51f,-.395f),new(x+s*radius*.23f,y-radius,-.395f),.018f);
-            }
-        }
-
-        void Meter()
-        {
-            // The live trace is a separate, switch-controlled child of Lit surfaces.
-            // Its original local centre is (-.457, 1.422, -.865).
-            Box(shadow,-.28f,1.158f,-.58f,.899f,.053f,.41f,.009f);
-            Box(paper,-.28f,1.425f,-.58f,1.017f,.49f,.431f,.037f);
-            Box(frame,-.28f,1.424f,-.807f,.967f,.446f,.043f,.019f);
-            Box(shadow,-.457f,1.422f,-.832f,.553f,.4f,.038f,.018f);
-            Box(lens,-.457f,1.422f,-.85f,.511f,.36f,.016f,.007f);
-            for (int i=-4; i<=4; i++)
-                Box(door,-.457f+i*.051f,1.422f,-.86f,.0031f,.35f,.001f);
-            for (int i=-3; i<=3; i++)
-                Box(door,-.457f,1.422f+i*.05f,-.8615f,.504f,.0031f,.001f);
-            for (int side=-1; side<=1; side+=2)
-            {
-                float x = .012f+.089f*side;
-                for (int i=0; i<2; i++)
-                {
-                    float y = 1.566f-.144f*i;
-                    Rod(steel,new(x,y,-.827f),new(x,y,-.849f),.066f,24);
-                    Rod(shadow,new(x,y,-.848f),new(x,y,-.901f),.049f,24);
-                    Box(paper,x,y+.026f,-.902f,.008f,.039f,.008f);
-                }
-                Rod(side < 0 ? red : steel,new(x,1.262f,-.826f),new(x,1.262f,-.894f),.032f,16);
-                Vector3 Lead(float t) => new(x+.29f*t,1.262f+.215f*t*t-.111f*Mathf.Sin(t*Mathf.PI),
-                    -.894f-.104f*Mathf.Sin(t*Mathf.PI));
-                for (int i=0; i<12; i++)
-                    Rod(side<0 ? red : shadow,Lead(i/12f),Lead((i+1)/12f),.007f,8);
-                Rod(steel,Lead(1),new(x+.29f,1.477f,-.59f),.013f);
-            }
-            // A scale on the left-hand gauge, with two contact terminals.
-            Box(door,-1.117f,1.323f,-.557f,.408f,.388f,.407f,.027f);
-            Rod(steel,new(-1.117f,1.371f,-.752f),new(-1.117f,1.371f,-.791f),.132f,32);
-            Rod(paper,new(-1.117f,1.371f,-.79f),new(-1.117f,1.371f,-.797f),.117f,32);
-            for (int i=-8; i<=8; i++)
-            {
-                float a = i*.26f;
-                Vector3 Tick(float r) => new(-1.117f+r*Mathf.Sin(a),1.371f+r*Mathf.Cos(a),-.799f);
-                Rod(shadow,Tick(i%2 == 0 ? .086f : .097f),Tick(.108f),.002f,6);
-            }
-            Rod(red,new(-1.117f,1.371f,-.802f),new(-1.17f,1.438f,-.802f),.004f);
-            Rod(shadow,new(-1.117f,1.371f,-.796f),new(-1.117f,1.371f,-.81f),.013f);
-            for (int i=-1;i<=1;i+=2)
-                Rod(i>0 ? red : shadow,new(-1.117f+i*.077f,1.189f,-.759f),new(-1.117f+i*.077f,1.189f,-.817f),.029f);
-        }
-
-        void TestBed()
-        {
-            Box(shadow,.815f,1.164f,-.59f,.923f,.068f,.475f,.017f);
-            Box(door,.815f,1.231f,-.59f,.879f,.068f,.446f,.011f);
-            Vector3 Axis(float offset) => new(.815f+offset,1.471f,-.59f);
-            Rod(steel,Axis(-.463f),Axis(.463f),.038f,20);
-            Rod(frame,Axis(-.22f),Axis(.22f),.114f,24);
-            for (int i=0; i<14; i++)
-            {
-                float t = i*(2*Mathf.PI/14);
-                var p = new Vector3(0,.115f*Mathf.Cos(t),.115f*Mathf.Sin(t));
-                Rod(winding,Axis(-.22f)+p,Axis(.22f)+p,.029f);
-            }
-            foreach (int s in new[]{-1,1})
-            {
-                Box(red,.815f+.334f*s,1.354f,-.59f,.077f,.205f,.141f,.016f);
-                Rod(steel,Axis(.212f*s),Axis(.249f*s),.15f,24);
-                Rod(door,Axis(.293f*s),Axis(.379f*s),.103f,24);
-                Rod(brass,Axis(.378f*s),Axis(.412f*s),.075f,20);
-                Rod(shadow,Axis(.183f*s),Axis(.204f*s),.146f,24);
-                Rod(steel,Axis(.129f*s),Axis(.149f*s),.147f,24);
-                for(int i=0;i<7;i++)
-                    Rod(door,Axis(.017f*i*s),Axis((.017f*i+.011f)*s),.146f,24);
-                Box(frame,.815f+.333f*s,1.275f,-.59f,.143f,.048f,.315f,.012f);
-                foreach(int end in new[]{-1,1})
-                    Rod(steel,new(.815f+.333f*s,1.295f,-.59f+.116f*end),new(.815f+.333f*s,1.317f,-.59f+.116f*end),.023f,6);
-            }
         }
 
         void Bench(Transform bench)

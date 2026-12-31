@@ -198,9 +198,9 @@ public sealed class ShiftEpilogueTests
         var pivot = session.Companion.InspectionPivot;
         yield return WaitFor(() => pivot.position.z > 2.15f, "Борис у двери");
         Assert.That(door.TryToggle(player.GetComponent<CharacterController>()), Is.False, "Не закрывать на Борисе");
-        Assert.That(Physics.Raycast(new Vector3(4.15f, 1, 3), Vector3.right, out var jamb, 2), Is.True);
+        Assert.That(Physics.Raycast(new Vector3(4.15f, 1, 3), Vector3.left, out var jamb, 2), Is.True);
         Assert.That(jamb.collider.name, Is.EqualTo("Mullion"));
-        float left = panel.bounds.max.x, right = jamb.point.x;
+        float left = jamb.point.x, right = panel.bounds.min.x;
         Assert.That(right - left, Is.GreaterThan(2.1f));
         var pieces = pivot.GetComponentsInChildren<MeshRenderer>();
         float minLeft = float.PositiveInfinity, minRight = float.PositiveInfinity;
@@ -213,11 +213,11 @@ public sealed class ShiftEpilogueTests
             {
                 if (!piece.enabled || !piece.gameObject.activeInHierarchy || piece.forceRenderingOff) continue;
                 var bounds = piece.bounds;
-                if (bounds.max.z < panel.bounds.min.z || bounds.min.z > jamb.collider.bounds.max.z) continue;
+                if (bounds.max.z < jamb.collider.bounds.min.z || bounds.min.z > panel.bounds.max.z) continue;
                 minLeft = Mathf.Min(minLeft, bounds.min.x - left);
                 minRight = Mathf.Min(minRight, right - bounds.max.x);
             }
-            if (!crossed && pivot.position.z >= panel.bounds.center.z)
+            if (!crossed && pivot.position.z >= jamb.collider.bounds.center.z)
             {
                 crossed = true;
                 if (!night) Frame("09a-passage");
@@ -256,7 +256,7 @@ public sealed class ShiftEpilogueTests
         Frame("09b-boris-leads");
         yield return WaitFor(() => session.Companion.InspectionPivot.position.z > 5, "Борис вышел первым");
         Assert.That(GameObject.Find("Last ferry").GetComponent<MeshRenderer>().enabled, Is.False);
-        Aim(new Vector3(4.15f, 0, 1.27f), door.transform.Find("Grab").position);
+        Aim(new Vector3(4.15f, 0, 1.92f), new Vector3(panel.bounds.center.x,1.42f,panel.bounds.min.z+.4f));
         yield return null;
         yield return null;
         ActionHint("Закрыть балкон");

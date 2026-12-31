@@ -67,6 +67,8 @@ public sealed partial class CoastalWorkshopTests
         yield return new WaitForSeconds(.79f);
         Assert.IsTrue(Sound("OpenStop").isPlaying);
 
+        // Exercise an installed extractor, independently of first-day progression.
+        GameObject.Find("C-07 • ремонтная мастерская").SendMessage("SetWorkstationDressing",true);
         var vent = Object.FindAnyObjectByType<VentilationSwitch>();
         if (vent.IsOn) vent.Toggle();
         Use("Breaker2");

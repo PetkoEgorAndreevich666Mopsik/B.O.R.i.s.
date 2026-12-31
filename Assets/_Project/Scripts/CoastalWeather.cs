@@ -40,6 +40,10 @@ namespace BORis
         public float Snow { get; private set; }
         // Retained mass on an exposed, cold ledge. Independent of flakes in air.
         public float Snowpack { get; private set; }
+        double SeasonalWarmth => System.Math.Sin((session.Day-1)*2*System.Math.PI/365.2422);
+        // Dry winter days need heat too. Snow also covers the weather preview and thaw.
+        internal float HeatingDemand => Mathf.Max(Mathf.Max(Snow,Snowpack),
+            Mathf.InverseLerp(-.25f,-.8f,(float)SeasonalWarmth));
         internal float Thaw => Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,.18f,Snowpack))
             * (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.08f,.48f,Snow)));
         public float Night => sky.Night;
@@ -334,12 +338,11 @@ namespace BORis
                 // Forecast progression is reproducible across a save/load. Clear
                 // periods can persist, gales arrive through a rain front and ebb.
                 int draw=new System.Random(unchecked(7919*session.Day+48611*(++sequence))).Next(100);
-                double warmth=System.Math.Sin((session.Day-1)*2*System.Math.PI/365.2422);
                 if(front==4) front=2;
                 else if(front==2) front=draw<22 ? 4 : 3;
                 else if(front==7) front=5;
                 else if(draw<9 && (hour<10 || hour>20)) front=6;
-                else if(draw<30 && warmth<-.53) front=7;
+                else if(draw<30 && SeasonalWarmth<-.53) front=7;
                 else if(draw<28 && (front==1 || front==3)) front=2;
                 else front=draw<26 ? 3 : draw<57 ? 1 : draw<73 ? 5 : 0;
             }

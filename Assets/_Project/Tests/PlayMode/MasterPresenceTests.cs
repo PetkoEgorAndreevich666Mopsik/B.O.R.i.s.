@@ -48,8 +48,129 @@ internal sealed class ArmReturnProbe
     }
 }
 
+// Sample after MasterPresence. A coroutine resumed between Update and
+// LateUpdate would measure the capsule moving under last frame's pose.
+[DefaultExecutionOrder(1900)]
+public sealed class MasterStrideProbe : MonoBehaviour
+{
+    public Transform left, right;
+    Vector3 previousLeft, previousRight;
+    public float Slide { get; private set; }
+    public float FloorError { get; private set; }
+    public int Transfers { get; private set; }
+    bool plantedLeft, plantedRight;
+
+    float Clearance(Transform boot, ref Vector3 previous, bool planted)
+    {
+        var at = boot.position;
+        if (!Physics.Raycast(at,Vector3.down,out var hit,.45f,~(1 << gameObject.layer),
+            QueryTriggerInteraction.Ignore)) return float.PositiveInfinity;
+        float gap = hit.distance - .102f;
+        if (planted && gap <= .001f)
+            Slide = Mathf.Max(Slide,Vector3.ProjectOnPlane(at - previous,Vector3.up).magnitude);
+        previous = at;
+        return gap;
+    }
+
+    void LateUpdate()
+    {
+        if (!left || !left.gameObject.activeInHierarchy)
+        {
+            plantedLeft = plantedRight = false;
+            return;
+        }
+        float l = Clearance(left,ref previousLeft,plantedLeft);
+        float r = Clearance(right,ref previousRight,plantedRight);
+        FloorError = float.IsInfinity(l) || float.IsInfinity(r) ? float.PositiveInfinity
+            : Mathf.Max(FloorError,Mathf.Abs(Mathf.Min(l,r)));
+        if (plantedLeft != plantedRight && l <= .001f && r <= .001f) ++Transfers;
+        plantedLeft = l <= .001f;
+        plantedRight = r <= .001f;
+    }
+}
+
 public sealed partial class MiraServiceTests
 {
+    static readonly int[] WalkingRates = { 30, 60, 120 };
+
+    [UnityTest]
+    public IEnumerator MasterRestsChangesSupportAndEntersTheBenchInStride([ValueSource(nameof(WalkingRates))] int fps)
+    {
+        using var preferences = new SettingsSnapshot();
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        var controls = player.GetComponent<InteractionController>();
+        var walk = player.transform.Find("Master · walking");
+        var work = player.transform.Find("Master · workbench");
+        var left = walk.Find("Glove.L");
+        var right = walk.Find("Glove.R");
+        var capsule = player.GetComponent<CharacterController>();
+        var camera = player.View;
+        var eye = camera.transform.localPosition;
+        var keys = Keyboard.current;
+        var step = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f/fps;
+            capsule.enabled = false;
+            player.transform.SetPositionAndRotation(bench.transform.TransformPoint(0,capsule.skinWidth,-3.65f),
+                bench.transform.rotation);
+            capsule.enabled = true;
+            MainMenuFlowTests.LookAt(player,camera.transform.position + player.transform.forward*.18f - Vector3.up);
+            yield return new WaitForSeconds(.55f);
+            var probe = player.gameObject.AddComponent<MasterStrideProbe>();
+            probe.left = walk.Find("Left boot");
+            probe.right = walk.Find("Right boot");
+            var first = probe.left.position;
+            var second = probe.right.position;
+            Assert.That(left.localPosition.z - right.localPosition.z,Is.GreaterThan(.04f));
+            foreach (var hand in new[] { left, right })
+                Assert.That(hand.GetComponent<SkinnedMeshRenderer>().GetBlendShapeWeight(0),Is.InRange(5f,43f));
+            yield return new WaitForSeconds(4.1f);
+            Assert.That(right.localPosition.z - left.localPosition.z,Is.GreaterThan(.04f));
+            Assert.That(Vector3.Distance(first,probe.left.position),Is.LessThan(.001f));
+            Assert.That(Vector3.Distance(second,probe.right.position),Is.LessThan(.001f));
+
+            var l = new ArmReturnProbe(camera,left);
+            var r = new ArmReturnProbe(camera,right);
+            for (int i=0; i<60; ++i)
+            {
+                if (i is 0 or 33) PlayInput.Set(keys.dKey,true);
+                if (i is 10 or 43) PlayInput.Set(keys.dKey,false);
+                if (i is 12 or 32) PlayInput.Set(keys.aKey,i==12);
+                // The same input times at all rates, with no skipped poses.
+                for (int tick=0; tick<fps/30; ++tick)
+                {
+                    yield return null;
+                    l.Sample();
+                    r.Sample();
+                    Assert.That(camera.transform.localPosition,Is.EqualTo(eye));
+                }
+            }
+            Assert.That(probe.Transfers,Is.GreaterThan(7));
+            Assert.That(probe.Slide,Is.LessThan(.003f),"A planted boot slid without lifting first");
+            Assert.That(probe.FloorError,Is.LessThan(.002f),"No sole seated on the actual floor");
+            PlayInput.Set(keys.wKey,true);
+            for (int i=0; i<8*fps/30; ++i)
+            {
+                MainMenuFlowTests.LookAt(player,mira.InspectionPivot.position);
+                yield return null;
+            }
+            Assert.That(Mathf.Max(probe.left.localPosition.y,probe.right.localPosition.y),Is.GreaterThan(.115f));
+            yield return PlayInput.Click();
+            PlayInput.Set(keys.wKey,false);
+            Assert.That(controls.IsAtWorkbench && work.gameObject.activeSelf && !walk.gameObject.activeSelf);
+            yield return new WaitForSeconds(.9f);
+            controls.ExitWorkbench();
+            yield return new WaitForSeconds(.8f);
+            Assert.That(walk.gameObject.activeSelf && !work.gameObject.activeSelf);
+            Assert.That(camera.transform.localPosition,Is.EqualTo(eye));
+        }
+        finally
+        {
+            Time.captureDeltaTime = step;
+        }
+    }
+
     [UnityTest]
     public IEnumerator MasterTrayReversesWithoutDroppingTheHandleAndClearsOnExit()
     {

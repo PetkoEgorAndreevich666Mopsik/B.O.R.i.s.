@@ -15,6 +15,10 @@ namespace BORis
         const float BodyHeight = HipOffset + LegLength;
         const float Side = .19f;
         static readonly Quaternion Across = Quaternion.Euler(0, -90f, 0);
+        static readonly Quaternion AtCurtainSwitch = Quaternion.Euler(0, -33f, 0);
+        // Outer tangency of the bevel on both rigid gripper toes, relative
+        // to the unscaled shoulder in RobotPrototype/ShoulderPivot/Arm.
+        internal static readonly Vector3 SwitchToe = new(.16f+1.03f*.38f, -.09f-.18f*.15f, 0);
         Quaternion WorkshopFacing => ramp.CounterFacing * Quaternion.Euler(0, -147f, 0);
         Quaternion MenuFacing => ramp.CounterFacing * Quaternion.Euler(0, -111f, 0);
         static readonly Quaternion RightRest = Quaternion.Euler(0, 0, -70f);
@@ -199,7 +203,12 @@ namespace BORis
             Vector3 from = ramp.Landing, to = ramp.Counter;
             if (reveal != null)
             {
-                byCurtains = reveal.Button + new Vector3(.49f, 0, -.535f);
+                // Turn just enough towards the east wall to keep the repaired
+                // shoulder in view, with clearance behind him for the folds.
+                Vector3 offset = AtCurtainSwitch * right.localPosition;
+                float rise = reveal.Contact.y - (from.y+BodyHeight+offset.y);
+                float reach = Mathf.Sqrt(SwitchToe.sqrMagnitude-rise*rise);
+                byCurtains = reveal.Contact - offset - Vector3.right*reach;
                 byCurtains.y = from.y;
             }
             float aisle = reveal != null ? byCurtains.z : from.z - 3.12f;
@@ -218,11 +227,16 @@ namespace BORis
             Strip(from, bend);
             Strip(bend, corner);
             Strip(corner, approach);
-            if (reveal != null) Strip(approach, to);
+            if (reveal != null)
+            {
+                Strip(bend, byCurtains);
+                Strip(approach, to);
+            }
             var bounds = new Bounds(from, Vector3.zero);
             bounds.Encapsulate(to);
             bounds.Encapsulate(bend);
             bounds.Encapsulate(approach);
+            if (reveal != null) bounds.Encapsulate(byCurtains);
             bounds.Expand(new Vector3(2f, 4f, 2f));
             var settings = NavMesh.GetSettingsByID(0);
             settings.overrideVoxelSize = true;
@@ -340,7 +354,7 @@ namespace BORis
                 Quaternion seaward = Quaternion.Euler(0, -180, 0);
                 yield return Turn(at, seaward);
                 yield return WalkAisle(byCurtains, seaward);
-                yield return Turn(byCurtains, seaward);
+                yield return Turn(byCurtains, AtCurtainSwitch);
                 var observer = player.GetComponent<PlayerController>();
                 while (observer.IsReturning) yield return null;
                 yield return reveal.Open(observer, pivot, head, right);
@@ -362,6 +376,12 @@ namespace BORis
             yield return Turn(ramp.Counter, ramp.CounterFacing * Quaternion.Euler(0, -74f, 0));
             yield return Turn(ramp.Counter, WorkshopFacing);
             PlaceAtCounter();
+        }
+
+        internal void LeanIntoSwitch(Vector3 centre)
+        {
+            pivot.position = centre;
+            for (int i=0; i<2; i++) PoseLeg(i,planted[i]);
         }
 
         IEnumerator ReconnectTerminal(TerminalSupply supply)

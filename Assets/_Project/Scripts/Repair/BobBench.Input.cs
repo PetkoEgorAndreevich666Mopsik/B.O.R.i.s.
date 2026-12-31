@@ -191,7 +191,7 @@ namespace BORis
         {
             switch (fixture)
             {
-                case Fixture.Lamp: session.Opening.Interact(session.Opening.BenchSwitch); return;
+                case Fixture.Lamp: session.Opening.PressControl(session.Opening.BenchSwitch); return;
                 case Fixture.Lever: Tilt(); return;
                 case Fixture.Test: Test(); return;
                 case Fixture.Stand:
@@ -259,6 +259,7 @@ namespace BORis
         void Update()
         {
             if (rig == null || Time.timeScale == 0) return;
+            if (session && session.Opening && session.Opening.MoveLampCord()) return;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             var mouse = Mouse.current;

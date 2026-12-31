@@ -65,7 +65,20 @@ namespace BORis
             var forward = view.transform.TransformDirection(-side*.46f,.38f,1);
             if (tool is BrushTool)
                 forward = view.transform.TransformDirection(side*.42f,.45f,.82f);
-            return Wrap(axis,forward) * PalmAngle(tool,side);
+            var grip = Wrap(axis,forward) * PalmAngle(tool,side);
+            if (tool is SolderingTool)
+            {
+                // Roll the hand about the insulated grip. Enter the narrow
+                // lane between the tester and the rim from the operator's side.
+                var bench = tool.GetComponentInParent<Workbench>();
+                if (bench)
+                {
+                    var cuff = Vector3.ProjectOnPlane(grip * Vector3.back,axis);
+                    var aisle = Vector3.ProjectOnPlane(-bench.transform.forward,axis);
+                    grip = Quaternion.AngleAxis(Vector3.SignedAngle(cuff,aisle,axis),axis) * grip;
+                }
+            }
+            return grip;
         }
 
         bool TransferTool(MasterGlove glove, int side, ref WorkMotion arm, bool reaching,
@@ -142,6 +155,11 @@ namespace BORis
                 if (!take && move.travel == 0)
                 {
                     move.settle = .035f;
+                    // The previous brace may have been on a connector. Once
+                    // seated, withdraw to the free pose rather than reaching
+                    // back towards that old contact. A mid-air reversal still
+                    // retraces the original path.
+                    if (!wanted) move.start = wrist;
                     WorkshopAudio.Play(WorkshopSound.ToolPickUp,.11f,dock.position);
                 }
             }

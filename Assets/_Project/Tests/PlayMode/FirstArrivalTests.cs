@@ -486,9 +486,9 @@ public sealed class FirstArrivalTests
                 caseOpen = true, tabletTaken = true, connected = true }
         }, out var reason), Is.True, reason);
         yield return Load();
-        var vent = Object.FindAnyObjectByType<VentilationSwitch>().GetComponentInChildren<Collider>();
-        MoveNear(new Vector3(5.12f, .03f, -3.72f));
-        yield return AimAt(vent);
+        var lightControl = GameObject.Find("Stock switch").GetComponent<Collider>();
+        MoveNear(new Vector3(-3.85f, .03f, -5.25f));
+        yield return AimAt(lightControl);
         MoveNear(AtStand);
         var print = GameObject.Find("Harbour print");
         yield return AimAt(print.GetComponent<Collider>());

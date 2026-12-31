@@ -112,6 +112,14 @@ namespace BORis
             float carrying = arm.tool ? Ease(0,.30f,arm.transfer.travel) : 0;
             Vector3 at = arm.tool ? arm.tool.Dock.position+arm.tool.Dock.rotation*GripCentre(arm.tool) : arm.tip;
             var pivot = Vector3.Lerp(at,arm.tip,carrying);
+            // A hand can start on the drive after unplugging it. Projecting
+            // that empty palm along the distant dock ray throws it across the
+            // board. Follow the palm until the fingers curl around the grip.
+            if (arm.tool && arm.transfer.travel == 0 && arm.transfer.approach < .72f)
+            {
+                var palm = glove.Root.TransformPoint(glove.GripPoint(arm.grip,arm.pinch));
+                pivot = Vector3.Lerp(palm,at,Ease(MasterGlove.FirstCurl,.72f,arm.transfer.approach));
+            }
             var ray = t.InverseTransformPoint(pivot)-t.InverseTransformVector(BenchViewOffset(0));
             float distance = Vector3.Dot(ray,rim);
             float fraction = distance > .1f ? beyond/distance : 0;

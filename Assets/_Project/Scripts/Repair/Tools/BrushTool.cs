@@ -45,6 +45,7 @@ namespace BORis
         public DirtPatch Target { get; private set; }
         public override bool IsActive => repair != null;
         public bool HasContact { get; private set; }
+        internal float ContactPressure => HasContact ? Mathf.Lerp(.25f, 1f, bristles.SupportedFraction) : 0;
         internal override Vector3 WorkPoint => transform.TransformPoint(bristles.Contact);
         public bool IsDustEmitting => dustParticles != null && dustParticles.isEmitting;
         public float DustStopDelay => dustStopDelay;
@@ -170,7 +171,10 @@ namespace BORis
                     var offset = screw.transform.position - hit.point;
                     float distance = Vector3.ProjectOnPlane(offset, hit.normal).magnitude;
                     if (!screw.IsRemoved)
-                        headLift = Mathf.SmoothStep(.014f + Vector3.Dot(offset, hit.normal), 0, distance / .038f);
+                        // Take the step in the fibres. Only the excess above
+                        // their travel should lift the far end off the panel.
+                        headLift = Mathf.SmoothStep(Mathf.Max(0,.002f + Vector3.Dot(offset, hit.normal)),
+                            0, distance / .038f);
                 }
                 if (Target == null)
                     foreach (var patch in repair.DirtPatches)
@@ -216,7 +220,7 @@ namespace BORis
             transform.rotation = SurfaceRotation(movement, hitNormal);
             var velocity = movement / Mathf.Max(Time.deltaTime, .0001f);
             Vector3 contactPoint = hit.point + hitNormal * headLift;
-            bristles.Sweep(velocity, hitNormal, contactPoint);
+            bristles.Sweep(velocity, hitNormal, contactPoint, headLift, repair.Cover);
             transform.position = contactPoint - transform.TransformVector(bristles.Contact);
             bool samePatch = Target != null && Target == previousTarget && hasSurfaceAnchor;
             float cleaned = moving && samePatch

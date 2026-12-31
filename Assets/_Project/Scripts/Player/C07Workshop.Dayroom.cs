@@ -325,9 +325,8 @@ namespace BORis
 
         void ReturnFittings(Material rim,Material small)
         {
-            // Fixed brackets and counterbores are recessed into the head,
-            // behind the pull cord and clear of both travelling curtains.
-            foreach(float x in new[]{-3.66f,-1.15f,1.39f,2.85f,5.25f,5.86f})
+            // Tie the stationary uprights to the lintel behind the curtain rail.
+            foreach(float x in new[]{-3.66f,-1.15f,2.85f,5.25f,5.86f})
             {
                 Box(iron,new(x,3.708f,2.934f),new(.153f,.19f,.026f));
                 Box(small,new(x,3.802f,2.844f),new(.154f,.031f,.213f));

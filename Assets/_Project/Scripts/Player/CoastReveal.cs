@@ -15,29 +15,15 @@ namespace BORis
         public bool Playing { get; private set; }
         public Collider Pendant { get; private set; }
         public Vector3 Button => plunger.position;
+        internal Vector3 Contact => plunger.TransformPoint(0,-.012f,.0155f);
 
-        internal void Prepare(WorkshopOpening controls, Material paint)
+        internal void Prepare(WorkshopOpening controls)
         {
             opening = controls;
-            // The wall rocker is behind the calibration counter. A hanging
-            // duplicate on the track lets the repaired arm actually reach it.
-            var steel = new Color(.13f, .17f, .18f);
-            var amber = new Color(.98f, .56f, .11f);
-            const float x = 2.57f;
-            const float z = 2.19f;
-            Part("Switch bracket", new(x, 3.85f, 2.36f), new(.09f, .06f, .44f), steel);
-            Part("Switch lead", new(x, 2.63f, z), new(.021f, 2.46f, .021f), steel);
-            Pendant = Part("Curtain pendant", new(x, 1.32f, z), new(.18f, .29f, .1f), steel, true);
-            Part("Safety rim", new(x, 1.32f, z - .054f), new(.165f, .25f, .016f), amber);
-            plunger = Part("Rocker", new(x, 1.32f, z - .075f), new(.14f, .17f, .04f), steel).transform;
-            for (int sign = -1; sign <= 1; sign += 2)
-            for (int tip = -1; tip <= 1; tip += 2)
-            {
-                var chevron = Part("Open", new(x + sign * .035f, 1.32f + tip * .014f, z - .096f),
-                    new(.014f, .048f, .006f), new Color(1, .94f, .84f)).transform;
-                chevron.SetParent(plunger, true);
-                chevron.localRotation = Quaternion.Euler(0, 0, tip * sign * 45);
-            }
+            // Use the original serialized control for both the master and Boris.
+            var plate = controls.transform.Find("Opening controls/Curtain pull housing");
+            Pendant = plate.Find("Curtain pull").GetComponent<Collider>();
+            plunger = plate.Find("Rocker");
             motor = Pendant.gameObject.AddComponent<AudioSource>();
             motor.clip = Resources.Load<AudioClip>("WorkshopSounds/CurtainMotor");
             motor.spatialBlend = .74f;
@@ -51,23 +37,33 @@ namespace BORis
                 WorkshopMix.Set(theme, .26f, WorkshopMix.Channel.Music);
                 theme.playOnAwake = false;
             }
+        }
 
-            Collider Part(string label, Vector3 position, Vector3 size, Color tint, bool active = false)
+        float recoil;
+        bool motorRunning;
+
+        internal void PressSwitch()
+        {
+            recoil = .23f;
+            motorRunning = true;
+            WorkshopMix.Set(motor,.24f);
+            if (motor.clip) motor.Play();
+        }
+
+        void LateUpdate()
+        {
+            if (!opening || !plunger || Playing || AudioListener.pause || Time.timeScale == 0) return;
+            if (recoil > 0)
             {
-                var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                part.name = label;
-                part.transform.SetParent(transform, false);
-                part.transform.position = position;
-                part.transform.localScale = size;
-                var surface = part.GetComponent<Renderer>();
-                surface.sharedMaterial = paint;
-                var block = new MaterialPropertyBlock();
-                block.SetColor("_BaseColor", tint);
-                surface.SetPropertyBlock(block);
-                var collider = part.GetComponent<Collider>();
-                collider.enabled = active;
-                return collider;
+                recoil = Mathf.Max(0, recoil - Time.deltaTime);
+                float push = Ease(recoil, 0, .13f) - Ease(recoil, .17f, .23f);
+                plunger.localPosition = Vector3.forward * (.05f - .009f * push);
             }
+            if (!motorRunning || recoil > 0) return;
+            if (opening.CurtainProgress > 0 && opening.CurtainProgress < 1) return;
+            if (WorkshopMix.Fade(motor,0,Time.deltaTime*2.6f) > 0) return;
+            motor.Stop();
+            motorRunning = false;
         }
 
         internal void RunMotor()
@@ -121,8 +117,8 @@ namespace BORis
                 yield return Fade(false);
             }
             var initial = new Pose(camera.position, camera.rotation);
-            var close = new Vector3(Button.x - 1.19f, 1.74f, .32f);
-            var closeRotation = Quaternion.LookRotation(Button + new Vector3(.18f, -.13f, -.12f) - close);
+            var close = Button + new Vector3(-1.93f, .48f, -2.22f);
+            var closeRotation = Quaternion.LookRotation(Button + new Vector3(-.59f, -.18f, -.20f) - close);
             // Cross the centre of the pane at z=3 before the first letters appear.
             var sea = new Vector3(.1f, 2.38f, 3.74f);
             var horizon = Quaternion.Euler(-3.9f, -4f, 0);
@@ -130,9 +126,22 @@ namespace BORis
             var rest = shoulder.localRotation;
             var look = head.localRotation;
             Vector3 button = Button;
-            // End of the parallel jaws, in the shoulder's unscaled frame.
-            Vector3 jaw = new(.16f + 1.03f * .38f, -.09f, 0);
-            var aim = Quaternion.FromToRotation(jaw, body.InverseTransformDirection(button - shoulder.position));
+            // Roll the wrist parallel to the switch face so both toes make
+            // contact. Follow the 9 mm stroke through the body, feet planted.
+            var walk = body.GetComponentInParent<BorisWalk>();
+            var stance = body.position;
+            var aim = Quaternion.Inverse(body.rotation) *
+                Quaternion.FromToRotation(BorisWalk.SwitchToe, Contact - shoulder.position);
+            void Reach(float reach, float press)
+            {
+                // Shift weight back while the lower finger swings past the
+                // button lip, then bring both toes flush before depressing it.
+                float back = .30f*reach*reach*reach*(1-reach);
+                Vector3 stroke = Vector3.right * (.009f * press);
+                plunger.position = button + stroke;
+                walk.LeanIntoSwitch(stance + stroke - Vector3.right*back);
+                shoulder.localRotation = Quaternion.Slerp(rest,aim,reach);
+            }
             var glance = Quaternion.Euler(-8f, -22f, 0);
             for (float t = 0f; t < 1.6f; t += Time.deltaTime)
             {
@@ -150,10 +159,10 @@ namespace BORis
             WorkshopAudio.Play(WorkshopSound.BorisServo, .24f, shoulder.position);
             for (float t = 0f; t < .8f; t += Time.deltaTime)
             {
-                shoulder.localRotation = Quaternion.Slerp(rest, aim, Ease(t, 0, .76f));
+                Reach(Ease(t, 0, .66f),Ease(t, .66f, .79f));
                 yield return null;
             }
-            shoulder.localRotation = aim;
+            Reach(1,1);
             opening.RevealCoast();
             if (!title)
             {
@@ -170,6 +179,7 @@ namespace BORis
             title.gameObject.SetActive(true);
             credit.gameObject.SetActive(true);
             // FirstLight starts on the switch. Leave the horizon clear for the final decay.
+            bool atRest = false;
             for (float t = 0f; t < 15.3f; t += Time.deltaTime)
             {
                 float fadeOut = Ease(t, 11.15f, 12.5f);
@@ -177,9 +187,11 @@ namespace BORis
                 title.color = ink;
                 ink.a = Ease(t, 7.28f, 8.31f) - fadeOut;
                 credit.color = ink;
-                var press = Ease(t, 0f, .07f) - Ease(t, .22f, .41f);
-                plunger.position = button + Vector3.forward * (.017f * press);
-                shoulder.localRotation = Quaternion.Slerp(aim, rest, Ease(t, .23f, 1.12f));
+                if (!atRest)
+                {
+                    Reach(1-Ease(t,.31f,1.12f),1-Ease(t,.17f,.31f));
+                    atRest = t >= 1.12f;
+                }
                 head.localRotation = Quaternion.Slerp(glance, Quaternion.Euler(4, -17, 0), Ease(t, .59f, 1.46f));
                 float u = Ease(t, .27f, 4.18f);
                 var through = Vector3.Lerp(close, sea, u) + Vector3.back * (7f * u * (1f - u));

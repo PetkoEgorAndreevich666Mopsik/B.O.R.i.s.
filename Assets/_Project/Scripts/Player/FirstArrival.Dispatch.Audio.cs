@@ -109,7 +109,7 @@ namespace BORis
         {
             0 => s.mainLight || s.benchLight || s.windowLight || s.calibrationLight || s.stockLight,
             1 => true, // Power supply only. Boris starts the terminal later.
-            _ => s.ventilation
+            _ => session.Opening.ExtractorRunning
         });
 
         void PlayBreaker(int i)

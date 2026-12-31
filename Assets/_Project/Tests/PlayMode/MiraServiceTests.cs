@@ -82,13 +82,20 @@ public sealed partial class MiraServiceTests
     public IEnumerator CloseInspectionKeepsLightClearAndReturnsItToThePendant()
     {
         var lamp = GameObject.Find("TaskLight").GetComponent<Light>();
-        var rocker = GameObject.Find("Workbench lamp switch").GetComponent<Collider>();
+        var handle = GameObject.Find("Workbench lamp switch").GetComponent<Collider>();
+        var housings = GameObject.Find("Врезные плафоны • 56/01");
+        var lenses = GameObject.Find("Рассеиватели • 56/01");
+        var aisle = GameObject.Find("Main ceiling light").GetComponent<Light>();
+        var threshold = GameObject.Find("Свет порога").GetComponent<Light>();
+        Assert.IsNotNull(lenses);
         var home = new Pose(lamp.transform.position, lamp.transform.rotation);
         var settings = (lamp.intensity, lamp.range, lamp.spotAngle, lamp.innerSpotAngle);
         var player = Object.FindAnyObjectByType<PlayerController>();
         yield return EnterBenchWithClick(player);
+        Assert.IsFalse(housings.activeInHierarchy || lenses.activeInHierarchy);
+        Assert.IsTrue(aisle.isActiveAndEnabled && threshold.isActiveAndEnabled);
         var source = lamp.transform.position;
-        var point = player.View.WorldToViewportPoint(rocker.bounds.center);
+        var point = player.View.WorldToViewportPoint(handle.bounds.center);
         Assert.That(point.x, Is.InRange(.02f, .98f));
         Assert.That(point.y, Is.InRange(.02f, .98f));
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BORIS_EVIDENCE")))
@@ -97,6 +104,17 @@ public sealed partial class MiraServiceTests
             MainMenuFlowTests.SaveFrame(player.View, hint, "lamp-mira", true);
         }
         Assert.That(lamp.enabled, Is.True);
+        var homeHandle = handle.bounds.center;
+        Vector2 grip = player.View.WorldToScreenPoint(homeHandle);
+        yield return PlayInput.Gesture(true,grip);
+        PlayInput.Move(Mouse.current,grip - Vector2.up * (.016f * Screen.height));
+        yield return null;
+        yield return null;
+        Assert.Less(handle.transform.position.y,homeHandle.y);
+        yield return PlayInput.Gesture(false);
+        yield return new WaitForSeconds(1.05f);
+        Assert.IsTrue(lamp.enabled, "Releasing before the click must not toggle the lamp");
+        Assert.Less(Vector3.Distance(homeHandle,handle.transform.position),.001f);
         for (int i = 0; i < 12; ++i) bench.UpdateView(Vector2.zero, 1);
         Assert.That(Vector3.Distance(source, mira.InspectionPivot.position), Is.GreaterThan(1.5f));
         bench.AlignInspection();
@@ -110,13 +128,15 @@ public sealed partial class MiraServiceTests
         Assert.That(Vector3.Distance(player.View.transform.position, mira.Cover.transform.position), Is.LessThan(.65f));
         Assert.That(Vector3.Distance(source, mira.Cover.transform.position), Is.GreaterThan(1.5f));
         Assert.That(lamp.transform.position, Is.EqualTo(source));
-        session.Opening.Interact(rocker);
+        session.Opening.Interact(handle);
         Assert.That(lamp.enabled, Is.False);
         player.GetComponent<InteractionController>().ExitWorkbench();
         Assert.That(lamp.enabled, Is.False);
         Assert.That(Vector3.Distance(lamp.transform.position, home.position), Is.LessThan(.001f));
         Assert.That(Quaternion.Angle(lamp.transform.rotation, home.rotation), Is.LessThan(.1f));
         Assert.That((lamp.intensity, lamp.range, lamp.spotAngle, lamp.innerSpotAngle), Is.EqualTo(settings));
+        yield return new WaitUntil(() => housings.activeInHierarchy && lenses.activeInHierarchy,
+            TimeSpan.FromSeconds(4), () => Assert.Fail("The ceiling did not return with the room"));
     }
 
     [UnityTest]

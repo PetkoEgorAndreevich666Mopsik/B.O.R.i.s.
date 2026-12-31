@@ -3,6 +3,7 @@ blender -b --factory-startup --python-exit-code 1 -P ArtSource/Workstations/work
 Append -- --review DIRECTORY for a Cycles contact sheet and optional --qa PATH
 to the installed blender-asset-qa/scripts directory. No exports depend on it.
 Pass --entry after -- to build only Entry.fbx (09 and the baggage wall).
+Pass --envelope after -- to build the fitted ceiling and floor trim of series 47.
 """
 from math import sin, cos, pi, tau, atan2
 from pathlib import Path
@@ -238,7 +239,15 @@ def entry():
     finish('Settle')
 
 entry_only = '--entry' in sys.argv
-if entry_only:
+if '--nook' in sys.argv:
+    runpy.run_path(str(Path(__file__).with_name('nook.py')),init_globals=globals())
+    raise SystemExit(0)
+
+envelope_only = '--envelope' in sys.argv
+if envelope_only:
+    runpy.run_path(str(Path(__file__).with_name('envelope.py')),init_globals=globals())
+    assert not P, 'Unassigned architectural geometry'
+elif entry_only:
     coats.update(hide='70432e',wool='273444',jacket='c18732',zinc='9a968e',carbon='464445',
                  vermilion='b94126',patina='696461',seal='222126',sight='3f4649')
     for recipe in ('arrival','casecart','portal'):
@@ -250,7 +259,7 @@ else:
     entry()
 bpy.context.view_layer.update()
 assert sum(len(ob.data.polygons) for ob in scene.objects) < 195000
-asset = 'Entry.fbx' if entry_only else 'Joinery.fbx'
+asset = 'Envelope.fbx' if envelope_only else 'Entry.fbx' if entry_only else 'Joinery.fbx'
 bpy.ops.export_scene.fbx(filepath=str(out/asset),object_types={'MESH'},axis_forward='-Z',axis_up='Y',
                         apply_unit_scale=True,apply_scale_options='FBX_SCALE_UNITS',
                         use_space_transform=True,bake_space_transform=True,

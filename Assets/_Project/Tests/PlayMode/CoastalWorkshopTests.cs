@@ -163,10 +163,15 @@ public sealed partial class CoastalWorkshopTests
         Assert.That(lamp.transform.IsChildOf(cord), Is.True);
         Assert.That(fixture.position.y, Is.InRange(2.8f, 3f));
         Assert.That(cord.IsChildOf(hanger), Is.False);
-        Assert.That(cord.position.y, Is.EqualTo(roof.bounds.min.y).Within(.001f));
+        Assert.That(cord.position.y, Is.EqualTo(3.70f).Within(.001f));
+        var rib = GameObject.Find("Crown_stone").GetComponent<Renderer>();
+        Assert.Less(rib.bounds.min.y,roof.bounds.min.y);
         var socket = cord.Find("Ceiling cord socket").GetComponent<Renderer>();
         var cable = cord.Find("Cord pivot/Lamp cord").GetComponent<Renderer>();
-        Assert.That(socket.bounds.Intersects(roof.bounds) && socket.bounds.Intersects(cable.bounds), Is.True);
+        Assert.That(socket.bounds.max.y,Is.EqualTo(3.70f).Within(.002f));
+        Assert.That(socket.bounds.min.x,Is.GreaterThan(.7f-.273f));
+        Assert.That(socket.bounds.max.x,Is.LessThan(.7f+.273f));
+        Assert.IsTrue(cord.Find("Cord guide").GetComponent<Renderer>().bounds.Intersects(cable.bounds));
         Assert.That(Vector3.Angle(cable.transform.up, Vector3.up), Is.LessThan(.1f));
         Assert.That(cable.bounds.Intersects(fixture.GetComponentInChildren<Renderer>().bounds), Is.False);
         var benchEye = table.TransformPoint(0, 1.65f, -2.05f);
@@ -176,15 +181,17 @@ public sealed partial class CoastalWorkshopTests
         Assert.That(Vector3.Distance(diffuser.position, fixture.position), Is.LessThan(.02f));
         Assert.That(Vector3.Distance(source.position, fixture.position), Is.LessThan(.1f));
         Toggle("Workbench lamp switch", benchEye);
-        CheckWall("Ventilation switch", "East wall", Vector3.right, new(5.24f,1.65f,-3.72f));
-        CheckWall("Calibration switch", "East wall", Vector3.right, new(5.24f,1.65f,-1.16f));
+        Assert.IsNull(GameObject.Find("Calibration station"));
+        Assert.IsNull(GameObject.Find("Calibration switch"));
+        Assert.IsNull(GameObject.Find("Stencil tools"));
+        Assert.IsFalse(GameObject.Find("Ventilation switch").GetComponent<Collider>().enabled);
         CheckWall("Curtain pull", "East wall", Vector3.right, new(5.2f,1.65f,1.82f));
         CheckWall("Service window lamp switch", "Tool wall", Vector3.back, new(1.02f,1.65f,-5.18f));
         var signs=Object.FindAnyObjectByType<WorkshopSigns>();
         Assert.That(signs.Read("exit"), Is.EqualTo("ВЫХОД"));
-        Assert.That(signs.Read("tools"), Is.EqualTo("КАЛИБРОВКА"));
+        Assert.That(signs.Read("stock"), Does.Contain("СКЛАД"));
         signs.SetLanguage("en");
-        Assert.That(signs.Read("tools"), Is.EqualTo("CALIBRATION"));
+        Assert.That(signs.Read("exit"), Is.EqualTo("EXIT"));
         var stockLabel = GameObject.Find("Stencil stock").transform.Find("stock").GetComponent<UnityEngine.UI.Text>();
         Assert.That(stockLabel.gameObject.activeSelf, Is.False);
         Assert.That(stockLabel.text, Does.Contain("STOCK"));
@@ -203,23 +210,18 @@ public sealed partial class CoastalWorkshopTests
         CaptureReferences(detail:"23-dark");
         CaptureReferences(detail:"30-curtains");
         CaptureReferences(detail:"31-clock-dark");
-        Vector3 tools=new(5.24f,1.65f,-1.16f), stock=new(-3.85f,1.65f,-5.25f);
-        foreach(var rack in new[]{"Calibration station","Stock"})
+        Vector3 stock=new(-3.85f,1.65f,-5.25f);
+        var station=GameObject.Find("Stock");
+        var lights=station.GetComponentsInChildren<Light>(true);
+        Assert.That(lights.Length, Is.EqualTo(2));
+        foreach(bool on in new[]{true,false})
         {
-            var station=GameObject.Find(rack);
-            var lights=station.GetComponentsInChildren<Light>(true);
-            Assert.That(lights.Length, Is.EqualTo(2));
-            string name=rack=="Stock"?"Stock switch":"Calibration switch";
-            Vector3 eye=rack=="Stock"?stock:tools;
-            foreach(bool on in new[]{true,false})
-            {
-                Assert.That(lights[0].enabled,Is.EqualTo(!on));
-                Toggle(name,eye);
-                yield return null;
-                foreach(var light in lights) Assert.That(light.enabled, Is.EqualTo(on));
-                Assert.That(station.transform.Find("Lit surfaces/Strip").gameObject.activeInHierarchy, Is.EqualTo(on));
-                if(on) CaptureReferences(detail:rack=="Stock"?"24-stock":"25-tools");
-            }
+            Assert.That(lights[0].enabled,Is.EqualTo(!on));
+            Toggle("Stock switch",stock);
+            yield return null;
+            foreach(var light in lights) Assert.That(light.enabled, Is.EqualTo(on));
+            Assert.That(station.transform.Find("Lit surfaces/Strip").gameObject.activeInHierarchy, Is.EqualTo(on));
+            if(on) CaptureReferences(detail:"24-stock");
         }
         Toggle("Main light switch",stock);
         yield return null;
@@ -266,14 +268,19 @@ public sealed partial class CoastalWorkshopTests
         CaptureReferences(detail:"28-daylight");
         var door=GameObject.Find("Sliding balcony door").GetComponent<WorkshopDoor>();
         Vector3 inside=new(4.15f,1.65f,1.57f);
+        Vector3 outside=new(4.15f,1.65f,4.21f);
+        var pin=door.transform.position;
         var pieces=door.GetComponentsInChildren<MeshRenderer>();
         var front=System.Array.Find(pieces,p=>p.name=="Grab" && p.transform.localPosition.z<0);
         var back=System.Array.Find(pieces,p=>p.name=="Grab" && p.transform.localPosition.z>0);
+        Assert.IsNotNull(front);
+        Assert.IsNotNull(back);
         var closed=System.Array.ConvertAll(pieces,p=>p.bounds.center);
         for(int i=0;i<2;i++)
         {
             Vector3 handle=front.bounds.center;
-            Assert.That(Physics.Raycast(inside,handle-inside,out var hit,2.2f,~(1<<body.gameObject.layer)), Is.True);
+            Vector3 eye=i==0 ? inside : outside;
+            Assert.That(Physics.Raycast(eye,handle-eye,out var hit,2.2f,~(1<<body.gameObject.layer)), Is.True);
             Assert.That(hit.collider.GetComponentInParent<WorkshopDoor>(), Is.EqualTo(door), hit.collider.name);
             Assert.That(door.TryToggle(body),Is.True);
             yield return new WaitForSeconds(1);
@@ -282,15 +289,17 @@ public sealed partial class CoastalWorkshopTests
             {
                 var piece=pieces[j];
                 Assert.That(piece.enabled, Is.True, piece.name + " must not be batched with the fixed glazing");
-                Assert.That(piece.bounds.center.x-closed[j].x, Is.EqualTo(i==0 ? -2.18f : 0f).Within(.002f),piece.name);
+                var expected=pin+Quaternion.Euler(0,i==0 ? 90 : 0,0)*(closed[j]-pin);
+                Assert.That(Vector3.Distance(piece.bounds.center,expected), Is.LessThan(.002f),piece.name);
             }
             if(i==0)
             {
                 CaptureReferences(detail:"29-door");
-                var outside=new Vector3(4.15f,1.65f,4.21f);
+                Assert.That(door.transform.position, Is.EqualTo(pin));
+                Assert.That(front.bounds.center.z,Is.GreaterThan(5.1f));
                 Assert.That(Physics.Raycast(outside,back.bounds.center-outside,out hit,2.2f),Is.True);
                 Assert.That(hit.collider.GetComponentInParent<WorkshopDoor>(),Is.EqualTo(door),hit.collider.name);
-                Assert.That(Physics.CheckBox(new Vector3(4.15f,1.2f,2.91f), new Vector3(1.05f,1.1f,.22f),
+                Assert.That(Physics.CheckBox(new Vector3(4.025f,1.2f,2.98f), new Vector3(1.05f,1.1f,.22f),
                     Quaternion.identity,~(1<<body.gameObject.layer), QueryTriggerInteraction.Ignore), Is.False);
             }
         }
@@ -298,11 +307,19 @@ public sealed partial class CoastalWorkshopTests
         body.enabled=false;
         body.transform.position=new Vector3(4.6f,.04f,2);
         body.enabled=true;
+        Physics.SyncTransforms();
         body.Move(Vector3.forward*2);
         Assert.That(body.transform.position.z, Is.LessThan(3));
+        Assert.That(body.transform.position.z, Is.GreaterThan(2.4f),"Reach the closed leaf");
         Assert.That(door.TryToggle(body), Is.True);
         yield return new WaitForSeconds(1);
+        Physics.SyncTransforms();
+        Assert.AreEqual(1,door.OpenFraction);
+        Assert.That(front.GetComponent<Collider>().bounds.min.x-body.transform.position.x,
+            Is.GreaterThan(body.radius+body.skinWidth),"The open pull must clear the player's shoulder");
         body.Move(Vector3.forward*(door.transform.position.z-body.transform.position.z));
+        Assert.That(body.transform.position.z,Is.EqualTo(door.transform.position.z).Within(.08f));
+        // Deliberately use the door in the same frame as Move, before physics sync.
         Assert.That(door.TryToggle(body), Is.False, "Не закрывать дверь на игроке");
         body.Move(Vector3.forward*6);
         Assert.That(body.transform.position.z, Is.InRange(6.05f,6.6f));
@@ -493,13 +510,14 @@ public sealed partial class CoastalWorkshopTests
                 switch(detail)
                 {
                     case "24-stock": Shot(detail,-2.02f,1.65f,-4.35f,-100,-2); break;
-                    case "25-tools": Shot(detail,3.36f,1.65f,.38f,85,-2); break;
+                    case "49-01": case "49-02": case "49-03": Shot(detail,4.69f,1.1f,-4.17f,90,10); break;
+                    case "48-wall": Shot(detail,1.96f,1.61f,-2.10f,90,4); break;
                     case "27-entry": Shot(detail,-2.36f,1.65f,-3.65f,186,0); break;
                     case "29-door": Shot(detail,3.66f,1.65f,.71f,9,2); break;
                     case "30-curtains":
                     case "33-curtains-lit": Shot(detail,.7f,1.65f,-5.34f,0,-2); break;
                     case "31-clock-dark":
-                    case "32-clock": Shot(detail,2.86f,1.65f,-2.77f,86,-19); break;
+                    case "32-clock": Shot(detail,-2.72f,1.65f,-4.09f,180,-30); break;
                     default: Shot(detail,-2.91f,1.65f,-4.82f,49,-6); break;
                 }
                 return;

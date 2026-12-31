@@ -115,12 +115,11 @@ namespace BORis
             var frame=transform.Find("Workshop/Panorama");
             foreach(var r in frame.GetComponentsInChildren<MeshRenderer>(true))
                 if(r.name=="Pane"||r.name=="Sliding pane") r.sharedMaterial=pane;
-            // Preserve all original colliders, circuits and the full slider travel.
+            // The workshop fits its own outward-opening leaf and gaskets.
             var legacy=coast.Find("Factory");
             foreach(var r in legacy.GetComponentsInChildren<MeshRenderer>()) r.enabled=false;
             foreach(var c in legacy.GetComponentsInChildren<Canvas>()) c.gameObject.SetActive(false);
             foreach(var r in coast.Find("Landing").GetComponentsInChildren<MeshRenderer>()) r.enabled=false;
-            TerracePulls(frame.Find("Sliding balcony door"));
             Landing();
             Facade();
             Service(-1);Service(1);

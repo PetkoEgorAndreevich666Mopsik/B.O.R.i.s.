@@ -17,8 +17,8 @@ namespace BORis
         int mask;
         Vector2 previous;
         float previousT;
-        Vector3 liftVelocity;
-        float liftedAt = -1, descent;
+        Vector3 freeTip, liftVelocity;
+        float liftedAt = -1, descent, withdrawal;
         bool oriented;
 
         public override bool IsActive => target != null;
@@ -144,20 +144,20 @@ namespace BORis
             {
                 if (liftedAt < 0) liftedAt = Time.time;
                 descent = 0;
-                transform.position = Vector3.SmoothDamp(transform.position,destination,ref liftVelocity,.078f);
+                freeTip = Vector3.SmoothDamp(freeTip,destination,ref liftVelocity,.078f);
             }
             else
             {
                 if (liftedAt >= 0)
                 {
-                    float gap = Vector3.Distance(transform.position,destination);
+                    float gap = Vector3.Distance(freeTip,destination);
                     float flight = Mathf.Min(.090f,.40f*(Time.time-liftedAt));
                     descent = Mathf.Min(flight,Mathf.Max(0,gap-.045f)/3.1f);
                     liftedAt = -1;
                 }
                 liftVelocity = Vector3.zero;
-                transform.position = descent > Time.deltaTime
-                    ? Vector3.Lerp(transform.position,destination,Time.deltaTime/descent) : destination;
+                freeTip = descent > Time.deltaTime
+                    ? Vector3.Lerp(freeTip,destination,Time.deltaTime/descent) : destination;
                 descent = Mathf.Max(0,descent-Time.deltaTime);
             }
 
@@ -165,7 +165,7 @@ namespace BORis
             // before fitting the glove so the wrist never has to break its
             // bend limit to keep up with a sudden change of aim.
             var aim = onSeam && descent == 0 ? view.transform.InverseTransformDirection(ray.direction)
-                : view.transform.InverseTransformPoint(transform.position);
+                : view.transform.InverseTransformPoint(freeTip);
             float elevation = aim.y/aim.z;
             float rise = Mathf.SmoothStep(0,1,Mathf.InverseLerp(.14f,.36f,elevation));
             // At the outer eye the barrel also needs to lie flatter, or
@@ -181,9 +181,13 @@ namespace BORis
                 ? Quaternion.RotateTowards(transform.rotation,attitude,step) : attitude;
             // The last part of a fast descent can arrive before the barrel
             // has finished turning. Constrain the pose actually rendered.
-            transform.rotation = shoulderCover ? ClearPanel(rotation) : rotation;
+            if (shoulderCover) rotation = ClearPanel(rotation);
+            bool lifted = !onSeam || descent > 0;
+            if (!lifted) withdrawal = 0;
+            var tip = lifted ? ClearObstacles(rotation * Vector3.up) : freeTip;
+            transform.SetPositionAndRotation(tip,rotation);
             oriented = true;
-            if (!onSeam || descent > 0)
+            if (lifted)
             {
                 StopEffects();
                 return;
@@ -218,13 +222,41 @@ namespace BORis
             }
         }
 
+        Vector3 ClearObstacles(Vector3 shaft)
+        {
+            // Sweep from the eye along the *moving* tip ray. An obstruction
+            // can catch the brass collar even when the nozzle ray is clear.
+            // Only change depth, keeping both aim and the return timer intact.
+            var eye = view.transform.position;
+            var ray = freeTip - eye;
+            float range = ray.magnitude;
+            if (range < .001f) return freeTip;
+            var direction = ray / range;
+            float limit = range;
+            void Sweep(float start, float end, float radius)
+            {
+                if (Physics.CapsuleCast(eye + shaft * start, eye + shaft * end, radius,
+                        direction, out var hit, limit, mask, QueryTriggerInteraction.Ignore))
+                    limit = Mathf.Max(0,hit.distance - .004f);
+            }
+            // Circumscribe the nozzle, flared collar and handle from Build.
+            Sweep(.008f,.074f,.0135f);
+            Sweep(.092f,.145f,.0355f);
+            Sweep(.157f,.270f,.0245f);
+
+            // Lift immediately at a hard edge, ease back as it clears.
+            // Never feed the shortened distance into the free-flight spring.
+            withdrawal = Mathf.Max(range - limit, withdrawal - 3.1f * Time.deltaTime);
+            return freeTip - direction * Mathf.Min(withdrawal,Mathf.Max(0,range - view.nearClipPlane));
+        }
+
         Quaternion ClearPanel(Quaternion attitude)
         {
             // Pivot at the nozzle. The grip sits 220 mm up the barrel.
             // Keep its 55 mm leather envelope above the 72 mm screw heads.
             // As the tip lifts off the seam, give the angle back to the eye.
             var normal = -shoulderCover.forward;
-            float height = Vector3.Dot(transform.position-shoulderCover.position,normal);
+            float height = Vector3.Dot(freeTip-shoulderCover.position,normal);
             var shaft = attitude*Vector3.up;
             float rise = Vector3.Dot(shaft,normal);
             float required = Mathf.Min(.72f,(.141f-height)/.220f);
@@ -245,7 +277,7 @@ namespace BORis
         {
             oriented = false;
             liftedAt = -1;
-            descent = 0;
+            descent = withdrawal = 0;
             liftVelocity = Vector3.zero;
             target = null;
             shoulderCover = null;

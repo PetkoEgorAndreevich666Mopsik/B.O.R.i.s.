@@ -21,6 +21,7 @@ namespace BORis
         static readonly int HandleAxisOS = Shader.PropertyToID("_HandleAxisOS");
         public const float GuideAngle = 25f;
         public const float FirstCurl = .43f;
+        public const float WristSeam = .017f;
         bool diagonalHandle;
         float handleRadius;
         float lastGrip, lastPinch, lastBrace, lastEdge;
@@ -42,21 +43,21 @@ namespace BORis
             forearm.SetParent(Root, false);
             // The skin meets the bound edge on the elbow side of the cuff.
             // Pivot here so flexing the wrist can't pull the skin off the rim.
-            forearm.localPosition = new Vector3(0,0,-.017f);
+            forearm.localPosition = new Vector3(0,0,-WristSeam);
             forearm.gameObject.layer = Root.gameObject.layer;
-            sleeveEnd = new GameObject(pattern == null ? "Sleeve extension" : "Elbow").transform;
+            sleeveEnd = new GameObject(widePinch ? "Sleeve extension" : "Elbow").transform;
             sleeveEnd.gameObject.layer = Root.gameObject.layer;
             sleeveEnd.SetParent(forearm,false);
 
             ownsPattern = pattern == null;
             if (!ownsPattern)
             {
-                // Same fingers and cloth pattern, separate elbow weights for
-                // the bent work sleeve. Never change the walking rig's mesh.
+                // Share the garment and glove, with separate pose matrices.
                 handMesh = pattern.handMesh;
                 panelPads = pattern.panelPads;
                 leather = Cut.Bind(handMesh, Root, null, pattern.leather.sharedMaterials);
-                sleeveMesh = Arm(true).Attach(forearm, sleeveEnd,
+                sleeveMesh = pattern.sleeveMesh;
+                Cut.Bind(sleeveMesh, forearm, sleeveEnd,
                     pattern.forearm.GetComponent<SkinnedMeshRenderer>().sharedMaterials);
                 // Both joints are posed in LateUpdate, including when an
                 // inspection camera renders more than once in a frame.
@@ -71,7 +72,7 @@ namespace BORis
             cut.AddPose(handMesh,"Wrap",Hand(1,false));
             cut.AddPose(handMesh,"Pinch",Hand(0,true,widePinch));
             if (!right) cut.AddPose(handMesh,"Brace",Hand(0,false,brace:true));
-            sleeveMesh = Arm().Attach(forearm, sleeveEnd, materials.Skin, materials.Cloth,
+            sleeveMesh = Arm(!widePinch).Attach(forearm, sleeveEnd, materials.Skin, materials.Cloth,
                 materials.Hem, materials.Stitch, materials.Brass);
             if (widePinch) return; // The standalone handoff only ever grips a card.
             void Add(Shape shape, Cut pose) => cut.AddPose(handMesh,shape.ToString(),pose);
@@ -128,7 +129,8 @@ namespace BORis
 
         public void Dispose()
         {
-            if (ownsPattern) Object.Destroy(handMesh);
+            if (!ownsPattern) return;
+            Object.Destroy(handMesh);
             Object.Destroy(sleeveMesh);
         }
 

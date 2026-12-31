@@ -10,6 +10,7 @@ namespace BORis
     {
         InteractionController interaction;
         PlayerController player;
+        CharacterController capsule;
         Camera view;
         Vector3 eye;
         MasterWardrobe wardrobe;
@@ -20,7 +21,7 @@ namespace BORis
         WorkMotion leftMotion, rightMotion;
         RepairTool held;
         int side = 1;
-        float enter, turn, roll, pressure;
+        float enter, turn, roll, pressure, lastStep, benchIdle;
         const float RestDepth = .58f;
         Transform chest;
         Vector3 weight, weightVelocity;
@@ -36,6 +37,7 @@ namespace BORis
         {
             interaction = GetComponent<InteractionController>();
             player = GetComponent<PlayerController>();
+            capsule = GetComponent<CharacterController>();
             view = player.View;
             // WorkshopSession.Start borrows this camera for the lift dial.
             eye = view.transform.localPosition;
@@ -71,11 +73,12 @@ namespace BORis
             bool atBench = interaction && interaction.isActiveAndEnabled && interaction.IsAtWorkbench;
             if (!atBench) ReleaseView(dt);
             // Finish seating the tool while the eye retreats from the workbench.
-            if (!atBench && player.IsReturning && (leftMotion.tool || rightMotion.tool))
+            if (!atBench && player.IsReturning && working.gameObject.activeSelf)
             {
                 held = null;
                 ClearAssistance();
                 UpdateSupport(dt);
+                enter = Mathf.MoveTowards(enter,0,dt*5);
                 Rest(workLeft,-1);
                 Rest(workRight,1);
                 PoseTorso();
@@ -86,12 +89,15 @@ namespace BORis
             var arrival = interaction && interaction.Session ? interaction.Session.Arrival : null;
             bool atEye = !atBench && !(arrival && arrival.InPrelude)
                 && (view.transform.localPosition - eye).sqrMagnitude < .0036f;
+            if (atBench && !working.gameObject.activeSelf)
+                lastStep = walking.gameObject.activeSelf ? body.StepSwing : 0;
+            if (atEye && !walking.gameObject.activeSelf) body.ResumeStance();
             if (walking.gameObject.activeSelf != atEye) walking.gameObject.SetActive(atEye);
             if (working.gameObject.activeSelf != atBench) working.gameObject.SetActive(atBench);
             if (!atBench)
             {
                 ClearAssistance();
-                enter = roll = pressure = 0;
+                enter = roll = pressure = benchIdle = lastStep = 0;
                 support = 0;
                 supportBench = null;
                 weight = weightVelocity = Vector3.zero;
@@ -100,14 +106,18 @@ namespace BORis
                 fastener = null;
                 if (!atEye) return;
                 body.Tick(dt, Mathf.DeltaAngle(0,view.transform.localEulerAngles.x));
+                if (arrival && body.Footfall > 0 && capsule && capsule.isGrounded)
+                    arrival.LandInWorkshop(body.Footfall);
                 Swing(left, false, arrival, ref leftArm);
                 Swing(right, true, arrival, ref rightArm);
                 return;
             }
 
             enter = Mathf.MoveTowards(enter, 1, dt * 2.6f);
+            if (enter == 1) lastStep = 0;
             RepairTool tool = interaction.HeldTool;
             Vector3? contact = interaction.GripPosition;
+            if (!tool && !contact.HasValue && !leftMotion.tool && !rightMotion.tool) benchIdle += dt;
             // A click can move the logical tip across the bench immediately.
             // Choose at the parked handle. Reversing a return keeps its owner.
             if (!tool) side = 1;
@@ -145,7 +155,8 @@ namespace BORis
 
         void Swing(MasterGlove glove, bool isRight, FirstArrival arrival, ref CarryPose arm)
         {
-            body.Hand(isRight, out Vector3 wrist, out Quaternion rotation, out Vector3 elbow);
+            float loose = body.Hand(isRight, out Vector3 wrist, out Quaternion rotation,
+                out Vector3 elbow, out Vector3 shoulder);
             bool held = false;
             if (arrival && arrival.TryHandContact(isRight, out var contact, out var pinch))
             {
@@ -181,8 +192,12 @@ namespace BORis
             }
             glove.Root.SetPositionAndRotation(wrist, rotation);
             glove.Handle(!arm.pinch && t > .97f ? .0165f : 0);
-            glove.Pose(Mathf.Lerp(.3f, grip, t), closure*t);
-            glove.Sleeve(elbow);
+            glove.Pose(Mathf.Lerp(loose, grip, t), closure*t);
+            var fore = (elbow - glove.SleeveOrigin).normalized;
+            var upper = (shoulder - elbow).normalized;
+            if (t > 0)
+                upper = Vector3.RotateTowards(fore,upper,94*Mathf.Deg2Rad,0);
+            glove.Bend(fore,upper);
         }
 
         // One arm can put down the brush as the other picks up the tweezers.
@@ -198,6 +213,7 @@ namespace BORis
             public Transfer transfer;
             public ArmDynamics dynamics;
             public AssistMotion assist;
+            public Vector3 sleeveDeflection;
         }
 
         // Plant while the torch leaves its socket. Crossing a gap in the
@@ -225,23 +241,29 @@ namespace BORis
             // Keep the middle of the mat and the bottom toolbar accessible.
             float depth = RestDepth;
             float height = Mathf.Tan(view.fieldOfView * Mathf.Deg2Rad * .5f) * depth;
-            float dip = .23f * (1 - Mathf.SmoothStep(0,1,enter));
+            // Carry the last counter-swing into the rise from below the
+            // frame. The grip, camera and tool timing remain independent.
+            float approach = enter + side*lastStep*.45f*enter*(1-enter);
+            float dip = .23f * (1 - Mathf.SmoothStep(0,1,approach));
             float breath = Mathf.Sin(Time.time * 1.81f + side*.36f);
             float shift = Mathf.Sin(Time.time * 1.19f + side*1.5f);
             // As the chest turns, bring the free palm forward to take weight
             // at the near edge. Keep its fingers clear of the active hand.
             float brace = weight.y;
-            Vector3 wrist = view.transform.TransformPoint(side * height * view.aspect * .73f + weight.x*.43f,
-                -height - .075f - dip + breath*.003f + side*.004f + brace*.032f,
-                depth + shift*.002f + brace*.088f);
+            float relaxed = (1-brace) * (1-support);
+            float rest = side * MasterBody.RestWeight(benchIdle) * relaxed;
+            Vector3 wrist = view.transform.TransformPoint(
+                side * height * view.aspect * (.73f + rest*.022f) + weight.x*.43f,
+                -height - .075f - dip + breath*.003f - rest*.013f + brace*.032f,
+                depth + shift*.002f + brace*.088f - rest*.007f);
             Quaternion pose = view.transform.rotation * Quaternion.LookRotation(
                 new Vector3(-side * .45f + shift*.018f + weight.x,.72f+brace*.12f,.58f-brace*.28f),
-                new Vector3(.13f*side + breath*.026f,.65f,-.8f));
+                new Vector3((.13f + rest*.09f)*side + breath*.026f,.65f,-.8f));
             if (side < 0 && support > 0)
             {
                 // Bare oak beside the drive tester. The normal passes through
                 // both heels of the glove and all five pads in the Brace pose.
-                var rest = supportBench.TransformPoint(-1.194f,supportHeight+.0315f,-.267f);
+                var supportPoint = supportBench.TransformPoint(-1.194f,supportHeight+.0315f,-.267f);
                 var palmDown = supportBench.rotation * Quaternion.Euler(0,10,0)
                     * Quaternion.FromToRotation(new Vector3(.13f,1,-.063f),Vector3.up);
                 // Arrive heel first. Let the last few millimetres of travel
@@ -249,7 +271,7 @@ namespace BORis
                 float u = Ease(0,.84f,support);
                 float open = 1-Ease(.70f,1,support);
                 palmDown = Quaternion.AngleAxis(-6*open,palmDown*Vector3.right)*palmDown;
-                wrist = Vector3.Lerp(wrist,rest,u)
+                wrist = Vector3.Lerp(wrist,supportPoint,u)
                     + supportBench.TransformDirection(-.085f,.095f,0)*(4*u*(1-u))
                     + supportBench.up*(.008f*open*u);
                 pose = Quaternion.Slerp(pose,palmDown,Ease(.02f,.80f,support));
@@ -258,7 +280,8 @@ namespace BORis
             ref WorkMotion arm = ref (side < 0 ? ref leftMotion : ref rightMotion);
             float flat = side < 0 ? Ease(.41f,1,support) : 0;
             ApplyAssistance(ref arm,side,ref restPose,ref flat,out float edge);
-            Present(glove,side,false,restPose,.22f+.018f*shift-.125f*brace,0,0,flat,edge);
+            float curl = .22f + .014f*shift - .125f*brace - .085f*relaxed - .028f*rest;
+            Present(glove,side,false,restPose,curl,0,0,flat,edge);
         }
 
         void Hold(RepairTool tool)
@@ -268,7 +291,7 @@ namespace BORis
             // dragging a tool releases pressure without letting go of it.
             float load = tool switch
             {
-                BrushTool brush => brush.HasContact ? 1 : 0,
+                BrushTool brush => brush.ContactPressure,
                 SolderingTool iron => iron.IsHeating ? 1 : iron.HasContact ? .55f : 0,
                 WeldingTool torch => torch.Contact ? 1 : 0,
                 _ => tool.IsActive ? 1 : 0
@@ -595,6 +618,13 @@ namespace BORis
             }
             float step = 390*Mathf.Deg2Rad*Time.deltaTime;
             fore = LimitWrist(fore);
+            if (arm.tool || arm.reaching || arm.assist.amount > 0 || plant > 0)
+            {
+                var direction = eye.TransformDirection(fore);
+                ClearBench(glove.SleeveOrigin, ref arm, ref direction);
+                fore = LimitWrist(eye.InverseTransformDirection(direction));
+            }
+            else arm.sleeveDeflection = Vector3.zero;
             if (arm.forearmAxis.sqrMagnitude > .5f)
                 fore = LimitWrist(TurnJoint(arm.forearmAxis,fore,step,plant));
             // The elbow has a single hinge. Transport its bending plane as

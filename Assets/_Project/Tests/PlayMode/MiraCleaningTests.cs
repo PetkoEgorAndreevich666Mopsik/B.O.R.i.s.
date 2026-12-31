@@ -74,6 +74,109 @@ public sealed partial class MiraServiceTests
     }
 
     [UnityTest]
+    public IEnumerator BrushTuftsRideScrewAndPanelTogetherThenRecover()
+    {
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        yield return EnterBenchWithClick(player);
+        PlayerPrefs.SetInt(HoldModeKey, 0);
+        var view = player.View;
+        var interaction = player.GetComponent<InteractionController>();
+        var brush = interaction.Brush;
+        var panel = mira.DirtPatches[0];
+        var screw = mira.Cover.Screws.OrderBy(s => panel.transform.InverseTransformPoint(s.transform.position).y).First();
+        var head = screw.transform.Find("ScrewHead");
+        var cap = head.TransformPoint(Vector3.up * head.GetComponent<MeshFilter>().sharedMesh.bounds.max.y);
+        var normal = head.up;
+        Assert.True(panel.GetComponent<Collider>().Raycast(new Ray(cap + normal * .1f, -normal), out var face, .2f));
+        Assert.Greater(Vector3.Dot(cap - face.point, normal), .008f, "Need a raised head for this pass");
+
+        // One end of the working edge rests on the head. The handle and
+        // the opposite half stay over flat enamel, outside the picking sphere.
+        var across = Vector3.Cross(view.transform.right, normal).normalized;
+        if (Vector3.Dot(across, panel.transform.position - cap) < 0) across = -across;
+        var aim = view.WorldToScreenPoint(face.point + across * .041f);
+        var tufts = brush.GetComponentsInChildren<MeshFilter>(true)
+            .Single(f => f.sharedMesh && f.sharedMesh.name == "Brush tufts");
+        // Each bundle ends in the sixth hexagonal ring. Compare the actual
+        // ring centres in world metres, independent of the imported FBX scale.
+        Vector3[] Tips()
+        {
+            var vertices = tufts.sharedMesh.vertices;
+            var tips = new Vector3[36];
+            Assert.AreEqual(tips.Length * 36, vertices.Length);
+            for (int i = 0; i < tips.Length; i++)
+            {
+                Vector3 centre = default;
+                for (int k = 30; k < 36; k++) centre += vertices[i * 36 + k];
+                tips[i] = tufts.transform.TransformPoint(centre / 6);
+            }
+            return tips;
+        }
+        var rest = Tips().Select(brush.transform.InverseTransformPoint).ToArray();
+        interaction.ToggleBrush();
+        PlayInput.Move(Mouse.current, aim);
+        yield return new WaitForSeconds(.8f);
+        yield return PlayInput.Gesture(true, aim);
+        yield return new WaitForSeconds(.25f);
+        Assert.AreSame(panel, brush.Target);
+        int onCap = 0, onPanel = 0;
+        foreach (var tip in Tips())
+        {
+            float radius = Vector3.ProjectOnPlane(tip - cap, normal).magnitude;
+            if (radius < .017f)
+            {
+                Assert.Less(Mathf.Abs(Vector3.Dot(tip - cap, normal)), .0015f, "Tuft missed the metal cap");
+                onCap++;
+            }
+            if (radius > .045f && radius < .075f)
+            {
+                Assert.Less(Mathf.Abs(Vector3.Dot(tip - face.point, normal)), .0015f, "Whole brush lifted");
+                onPanel++;
+            }
+        }
+        Assert.GreaterOrEqual(onCap, 3);
+        Assert.GreaterOrEqual(onPanel, 6);
+
+        // Reverse beside the rim. At the end of this pass the tips are on
+        // enamel while the middle of an inclined bundle still spans the cap.
+        float step = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            var tangent = Vector3.ProjectOnPlane(view.transform.right, normal).normalized;
+            float radius = head.TransformVector(Vector3.right * .5f).magnitude;
+            float deepest = 0;
+            var points = new System.Collections.Generic.List<Vector3>(tufts.sharedMesh.vertexCount);
+            for (int frame = 0; frame <= 62; frame++)
+            {
+                var offset = tangent * (.046f * Mathf.Sin(Mathf.PI * frame / 31));
+                PlayInput.Move(Mouse.current, view.WorldToScreenPoint(face.point + across * .041f + offset));
+                yield return null;
+                Assert.AreSame(panel, brush.Target, $"Lost contact at {frame}");
+                tufts.sharedMesh.GetVertices(points);
+                var toWorld = tufts.transform.localToWorldMatrix;
+                foreach (var point in points)
+                {
+                    var delta = toWorld.MultiplyPoint3x4(point) - cap;
+                    float radial = Vector3.ProjectOnPlane(delta, normal).magnitude;
+                    deepest = Mathf.Max(deepest, Mathf.Min(-Vector3.Dot(delta, normal), radius - radial));
+                }
+            }
+            Assert.Less(deepest, .0015f, "The inclined bundles passed through the screw on reversal");
+        }
+        finally { Time.captureDeltaTime = step; }
+
+        yield return PlayInput.Gesture(false);
+        yield return new WaitForSeconds(.4f);
+        yield return null; // Include the final LateUpdate of the release spring.
+        Assert.False(brush.HasContact);
+        var relaxed = Tips();
+        for (int i = 0; i < relaxed.Length; i++)
+            Assert.Less(Vector3.Distance(relaxed[i], brush.transform.TransformPoint(rest[i])), .0002f,
+                $"Tuft {i} retained its load");
+    }
+
+    [UnityTest]
     public IEnumerator CoverScrewsShareDustAndBrushGlidesOverTheDriverHitAreas()
     {
         var player = Object.FindAnyObjectByType<PlayerController>();
@@ -220,7 +323,10 @@ public sealed partial class MiraServiceTests
             yield return PlayInput.Gesture(true, Screen(screw.transform.position));
             Assert.That(interaction.Screwdriver.Target, Is.SameAs(screw),
                 $"{screw.name} hit {interaction.PointedObject} instead. {interaction.Feedback}");
-            yield return new WaitForSeconds(1.2f);
+            // The first press can arrive while the same hand is still
+            // parking the brush. Time the turn from engagement of the blade.
+            yield return PlayInput.WaitForThread(interaction.Screwdriver);
+            yield return new WaitForSeconds(.7f);
             if (!toggle) yield return PlayInput.Gesture(false);
             Assert.That(screw.IsRemoved, Is.True, $"{screw.name}: {interaction.Feedback}");
         }
